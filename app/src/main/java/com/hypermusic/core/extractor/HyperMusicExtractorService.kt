@@ -73,7 +73,8 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                     shelves = uiShelves,
                     chips = uiChips,
                     continuationToken = feed.continuationToken,
-                    visitorData = feed.visitorData
+                    visitorData = feed.visitorData,
+                    backgroundImageUrl = feed.backgroundImageUrl
                 )
             )
         } catch (e: Exception) {
@@ -491,9 +492,14 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val shelves = YouTubeMusicEngine.getRelated(videoId, hl, gl)
             val explicitAllowed = isExplicitAllowed()
 
+            val fallbackOccurrences = mutableMapOf<String, Int>()
             val uiShelves = shelves.map { shelf ->
+                val baseId = "related:${videoId}:${shelf.title.lowercase().replace(" ", "_")}"
+                val count = fallbackOccurrences.getOrDefault(baseId, 0) + 1
+                fallbackOccurrences[baseId] = count
+                val shelfId = if (count == 1) baseId else "$baseId:$count"
                 BrowseShelf(
-                    id = shelf.title.lowercase().replace(" ", "_"),
+                    id = shelfId,
                     title = shelf.title,
                     type = shelf.type ?: "carousel",
                     items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->

@@ -1,7 +1,6 @@
 package com.hypermusic.feature.search.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -105,11 +104,6 @@ fun SearchSpotlightCard(
                 .fillMaxWidth()
                 .clip(ShapeLg)
                 .background(cardBackgroundBrush)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.20f else 0.12f),
-                    shape = ShapeLg
-                )
                 .clickable { onClick() },
             colors = CardDefaults.cardColors(
                 containerColor = Color.Transparent

@@ -35,6 +35,7 @@ import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import com.hypermusic.core.designsystem.theme.ShapeXs
+import com.hypermusic.feature.ringtone.rememberCanEditRingtone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +44,7 @@ fun PlayerMenuSheet(
     onDismissRequest: () -> Unit,
     onOpenRelated: () -> Unit,
     onNavigateToEqualizer: () -> Unit,
+    onSetAsRingtone: (Track) -> Unit = {},
     onGoToArtist: (Track) -> Unit,
     onGoToAlbum: (Track) -> Unit,
     onGoToPodcastShow: ((Track) -> Unit)? = null,
@@ -51,6 +53,7 @@ fun PlayerMenuSheet(
     sleepTimerRemainingMs: Long? = null,
     onOpenSleepTimer: () -> Unit = {}
 ) {
+    val canSetRingtone = rememberCanEditRingtone(track)
     AppFloatingBottomSheet(
         onDismissRequest = onDismissRequest
     ) {
@@ -157,6 +160,15 @@ fun PlayerMenuSheet(
                         label = "Equalizer",
                         onClick = onNavigateToEqualizer
                     )
+                }
+                if (track != null && canSetRingtone) {
+                    item(key = "set_as_ringtone") {
+                        PlayerMenuItemRow(
+                            icon = AppIcons.Bell,
+                            label = "Set as Ringtone",
+                            onClick = { onSetAsRingtone(track) }
+                        )
+                    }
                 }
                 item(key = "sleep_timer") {
                     val trailingLabel = when {

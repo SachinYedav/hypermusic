@@ -2,11 +2,12 @@ package com.hypermusic.core.data.repository
 
 import androidx.room.withTransaction
 import com.hypermusic.core.data.local.AppDatabase
+import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
 import com.hypermusic.core.data.local.entity.PlaybackCheckpoint
-import com.hypermusic.core.data.local.entity.HistoryEntity
 import com.hypermusic.core.data.mapper.toEntity
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
+import com.hypermusic.core.player.PodcastProgressTracker
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.util.concurrent.atomic.AtomicLong
@@ -16,53 +17,155 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val epoch = AtomicLong()
     private val submissionLock = Any()
+    private val trackGenerations = HashMap<String, Long>()
+    private val episodeGenerations = HashMap<String, Long>()
     val generation: Long get() = epoch.get()
     @Volatile var clearedAtMs: Long = 0
         private set
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     init { scope.launch { for (command in commands) command() } }
 
+    fun trackGeneration(trackId: String): Long =
+        synchronized(submissionLock) { trackGenerations[trackId] ?: 0L }
+
+    fun episodeGeneration(episodeId: String): Long =
+        synchronized(submissionLock) { episodeGenerations[episodeId] ?: 0L }
+
+    private fun isTrackWriteObsolete(trackId: String, capturedGeneration: Long, capturedTrackGeneration: Long): Boolean =
+        synchronized(submissionLock) {
+            capturedGeneration != epoch.get() || (trackGenerations[trackId] ?: 0L) != capturedTrackGeneration
+        }
+
+    private fun isEpisodeWriteObsolete(
+        episodeId: String,
+        capturedGeneration: Long,
+        capturedTrackGeneration: Long,
+        capturedEpisodeGeneration: Long
+    ): Boolean = synchronized(submissionLock) {
+        capturedGeneration != epoch.get() ||
+            (trackGenerations[episodeId] ?: 0L) != capturedTrackGeneration ||
+            (episodeGenerations[episodeId] ?: 0L) != capturedEpisodeGeneration
+    }
+
     fun checkpoint(track: Track, session: String, totalMs: Long, generation: Long) {
         if (track.isDeviceOrigin() || totalMs < 10_000) return
-        synchronized(submissionLock) { commands.trySend {
-            repeat(3) { attempt ->
-                if (generation != epoch.get()) return@trySend
-                try {
-                    db.withTransaction {
-                        if (generation != epoch.get()) return@withTransaction
-                        db.trackDao().saveMetadata(track.toEntity())
-                        val old = db.historyDao().getCheckpoint(session)
-                        if (old == null) db.historyDao().pruneCheckpoints(System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L)
-                        val delta = totalMs - (old?.creditedMs ?: 0)
-                        if (delta > 0) {
-                            db.historyDao().credit(track.id, delta, if (old == null) 1 else 0, System.currentTimeMillis())
-                            db.historyDao().putCheckpoint(PlaybackCheckpoint(session, track.id, totalMs, System.currentTimeMillis()))
+        synchronized(submissionLock) {
+            val capturedTrackGen = trackGenerations[track.id] ?: 0L
+            commands.trySend {
+                repeat(3) { attempt ->
+                    if (isTrackWriteObsolete(track.id, generation, capturedTrackGen)) return@trySend
+                    try {
+                        db.withTransaction {
+                            if (isTrackWriteObsolete(track.id, generation, capturedTrackGen)) return@withTransaction
+                            db.trackDao().saveMetadata(track.toEntity())
+                            val old = db.historyDao().getCheckpoint(session)
+                            if (old == null) db.historyDao().pruneCheckpoints(System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L)
+                            val delta = totalMs - (old?.creditedMs ?: 0)
+                            if (delta > 0) {
+                                db.historyDao().credit(track.id, delta, if (old == null) 1 else 0, System.currentTimeMillis())
+                                db.historyDao().putCheckpoint(PlaybackCheckpoint(session, track.id, totalMs, System.currentTimeMillis()))
+                            }
                         }
+                        return@trySend
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (attempt == 2) com.hypermusic.core.utils.Logger.fatal("PlaybackHistory", "Checkpoint commit failed", e)
+                        else delay(100L * (attempt + 1))
                     }
-                    return@trySend
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (attempt == 2) com.hypermusic.core.utils.Logger.fatal("PlaybackHistory", "Checkpoint commit failed", e)
-                    else delay(100L * (attempt + 1))
                 }
             }
-        } }
+        }
+    }
+
+    fun saveEpisodeProgress(
+        track: Track,
+        positionMs: Long,
+        durationMs: Long,
+        completed: Boolean,
+        generation: Long,
+        forcePersistPosition: Boolean = false
+    ) {
+        if (track.isDeviceOrigin() || track.id.isBlank()) return
+        val resolvedDurationMs = durationMs.takeIf { it > 0L } ?: ((track.duration ?: 0L) * 1000L)
+        val clampedPosMs = positionMs.coerceAtLeast(0L).let { pos ->
+            if (resolvedDurationMs > 0L) pos.coerceAtMost(resolvedDurationMs) else pos
+        }
+        val nearEnd = PodcastProgressTracker.isNearEndPosition(clampedPosMs, resolvedDurationMs)
+        val isFinished = completed || nearEnd
+        val storedPosMs = if (completed && resolvedDurationMs > 0L) resolvedDurationMs else clampedPosMs
+        val entity = EpisodeProgressEntity(
+            episodeId = track.id,
+            showId = track.albumId?.takeIf { it.isNotBlank() }
+                ?: track.artists?.firstOrNull()?.id?.takeIf { it.isNotBlank() },
+            showTitle = track.album?.takeIf { it.isNotBlank() }
+                ?: track.artists?.firstOrNull()?.name?.takeIf { it.isNotBlank() },
+            title = track.title,
+            artist = track.artist,
+            artworkUrl = track.artwork,
+            positionMs = storedPosMs,
+            durationMs = resolvedDurationMs,
+            isCompleted = isFinished,
+            updatedAt = System.currentTimeMillis(),
+            isExplicit = track.isExplicitContent
+        )
+        synchronized(submissionLock) {
+            val capturedTrackGen = trackGenerations[track.id] ?: 0L
+            val capturedEpisodeGen = episodeGenerations[track.id] ?: 0L
+            commands.trySend {
+                if (isEpisodeWriteObsolete(track.id, generation, capturedTrackGen, capturedEpisodeGen)) return@trySend
+                try {
+                    if (!isFinished && clampedPosMs < 15_000L && !forcePersistPosition &&
+                        db.episodeProgressDao().getProgress(track.id) == null
+                    ) {
+                        return@trySend
+                    }
+                    db.episodeProgressDao().upsert(entity)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    com.hypermusic.core.utils.Logger.e("PlaybackHistory", "Episode progress write failed", e)
+                }
+            }
+        }
+    }
+
+    suspend fun clearEpisodeProgress(episodeId: String) {
+        if (episodeId.isBlank()) return
+        val completion = CompletableDeferred<Unit>()
+        synchronized(submissionLock) {
+            episodeGenerations[episodeId] = (episodeGenerations[episodeId] ?: 0L) + 1L
+            commands.trySend {
+                try {
+                    db.episodeProgressDao().deleteById(episodeId)
+                    completion.complete(Unit)
+                } catch (e: Exception) {
+                    completion.completeExceptionally(e)
+                }
+            }
+        }
+        completion.await()
     }
 
     suspend fun clear(trackId: String? = null) {
         val completion = CompletableDeferred<Unit>()
         synchronized(submissionLock) {
-        clearedAtMs = android.os.SystemClock.elapsedRealtime()
-        epoch.incrementAndGet() // Already queued pre-clear checkpoints are obsolete immediately.
-        commands.trySend {
+            if (trackId == null) {
+                clearedAtMs = android.os.SystemClock.elapsedRealtime()
+                epoch.incrementAndGet() // Already queued pre-clear checkpoints are obsolete immediately.
+            } else {
+                trackGenerations[trackId] = (trackGenerations[trackId] ?: 0L) + 1L
+            }
+            commands.trySend {
             try {
                 db.withTransaction {
                     if (trackId == null) {
                         db.historyDao().clearHistory()
                         db.historyDao().clearCheckpoints()
+                        db.episodeProgressDao().clearAll()
                     } else {
                         db.historyDao().deleteHistoryByTrackId(trackId)
                         db.historyDao().deleteCheckpointsForTrack(trackId)
+                        db.episodeProgressDao().deleteById(trackId)
                     }
                     db.trackDao().deleteOrphanTracks()
                 }
@@ -70,12 +173,6 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
             } catch (e: Exception) { completion.completeExceptionally(e) }
         }
         }
-        completion.await()
-    }
-
-    internal suspend fun awaitWrites() {
-        val completion = CompletableDeferred<Unit>()
-        commands.send { completion.complete(Unit) }
         completion.await()
     }
 }

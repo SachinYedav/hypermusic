@@ -17,11 +17,13 @@ import com.hypermusic.feature.settings.screens.OpenSourceLicensesScreen
 import com.hypermusic.feature.settings.screens.SettingsScreen
 import com.hypermusic.feature.settings.screens.StorageManagementScreen
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.hypermusic.core.utils.Logger
 import org.koin.compose.koinInject
 
 @Composable
@@ -40,7 +42,7 @@ fun AppNavGraph(
             try {
                 navigateSafely(navController, target)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Logger.e("AppNavGraph", "Navigation failed for $target", e)
             }
             navigationEventBus.consumeNavTarget()
         }
@@ -103,6 +105,9 @@ fun AppNavGraph(
         val navBarBottom = WindowInsets.navigationBars.getBottom(density)
         val navBarBottomDp = with(density) { navBarBottom.toDp() }
         val bottomBarHeightPx = with(density) { BottomNavContentHeight.toPx() } + navBarBottom.toFloat()
+
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val isRingtoneEditor = navBackStackEntry?.destination?.route?.startsWith("ringtone_editor/") == true
 
         val totalBottomPadding = if (currentTrack != null) {
             BottomNavContentHeight + navBarBottomDp + 64.dp + 16.dp
@@ -276,13 +281,29 @@ fun AppNavGraph(
                         onNavigateBack = { navController.popBackStack() }
                     )
                 }
+                composable(
+                    route = "ringtone_editor/{trackId}?title={title}&artist={artist}&trackType={trackType}&isDeviceLocal={isDeviceLocal}",
+                    arguments = listOf(
+                        androidx.navigation.navArgument("trackId") { type = androidx.navigation.NavType.StringType },
+                        androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType; nullable = true },
+                        androidx.navigation.navArgument("artist") { type = androidx.navigation.NavType.StringType; nullable = true },
+                        androidx.navigation.navArgument("trackType") { type = androidx.navigation.NavType.StringType; defaultValue = "song" },
+                        androidx.navigation.navArgument("isDeviceLocal") { type = androidx.navigation.NavType.BoolType; defaultValue = false }
+                    )
+                ) {
+                    com.hypermusic.feature.ringtone.RingtoneEditorScreen(
+                        onNavigateBack = { navController.popBackStack() }
+                    )
+                }
             }
         }
         
         com.hypermusic.feature.player.PlayerSheet(
             navController = navController,
             bottomBarHeight = bottomBarHeightPx,
+            hideChrome = isRingtoneEditor,
             onNavigateToEqualizer = { navController.navigate("equalizer") { launchSingleTop = true } },
+            onOpenRingtoneEditor = { track -> navController.navigateToRingtoneEditor(track) },
             bottomBar = { modifier ->
                 BottomNavigationBar(navController = navController, modifier = modifier)
             }

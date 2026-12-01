@@ -16,6 +16,7 @@ import com.hypermusic.core.utils.ArtworkQuality
 import com.hypermusic.core.utils.ArtworkUrlResolver
 import com.hypermusic.core.utils.ColorExtractor
 import com.hypermusic.core.utils.DynamicColors
+import com.hypermusic.core.utils.Logger
 import com.hypermusic.feature.widget.data.WidgetPlaybackState
 import com.hypermusic.feature.widget.renderer.WidgetRenderer
 import kotlinx.coroutines.CoroutineScope
@@ -196,7 +197,7 @@ class WidgetUpdateManager(
         try {
             WidgetRenderer.updateAllWidgets(context, _playbackState.value)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Logger.e("WidgetUpdateManager", "Failed to push widget updates", e)
         }
     }
 

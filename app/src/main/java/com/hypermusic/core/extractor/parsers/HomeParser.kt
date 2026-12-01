@@ -1,6 +1,7 @@
 package com.hypermusic.core.extractor.parsers
 
 import com.hypermusic.core.extractor.common.ItemParsers
+import com.hypermusic.core.extractor.common.JsonUtils
 import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.FilterChip
@@ -17,6 +18,12 @@ object HomeParser {
 
         try {
             val root = JSONObject(jsonString)
+            val backgroundThumbnails = root.optJSONObject("background")
+                ?.optJSONObject("musicThumbnailRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+            val backgroundImageUrl = JsonUtils.extractArtworkFromThumbnails(backgroundThumbnails)
+                .takeIf { it.isNotEmpty() }
 
             var sectionListRenderer = root.optJSONObject("contents")
                 ?.optJSONObject("singleColumnBrowseResultsRenderer")
@@ -74,13 +81,18 @@ object HomeParser {
                     shelves = shelvesList.toTypedArray(),
                     chips = chipsArray,
                     continuationToken = if (continuationToken.isNullOrEmpty()) null else continuationToken,
-                    visitorData = if (visitorData.isNullOrEmpty()) null else visitorData
+                    visitorData = if (visitorData.isNullOrEmpty()) null else visitorData,
+                    backgroundImageUrl = backgroundImageUrl
                 )
             } else {
                 Logger.e("HomeParser: Could not find sectionListRenderer in Home Feed response. Keys: ${root.keys().asSequence().joinToString()}")
             }
 
-            return HomeFeed(shelves = shelvesList.toTypedArray(), chips = chipsArray)
+            return HomeFeed(
+                shelves = shelvesList.toTypedArray(),
+                chips = chipsArray,
+                backgroundImageUrl = backgroundImageUrl
+            )
         } catch (e: Exception) {
             Logger.e("HomeParser: Failed to parse Home Feed", e)
             throw ParsingException("Failed to parse Home Feed", cause = e)

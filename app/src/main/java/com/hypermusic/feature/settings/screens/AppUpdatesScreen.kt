@@ -38,6 +38,7 @@ import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.core.designsystem.theme.ShapeLg
 import com.hypermusic.core.designsystem.theme.ShapeMd
+import com.hypermusic.core.utils.Logger
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -250,7 +251,7 @@ fun AppUpdatesScreen(
                                                 }
                                                 context.startActivity(intent)
                                             } catch (e: Exception) {
-                                                e.printStackTrace()
+                                                Logger.e("AppUpdatesScreen", "Failed to open update download URL", e)
                                             }
                                         }
                                     },

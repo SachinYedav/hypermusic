@@ -3,6 +3,28 @@ package com.hypermusic.navigation
 import android.net.Uri
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavController
+import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.isDeviceOrigin
+
+fun NavController.navigateToRingtoneEditor(track: Track): Boolean {
+    val currentEntry = currentBackStackEntry
+    if (currentEntry != null && !currentEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+        return false
+    }
+    if (currentEntry?.destination?.route?.startsWith("ringtone_editor/") == true) {
+        return false
+    }
+    val params = mutableListOf(
+        "title=${Uri.encode(track.title)}",
+        "artist=${Uri.encode(track.artist)}",
+        "trackType=${Uri.encode(track.trackType ?: "song")}",
+        "isDeviceLocal=${track.isDeviceOrigin()}"
+    )
+    navigate("ringtone_editor/${Uri.encode(track.id)}?${params.joinToString("&")}") {
+        launchSingleTop = true
+    }
+    return true
+}
 
 fun NavController.navigateToArtist(artistId: String): Boolean {
     val currentEntry = currentBackStackEntry ?: run {

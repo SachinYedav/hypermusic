@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.hypermusic.navigation.navigateToArtist
 import com.hypermusic.navigation.navigateToCollection
+import com.hypermusic.navigation.navigateToRingtoneEditor
+import com.hypermusic.feature.ringtone.rememberCanEditRingtone
 import com.hypermusic.core.designsystem.components.AppFloatingBottomSheet
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.icon.AppIcons
@@ -124,7 +126,8 @@ fun GlobalActionSheetOverlay(
                                 track.isDeviceOrigin() -> {
                                     renderDeviceLocalTrackActions(
                                         track = track,
-                                        viewModel = actionSheetViewModel
+                                        viewModel = actionSheetViewModel,
+                                        navController = navController
                                     )
                                 }
                                 MediaActionHandler.isPodcastEpisode(track) -> {
@@ -152,10 +155,22 @@ fun GlobalActionSheetOverlay(
                         is ActionContext.DeviceLocalTrackContext -> {
                             renderDeviceLocalTrackActions(
                                 track = ctx.track,
-                                viewModel = actionSheetViewModel
+                                viewModel = actionSheetViewModel,
+                                navController = navController
                             )
                         }
                         is ActionContext.PodcastEpisodeContext -> {
+                            if (ctx.isKeepListening) {
+                                item {
+                                    ActionRow(
+                                        icon = AppIcons.Trash2,
+                                        label = "Remove from Keep listening",
+                                        iconColor = MaterialTheme.colorScheme.error,
+                                        textColor = MaterialTheme.colorScheme.error,
+                                        onClick = { actionSheetViewModel.removeFromKeepListening(ctx.track.id) }
+                                    )
+                                }
+                            }
                             renderPodcastEpisodeActions(
                                 track = ctx.track,
                                 showId = ctx.showId ?: ctx.track.albumId,
@@ -282,6 +297,12 @@ private fun LazyListScope.renderTrackActions(
         )
     }
     item {
+        if (rememberCanEditRingtone(track)) ActionRow(icon = AppIcons.Bell, label = "Set as Ringtone", onClick = {
+            viewModel.closeSheet()
+            navController.navigateToRingtoneEditor(track)
+        })
+    }
+    item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
             ShareHelper.shareContent(context, ShareType.TRACK, track.id, track.title)
             viewModel.closeSheet()
@@ -291,13 +312,20 @@ private fun LazyListScope.renderTrackActions(
 
 private fun LazyListScope.renderDeviceLocalTrackActions(
     track: Track,
-    viewModel: ActionSheetViewModel
+    viewModel: ActionSheetViewModel,
+    navController: NavController
 ) {
     item {
         ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = { viewModel.playNext(track) })
     }
     item {
         ActionRow(icon = AppIcons.AddToQueue, label = "Add to Queue", onClick = { viewModel.appendToQueue(track) })
+    }
+    item {
+        if (rememberCanEditRingtone(track)) ActionRow(icon = AppIcons.Bell, label = "Set as Ringtone", onClick = {
+            viewModel.closeSheet()
+            navController.navigateToRingtoneEditor(track)
+        })
     }
     item {
         val isLiked by viewModel.isTrackLikedFlow(track.id).collectAsState(initial = false)

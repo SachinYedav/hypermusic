@@ -13,7 +13,6 @@ data class UserSettings(
     val repeatMode: String = "off",
     val isShuffleEnabled: Boolean = false,
     val downloadPodcastsAsVideo: Boolean = true,
-    val backgroundTheme: String = "auto",
     val allowExplicitContent: Boolean = true,
     val contentLanguage: String = "auto",
     val contentRegion: String = "auto",

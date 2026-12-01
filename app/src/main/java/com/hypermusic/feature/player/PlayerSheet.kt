@@ -39,6 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.hypermusic.navigation.NavigationEventBus
 import com.hypermusic.navigation.navigateToCollection
 import com.hypermusic.MainActivity
+import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.feature.player.components.PlayerScreen
 import kotlinx.coroutines.launch
@@ -55,7 +56,9 @@ fun PlayerSheet(
     navigationEventBus: NavigationEventBus = koinInject(),
     navController: NavController? = null,
     bottomBarHeight: Float = 0f,
+    hideChrome: Boolean = false,
     onNavigateToEqualizer: () -> Unit = {},
+    onOpenRingtoneEditor: (Track) -> Unit = {},
     bottomBar: @Composable (Modifier) -> Unit = {}
 ) {
     val currentTrack by playerRepository.currentTrack.collectAsState()
@@ -180,20 +183,22 @@ fun PlayerSheet(
             }
         }
 
-        if (activeOverlaySheet != com.hypermusic.core.player.PlayerOverlaySheet.NONE) {
-            BackHandler {
-                playerRepository.closeOverlaySheet()
-            }
-        } else if (state.currentValue == UnifiedPlayerState.QueueFull || state.currentValue == UnifiedPlayerState.QueueHalf) {
-            BackHandler {
-                scope.launch {
-                    state.animateTo(UnifiedPlayerState.Fullscreen)
+        if (!hideChrome) {
+            if (activeOverlaySheet != com.hypermusic.core.player.PlayerOverlaySheet.NONE) {
+                BackHandler {
+                    playerRepository.closeOverlaySheet()
                 }
-            }
-        } else if (state.currentValue != UnifiedPlayerState.Mini && state.targetValue != UnifiedPlayerState.Mini && state.currentValue != UnifiedPlayerState.Hidden) {
-            BackHandler {
-                scope.launch {
-                    state.animateTo(UnifiedPlayerState.Mini)
+            } else if (state.currentValue == UnifiedPlayerState.QueueFull || state.currentValue == UnifiedPlayerState.QueueHalf) {
+                BackHandler {
+                    scope.launch {
+                        state.animateTo(UnifiedPlayerState.Fullscreen)
+                    }
+                }
+            } else if (state.currentValue != UnifiedPlayerState.Mini && state.targetValue != UnifiedPlayerState.Mini && state.currentValue != UnifiedPlayerState.Hidden) {
+                BackHandler {
+                    scope.launch {
+                        state.animateTo(UnifiedPlayerState.Mini)
+                    }
                 }
             }
         }
@@ -215,89 +220,101 @@ fun PlayerSheet(
             }
         }
 
+        val queueStates = remember { setOf(UnifiedPlayerState.QueueHalf, UnifiedPlayerState.QueueFull) }
+        val isQueueOpen = state.settledValue in queueStates ||
+            state.currentValue in queueStates || state.targetValue in queueStates
+        val isQueueSettled = state.settledValue in queueStates &&
+            !state.isAnimationRunning && state.targetValue == state.settledValue &&
+            kotlin.math.abs(state.offset - state.anchors.positionOf(state.settledValue)) < 0.5f
+
         if (state.offset.isNaN()) return@BoxWithConstraints
 
-        bottomBar(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .zIndex(2f) // Always stay on top so PlayerSheet slides from behind it
-                .offset { IntOffset(0, (bottomBarHeight * playerProgress).roundToInt()) }
-        )
+        if (!hideChrome) {
+            bottomBar(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(2f) // Always stay on top so PlayerSheet slides from behind it
+                    .offset { IntOffset(0, (bottomBarHeight * playerProgress).roundToInt()) }
+            )
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(with(density) { (screenHeightPx + dragDistanceToFull).toDp() })
-                .offset {
-                    val currentOffset = if (state.offset.isNaN()) hiddenY else state.offset
-                    IntOffset(0, currentOffset.roundToInt())
-                }
-                .anchoredDraggable(
-                    state = state,
-                    orientation = Orientation.Vertical,
-                    enabled = activeOverlaySheet == com.hypermusic.core.player.PlayerOverlaySheet.NONE
-                )
-        ) {
             Box(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { (screenHeightPx + dragDistanceToFull).toDp() })
+                    .offset {
+                        val currentOffset = if (state.offset.isNaN()) hiddenY else state.offset
+                        IntOffset(0, currentOffset.roundToInt())
+                    }
+                    .anchoredDraggable(
+                        state = state,
+                        orientation = Orientation.Vertical,
+                        enabled = activeOverlaySheet == com.hypermusic.core.player.PlayerOverlaySheet.NONE
+                    )
             ) {
-                PlayerScreen(
-                    progress = playerProgress,
-                    queueDragProgress = queueDragProgress,
-                    dragDistanceToHalf = effectiveDragDistanceToHalf,
-                    dragDistanceToFull = dragDistanceToFull,
-                    viewportHeight = screenHeight,
-                    viewportHeightPx = screenHeightPx,
-                    onCollapse = {
-                        playerRepository.closeOverlaySheet()
-                        scope.launch { state.animateTo(UnifiedPlayerState.Mini) }
-                    },
-                    onExpand = {
-                        scope.launch { state.animateTo(UnifiedPlayerState.Fullscreen) }
-                    },
-                    onToggleQueue = {
-                        scope.launch {
-                            if (state.currentValue == UnifiedPlayerState.QueueFull || state.currentValue == UnifiedPlayerState.QueueHalf) {
-                                state.animateTo(UnifiedPlayerState.Fullscreen)
-                            } else {
-                                state.animateTo(if (isLandscape) UnifiedPlayerState.QueueFull else UnifiedPlayerState.QueueHalf)
-                            }
-                        }
-                    },
-                    onOpenLyrics = {
-                        playerRepository.openLyrics(currentTrack?.id)
-                    },
-                    onOpenRelated = {
-                        playerRepository.openRelated(currentTrack?.id)
-                    },
-                    onCollapseDrawer = {
-                        if (activeOverlaySheet != com.hypermusic.core.player.PlayerOverlaySheet.NONE) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    PlayerScreen(
+                        progress = playerProgress,
+                        queueDragProgress = queueDragProgress,
+                        dragDistanceToHalf = effectiveDragDistanceToHalf,
+                        dragDistanceToFull = dragDistanceToFull,
+                        isQueueOpen = isQueueOpen,
+                        isQueueSettled = isQueueSettled,
+                        viewportHeight = screenHeight,
+                        viewportHeightPx = screenHeightPx,
+                        onCollapse = {
                             playerRepository.closeOverlaySheet()
-                        } else {
+                            scope.launch { state.animateTo(UnifiedPlayerState.Mini) }
+                        },
+                        onExpand = {
+                            scope.launch { state.animateTo(UnifiedPlayerState.Fullscreen) }
+                        },
+                        onToggleQueue = {
                             scope.launch {
-                                state.animateTo(UnifiedPlayerState.Fullscreen)
+                                if (state.currentValue == UnifiedPlayerState.QueueFull || state.currentValue == UnifiedPlayerState.QueueHalf) {
+                                    state.animateTo(UnifiedPlayerState.Fullscreen)
+                                } else {
+                                    state.animateTo(if (isLandscape) UnifiedPlayerState.QueueFull else UnifiedPlayerState.QueueHalf)
+                                }
                             }
-                        }
-                    },
-                    onClearQueue = {
-                        scope.launch {
-                            playerRepository.pause()
-                            state.animateTo(UnifiedPlayerState.Hidden)
-                            playerRepository.clearQueue()
-                        }
-                    },
-                    onNavigateToEqualizer = onNavigateToEqualizer,
-                    onNavigateToCollection = { type, id, title, subtitle, artworkUrl ->
-                        if (navController != null) {
-                            val navigated = navController.navigateToCollection(type, id, title, subtitle, artworkUrl)
-                            if (navigated) {
+                        },
+                        onOpenLyrics = {
+                            playerRepository.openLyrics(currentTrack?.id)
+                        },
+                        onOpenRelated = {
+                            playerRepository.openRelated(currentTrack?.id)
+                        },
+                        onCollapseDrawer = {
+                            if (activeOverlaySheet != com.hypermusic.core.player.PlayerOverlaySheet.NONE) {
+                                playerRepository.closeOverlaySheet()
+                            } else {
                                 scope.launch {
-                                    state.animateTo(UnifiedPlayerState.Mini)
+                                    state.animateTo(UnifiedPlayerState.Fullscreen)
+                                }
+                            }
+                        },
+                        onClearQueue = {
+                            scope.launch {
+                                playerRepository.pause()
+                                state.animateTo(UnifiedPlayerState.Hidden)
+                                playerRepository.clearQueue()
+                            }
+                        },
+                        onNavigateToEqualizer = onNavigateToEqualizer,
+                        onOpenRingtoneEditor = onOpenRingtoneEditor,
+                        onNavigateToCollection = { type, id, title, subtitle, artworkUrl ->
+                            if (navController != null) {
+                                val navigated = navController.navigateToCollection(type, id, title, subtitle, artworkUrl)
+                                if (navigated) {
+                                    scope.launch {
+                                        state.animateTo(UnifiedPlayerState.Mini)
+                                    }
                                 }
                             }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }

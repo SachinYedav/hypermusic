@@ -32,7 +32,12 @@ sealed class ActionContext {
     data class AlbumContext(val id: String, val title: String, val artist: String, val artworkUrl: String?, val isLocal: Boolean = false) : ActionContext()
     data class ArtistContext(val id: String, val name: String, val avatarUrl: String?) : ActionContext()
     data class PodcastContext(val id: String, val title: String, val author: String, val artworkUrl: String?) : ActionContext()
-    data class PodcastEpisodeContext(val track: Track, val showId: String? = null, val showTitle: String? = null) : ActionContext()
+    data class PodcastEpisodeContext(
+        val track: Track,
+        val showId: String? = null,
+        val showTitle: String? = null,
+        val isKeepListening: Boolean = false
+    ) : ActionContext()
 }
 
 class ActionSheetViewModel(
@@ -181,6 +186,14 @@ class ActionSheetViewModel(
         viewModelScope.launch {
             localMediaRepository.removeTrackFromHistory(trackId)
             toastViewModel.showToast("Removed from history", ToastType.INFO)
+            closeSheet()
+        }
+    }
+
+    fun removeFromKeepListening(episodeId: String) {
+        viewModelScope.launch {
+            localMediaRepository.removeEpisodeProgress(episodeId)
+            toastViewModel.showToast("Removed from Keep listening", ToastType.INFO)
             closeSheet()
         }
     }

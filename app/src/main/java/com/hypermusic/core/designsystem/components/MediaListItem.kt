@@ -64,7 +64,10 @@ fun MediaListItem(
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
     downloadProgress: Float? = null,
-    downloadStatus: String? = null
+    downloadStatus: String? = null,
+    isCompact: Boolean = false,
+    titleColor: Color = MaterialTheme.colorScheme.onBackground,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val indication = if (rippleColor != Color.Unspecified) ripple(color = rippleColor) else ripple()
     val clickModifier = if (onLongClick != null) {
@@ -126,14 +129,14 @@ fun MediaListItem(
             }
         }
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(if (isCompact) 12.dp else 16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(
+                style = (if (isCompact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).copy(
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = titleColor
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -143,8 +146,8 @@ fun MediaListItem(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = (if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium).copy(
+                        color = subtitleColor
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -157,8 +160,11 @@ fun MediaListItem(
         } else if (onMoreClick != null) {
             MediaMoreButton(
                 onClick = onMoreClick,
+                tint = subtitleColor,
+                iconSize = if (isCompact) 18.dp else 24.dp,
                 downloadProgress = downloadProgress,
-                downloadStatus = downloadStatus
+                downloadStatus = downloadStatus,
+                modifier = if (isCompact) Modifier.size(32.dp) else Modifier
             )
         }
     }

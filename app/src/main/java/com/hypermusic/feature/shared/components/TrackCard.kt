@@ -131,7 +131,7 @@ fun TrackCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = track.artist,
+                    text = track.subtitleOverride?.takeIf { it.isNotBlank() } ?: track.artist,
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = if (isArtist) TextAlign.Center else TextAlign.Start

@@ -39,7 +39,6 @@ import com.hypermusic.feature.settings.components.SettingsActionRow
 import com.hypermusic.feature.settings.components.SettingsSection
 import com.hypermusic.feature.settings.components.SettingsSelectionSheet
 import com.hypermusic.feature.settings.components.SettingsSwitchRow
-import com.hypermusic.core.designsystem.theme.BackgroundTheme
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import org.koin.androidx.compose.koinViewModel
 
@@ -71,12 +70,6 @@ fun SettingsScreen(
         SelectionOption("normal", "Standard (~128kbps)"),
         SelectionOption("high", "High (Best Available)")
     )
-
-    val backgroundThemeOptions = remember {
-        BackgroundTheme.entries.map {
-            SelectionOption(it.id, it.label)
-        }
-    }
 
     val languageOptions = listOf(
         SelectionOption("auto", "System Default"),
@@ -173,16 +166,6 @@ fun SettingsScreen(
                         isSelector = true,
                         onClick = {
                             sheetType = "theme_mode"
-                            sheetVisible = true
-                        }
-                    )
-                    SettingsActionRow(
-                        icon = AppIcons.Palette,
-                        label = "Ambient Accent Theme",
-                        valueLabel = BackgroundTheme.fromString(userSettings.backgroundTheme).label,
-                        isSelector = true,
-                        onClick = {
-                            sheetType = "background_theme"
                             sheetVisible = true
                         }
                     )
@@ -376,7 +359,6 @@ fun SettingsScreen(
                 "theme_mode" -> "Theme Mode"
                 "streaming" -> "Streaming Quality"
                 "download" -> "Download Quality"
-                "background_theme" -> "Ambient Accent Theme"
                 "content_language" -> "Content Language"
                 "content_region" -> "Content Region"
                 else -> ""
@@ -384,7 +366,6 @@ fun SettingsScreen(
             options = when (sheetType) {
                 "theme_mode" -> themeModeOptions
                 "streaming", "download" -> qualityOptions
-                "background_theme" -> backgroundThemeOptions
                 "content_language" -> languageOptions
                 "content_region" -> regionOptions
                 else -> emptyList()
@@ -393,7 +374,6 @@ fun SettingsScreen(
                 "theme_mode" -> userSettings.themeMode
                 "streaming" -> userSettings.streamQuality
                 "download" -> userSettings.downloadQuality
-                "background_theme" -> userSettings.backgroundTheme
                 "content_language" -> userSettings.contentLanguage
                 "content_region" -> userSettings.contentRegion
                 else -> ""
@@ -403,7 +383,6 @@ fun SettingsScreen(
                     "theme_mode" -> viewModel.setThemeMode(selectedValue)
                     "streaming" -> viewModel.setStreamQuality(selectedValue)
                     "download" -> viewModel.setDownloadQuality(selectedValue)
-                    "background_theme" -> viewModel.setBackgroundTheme(selectedValue)
                     "content_language" -> viewModel.setContentLanguage(selectedValue)
                     "content_region" -> viewModel.setContentRegion(selectedValue)
                 }

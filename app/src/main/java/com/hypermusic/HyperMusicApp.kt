@@ -43,6 +43,10 @@ class HyperMusicApp : Application(), ImageLoaderFactory {
                 val downloadRepo: DownloadRepository = getKoin().get()
                 downloadRepo.cleanOrphanTempFiles()
             } catch (_: Exception) {}
+            try {
+                val ringtoneTempRegistry: com.hypermusic.core.ringtone.RingtoneTempRegistry = getKoin().get()
+                ringtoneTempRegistry.clearInactive(this@HyperMusicApp)
+            } catch (_: Exception) {}
         }
     }
 

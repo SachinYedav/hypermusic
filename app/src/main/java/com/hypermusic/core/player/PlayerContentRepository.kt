@@ -1,5 +1,6 @@
 package com.hypermusic.core.player
 
+import com.hypermusic.core.data.repository.DiscoveryRepository
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.lyrics.*
 import com.hypermusic.core.model.*
@@ -9,21 +10,23 @@ import kotlinx.coroutines.flow.*
 /** Track- and language-keyed presentation work. Never owns or mutates an engine. */
 class PlayerContentRepository(
     private val music: MusicService,
-    private val disk: LyricsDiskCache,
-    private val translator: LyricsTranslator
+    private val disk: LyricsDiskCache?,
+    private val translator: LyricsTranslator,
+    private val discovery: DiscoveryRepository,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val clockMs: () -> Long = android.os.SystemClock::elapsedRealtime
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     val lyrics = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val related = MutableStateFlow<RelatedUiState>(RelatedUiState.Idle)
     val translationEnabled = MutableStateFlow(false)
     val translating = MutableStateFlow(false)
     val language = MutableStateFlow(java.util.Locale.getDefault().language.ifBlank { "en" })
-    private data class Cached<T>(val value: T?, val at: Long = android.os.SystemClock.elapsedRealtime())
+    private data class Cached<T>(val value: T?, val at: Long)
     private fun <T> cache(limit: Int) = object : LinkedHashMap<String, Cached<T>>(limit, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached<T>>?) = size > limit
     }
     private val lyricsCache = cache<Lyrics>(50)
-    private val relatedCache = cache<List<BrowseShelf>>(30)
     private var lyricJob: Job? = null
     private var relatedJob: Job? = null
     private var translationJob: Job? = null
@@ -31,15 +34,22 @@ class PlayerContentRepository(
     private var relatedRevision = 0L
     private var sourceId: String? = null
     private var cacheEpoch = LyricsDiskCache.generation
+    private var discoveryEpoch = discovery.generation
 
     private fun invalidateClearedCache() {
+        val currentDiscoveryEpoch = discovery.generation
         if (cacheEpoch != LyricsDiskCache.generation) {
-            lyricsCache.clear(); relatedCache.clear()
+            lyricsCache.clear()
             cacheEpoch = LyricsDiskCache.generation
+            discoveryEpoch = currentDiscoveryEpoch
             cancel()
+        } else if (discoveryEpoch != currentDiscoveryEpoch) {
+            discoveryEpoch = currentDiscoveryEpoch
+            relatedRevision++
+            relatedJob?.cancel()
         }
     }
-    private fun <T> Cached<T>.usable() = value != null || android.os.SystemClock.elapsedRealtime() - at < 300_000
+    private fun <T> Cached<T>.usable() = value != null || clockMs() - at < 300_000
 
     fun cancel() {
         lyricRevision++; relatedRevision++
@@ -63,7 +73,7 @@ class PlayerContentRepository(
         lyricJob = scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val saved = if (force) null else disk.load(id)
+                    val saved = if (force) null else disk?.load(id)
                     saved ?: run {
                         val lookup = runCatching {
                             if (track?.id == id) LrcLyricsService.fetchLyrics(track.title, track.artist, track.duration) else null
@@ -77,9 +87,9 @@ class PlayerContentRepository(
                 }?.takeIf { it.text.isNotBlank() }
                 ensureActive()
                 if (request != lyricRevision || epoch != LyricsDiskCache.generation) return@launch
-                lyricsCache[id] = Cached(result)
+                lyricsCache[id] = Cached(result, clockMs())
                 lyrics.value = result?.let(LyricsUiState::Success) ?: LyricsUiState.Empty
-                if (result != null) withContext(Dispatchers.IO) { disk.save(id, result) }
+                if (result != null) withContext(Dispatchers.IO) { disk?.save(id, result) }
                 if (translationEnabled.value) translate()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (request == lyricRevision) lyrics.value = LyricsUiState.Error("Unable to load lyrics") }
@@ -90,21 +100,34 @@ class PlayerContentRepository(
         invalidateClearedCache()
         relatedJob?.cancel()
         val request = ++relatedRevision
+        val expectedDiscoveryEpoch = discoveryEpoch
         if (isDeviceLocal || isDeviceUri(id)) {
             related.value = RelatedUiState.Empty
-            return
-        }
-        if (!force) relatedCache[id]?.takeIf { it.usable() }?.let {
-            related.value = it.value?.let(RelatedUiState::Success) ?: RelatedUiState.Empty
             return
         }
         related.value = RelatedUiState.Loading
         relatedJob = scope.launch {
             try {
-                val result = music.getRelated(id).getOrThrow()?.takeIf { it.isNotEmpty() }
-                ensureActive()
-                if (request != relatedRevision) return@launch
-                relatedCache[id] = Cached(result)
+                var currentForce = force
+                var attempts = 0
+                var result: List<BrowseShelf>? = null
+                var loopEpoch = expectedDiscoveryEpoch
+                while (attempts < 2) {
+                    val fetched = discovery.getTrackRelated(id, force = currentForce)
+                    ensureActive()
+                    if (request != relatedRevision) return@launch
+                    val currentGen = discovery.generation
+                    if (currentGen != loopEpoch) {
+                        loopEpoch = currentGen
+                        discoveryEpoch = currentGen
+                        currentForce = true
+                        attempts++
+                        continue
+                    }
+                    result = fetched.takeIf { it.isNotEmpty() }
+                    break
+                }
+                if (discovery.generation != loopEpoch) return@launch
                 related.value = result?.let(RelatedUiState::Success) ?: RelatedUiState.Empty
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (request == relatedRevision) related.value = RelatedUiState.Error("Unable to load related tracks") }
@@ -137,9 +160,9 @@ class PlayerContentRepository(
                 ensureActive()
                 if (id != sourceId || request != lyricRevision || lang != language.value ||
                     !translationEnabled.value || epoch != LyricsDiskCache.generation) return@launch
-                lyricsCache[id] = Cached(result)
+                lyricsCache[id] = Cached(result, clockMs())
                 lyrics.value = LyricsUiState.Success(result)
-                withContext(Dispatchers.IO) { disk.save(id, result) }
+                withContext(Dispatchers.IO) { disk?.save(id, result) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Original lyrics remain available. */ }
             finally { if (id == sourceId && request == lyricRevision && lang == language.value) translating.value = false }

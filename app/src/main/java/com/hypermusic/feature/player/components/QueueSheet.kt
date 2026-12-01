@@ -39,9 +39,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +75,7 @@ import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.detectReorder
 import org.burnoutcrew.reorderable.rememberReorderableLazyListState
 import org.burnoutcrew.reorderable.reorderable
+import kotlinx.coroutines.flow.first
 
 sealed class QueueItem {
     abstract val key: String
@@ -91,6 +100,8 @@ fun QueueSheet(
     parentProgress: Float,
     queueDragProgress: Float = 0f,
     dragDistanceToHalf: Float = 1f,
+    isQueueOpen: Boolean = false,
+    isQueueSettled: Boolean = false,
     onSaveQueue: () -> Unit = {},
     isAutoplayEnabled: Boolean = false,
     onAutoplayToggle: (Boolean) -> Unit = {},
@@ -115,6 +126,9 @@ fun QueueSheet(
     val uiQueue = remember { mutableStateOf<List<QueueItem>>(emptyList()) }
     val draggedEntry = remember { mutableStateOf<String?>(null) }
     val effectiveCurrentEntryId = currentEntryId ?: currentTrack?.queueEntryId
+    var openingHandled by remember(isQueueOpen) { mutableStateOf(false) }
+    val latestCurrentEntryId by rememberUpdatedState(effectiveCurrentEntryId)
+    val latestQueueSettled by rememberUpdatedState(isQueueSettled)
 
     remember(queue, isAutoplayEnabled, isFetchingRadio, autoplayStatus) {
         val list = mutableListOf<QueueItem>()
@@ -139,6 +153,7 @@ fun QueueSheet(
 
     val state = rememberReorderableLazyListState(
         onMove = { from, to ->
+            openingHandled = true
             val list = uiQueue.value.toMutableList()
             if (from.index in list.indices && to.index in list.indices) {
                 val item = list.removeAt(from.index)
@@ -167,6 +182,26 @@ fun QueueSheet(
             draggedEntry.value = null
         }
     )
+
+    // Scroll once per opening so later queue updates leave the user's position alone.
+    LaunchedEffect(isQueueOpen) {
+        if (!isQueueOpen) return@LaunchedEffect
+        val index = snapshotFlow {
+            when {
+                openingHandled || state.listState.isScrollInProgress || state.draggingItemKey != null -> -1
+                !latestQueueSettled -> null
+                state.listState.layoutInfo.totalItemsCount != uiQueue.value.size -> null
+                else -> uiQueue.value.indexOfFirst {
+                    it is QueueItem.TrackItem && latestCurrentEntryId != null &&
+                        it.track.queueEntryId == latestCurrentEntryId
+                }.takeIf { it >= 0 }
+            }
+        }.first { it != null }
+        if (index != null && index >= 0 && !openingHandled) {
+            openingHandled = true
+            state.listState.animateScrollToItem(index)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -284,6 +319,16 @@ fun QueueSheet(
                 state = state.listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(isQueueOpen) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                    openingHandled = true
+                                }
+                            }
+                        }
+                    }
                     .reorderable(state)
                     .graphicsLayer { alpha = listAlpha },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomPadding + 32.dp)
@@ -318,6 +363,7 @@ fun QueueSheet(
                                         confirmValueChange = { dismissValue ->
                                             if (dismissValue == SwipeToDismissBoxValue.StartToEnd || 
                                                 dismissValue == SwipeToDismissBoxValue.EndToStart) {
+                                                openingHandled = true
                                                 onRemoveTrack(queueItem.track, mediaIndex)
                                                 true
                                             } else {
@@ -367,8 +413,12 @@ fun QueueSheet(
                                                     track = queueItem.track,
                                                     colors = colors,
                                                     isDragging = isDragging,
-                                                    onClick = { onTrackClick(queueItem.track) },
+                                                    onClick = {
+                                                        openingHandled = true
+                                                        onTrackClick(queueItem.track)
+                                                    },
                                                     onLongClick = { 
+                                                        openingHandled = true
                                                         actionSheetViewModel.openSheet(
                                                             com.hypermusic.feature.shared.utils.MediaActionHandler.resolveActionContext(queueItem.track)
                                                         )

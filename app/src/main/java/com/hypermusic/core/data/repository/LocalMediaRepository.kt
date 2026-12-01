@@ -7,6 +7,7 @@ import com.hypermusic.core.data.local.entity.TrackEntity
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import com.hypermusic.core.data.mapper.toEntity
 import com.hypermusic.core.data.mapper.toDomain
@@ -19,7 +20,8 @@ class LocalMediaRepository(
     private val artistDao: com.hypermusic.core.data.local.dao.ArtistDao,
     private val podcastDao: com.hypermusic.core.data.local.dao.PodcastDao,
     private val historyWriter: PlaybackHistoryWriter,
-    private val recentCollectionDao: com.hypermusic.core.data.local.dao.RecentCollectionDao? = null
+    private val recentCollectionDao: com.hypermusic.core.data.local.dao.RecentCollectionDao? = null,
+    private val episodeProgressDao: com.hypermusic.core.data.local.dao.EpisodeProgressDao? = null
 ) {
 
     suspend fun recordCollectionVisit(
@@ -65,7 +67,7 @@ class LocalMediaRepository(
     companion object {
         fun serializePreviewTracks(tracks: List<Track>): String {
             val array = org.json.JSONArray()
-            for (t in tracks.take(4)) {
+            for (t in tracks.take(3)) {
                 val obj = org.json.JSONObject()
                 obj.put("id", t.id)
                 obj.put("title", t.title)
@@ -73,6 +75,7 @@ class LocalMediaRepository(
                 obj.put("artwork", t.artwork ?: "")
                 obj.put("trackType", t.trackType ?: "song")
                 obj.put("duration", t.duration ?: 0L)
+                obj.put("isExplicit", t.isExplicitContent)
                 array.put(obj)
             }
             return array.toString()
@@ -92,7 +95,8 @@ class LocalMediaRepository(
                             artist = obj.optString("artist", ""),
                             artwork = obj.optString("artwork").ifEmpty { null },
                             trackType = obj.optString("trackType", "song"),
-                            duration = obj.optLong("duration", 0L).takeIf { it > 0 }
+                            duration = obj.optLong("duration", 0L).takeIf { it > 0 },
+                            isExplicitContent = obj.optBoolean("isExplicit", false)
                         )
                     )
                 }
@@ -132,8 +136,20 @@ class LocalMediaRepository(
         }
     }
 
+    fun getTrackSignals(limit: Int = 150): Flow<List<com.hypermusic.core.data.local.dao.TrackSignalRow>> {
+        return historyDao.getTrackSignals(limit)
+    }
+
+    fun getKeepListeningEpisodes(limit: Int = 10): Flow<List<com.hypermusic.core.data.local.entity.EpisodeProgressEntity>> {
+        return episodeProgressDao?.getKeepListeningEpisodes(limit) ?: flowOf(emptyList())
+    }
+
     suspend fun removeTrackFromHistory(trackId: String) {
         historyWriter.clear(trackId)
+    }
+
+    suspend fun removeEpisodeProgress(episodeId: String) {
+        historyWriter.clearEpisodeProgress(episodeId)
     }
     
     suspend fun clearHistory() {

@@ -14,6 +14,13 @@ data class HistoryTrackItem(
     val lastPlayedAt: Long
 )
 
+data class TrackSignalRow(
+    @Embedded val track: TrackEntity,
+    val playCount: Int,
+    val lastPlayedAt: Long,
+    val totalListenTimeMs: Long
+)
+
 @Dao
 interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -56,6 +63,17 @@ interface HistoryDao {
         LIMIT :limit
     """)
     fun getRecentHistory(limit: Int = 20): Flow<List<HistoryTrackItem>>
+
+    @Query("""
+        SELECT Tracks.*, PlaybackHistory.playCount AS playCount,
+               PlaybackHistory.lastPlayedAt AS lastPlayedAt,
+               PlaybackHistory.totalListenTimeMs AS totalListenTimeMs
+        FROM Tracks
+        INNER JOIN PlaybackHistory ON Tracks.id = PlaybackHistory.trackId
+        ORDER BY PlaybackHistory.lastPlayedAt DESC
+        LIMIT :limit
+    """)
+    fun getTrackSignals(limit: Int = 150): Flow<List<TrackSignalRow>>
 
     @Query("SELECT COUNT(*) FROM PlaybackHistory")
     suspend fun getHistoryCount(): Int

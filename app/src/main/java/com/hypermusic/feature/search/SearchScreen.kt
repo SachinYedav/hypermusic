@@ -260,7 +260,7 @@ fun SearchScreen(
                                         )
                                     },
                                     onMoreClick = {
-                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
                                         com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackMoreClick(
                                             track = richTrack,
                                             actionSheetViewModel = actionSheetViewModel

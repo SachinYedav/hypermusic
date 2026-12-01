@@ -207,8 +207,7 @@ fun LibraryScreen(
     }
 
     ScreenWrapper(
-        disableSafeAreaTop = true,
-        enableAmbientGlow = true
+        disableSafeAreaTop = true
     ) {
         val likedTracks = uiState.likedTracks
         val recentHistory = uiState.recentHistory

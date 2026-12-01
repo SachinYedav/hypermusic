@@ -1,0 +1,21 @@
+{
+  "channel": "stable",
+  "summary": "Discover music on Home based on what you listen to, pick up unfinished podcast episodes, and turn a clip from your music into a ringtone.",
+  "details": {
+    "features": [
+      "Music recommendations on Home. Find related songs, albums and playlists based on your listening history, liked songs and favorite artists.",
+      "Keep listening. Resume unfinished podcast episodes from Home at your saved position. Remove an episode from the shelf through its menu.",
+      "Ringtone editor. Trim and preview up to 40 seconds from a supported downloaded track or a music file on your device. Save the clip to Ringtones or set it as your phone's ringtone."
+    ],
+    "improvements": [
+      "Artists you love. Home now considers the artists you listen to alongside those you follow or visit.",
+      "Jump back in. Redesigned collection cards show up to three tracks and let you play the preview directly from Home.",
+      "Home appearance. The header displays artwork when the feed provides it. The Ambient Accent Theme setting has been removed.",
+      "Queue navigation. Opening the queue now scrolls smoothly to the current track.",
+      "Storage controls. Clear Cache now also clears saved discovery recommendations. Clear History also removes saved podcast positions."
+    ],
+    "fixes": [
+      "Search suggestions. Opening a suggestion's three-dot menu now keeps the suggestions visible behind it."
+    ]
+  }
+}

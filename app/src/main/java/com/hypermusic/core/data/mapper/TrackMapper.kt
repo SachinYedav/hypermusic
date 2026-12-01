@@ -28,7 +28,8 @@ fun Track.toEntity(): TrackEntity {
         artworkUrl = this.artwork?.takeIf { it.isNotBlank() },
         duration = this.duration?.toInt(),
         artistsJson = json,
-        trackType = this.trackType ?: "song"
+        trackType = this.trackType ?: "song",
+        isExplicit = this.isExplicitContent
     )
 }
 
@@ -52,6 +53,7 @@ fun TrackEntity.toDomain(): Track {
         artwork = this.artworkUrl,
         duration = this.duration?.toLong(),
         trackType = this.trackType,
+        isExplicitContent = this.isExplicit,
         artists = artistsList,
         album = this.album,
         albumId = this.albumId

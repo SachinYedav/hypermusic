@@ -7,6 +7,7 @@ import com.hypermusic.MainActivity
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PlayerRepository
+import com.hypermusic.core.utils.Logger
 import com.hypermusic.feature.widget.manager.WidgetUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +87,7 @@ class WidgetControlReceiver : BroadcastReceiver() {
                     }
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Logger.e("WidgetControlReceiver", "Failed handling widget action $action", e)
             } finally {
                 pendingResult.finish()
             }

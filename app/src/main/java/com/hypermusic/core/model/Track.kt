@@ -26,7 +26,9 @@ data class Track(
     val releaseDate: String? = null,
     val previewTracks: List<Track>? = null,
     val chartRank: String? = null,
-    val chartTrend: String? = null
+    val chartTrend: String? = null,
+    val subtitleOverride: String? = null,
+    val resumePositionMs: Long? = null
 )
 
 @Immutable
@@ -39,12 +41,14 @@ fun isDeviceUri(id: String?): Boolean =
 fun Track.isDeviceOrigin(): Boolean = isDeviceLocal || isDeviceUri(id)
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class TextRun(
     val text: String,
     val url: String? = null
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class BrowseShelf(
     val id: String,
     val title: String,
@@ -53,7 +57,10 @@ data class BrowseShelf(
     val description: String? = null,
     val descriptionRuns: List<TextRun>? = null,
     val footer: String? = null,
-    val moreEndpoint: String? = null
+    val moreEndpoint: String? = null,
+    val headerArtist: ArtistInfo? = null,
+    val headerArtworkUrl: String? = null,
+    val headerSubtitle: String? = null
 )
 
 @Immutable
@@ -67,7 +74,8 @@ data class HomeData(
     val shelves: List<BrowseShelf>,
     val chips: List<FilterChip>,
     val continuationToken: String? = null,
-    val visitorData: String? = null
+    val visitorData: String? = null,
+    val backgroundImageUrl: String? = null
 )
 
 @Immutable

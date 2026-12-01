@@ -1,5 +1,6 @@
 package com.hypermusic.feature.shared.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +68,7 @@ fun FeedCarousel(
     onMoreClick: ((Track) -> Unit)? = null,
     onPlayAll: ((List<Track>) -> Unit)? = null,
     onShelfMoreClick: ((BrowseShelf) -> Unit)? = null,
+    onArtistHeaderClick: ((BrowseShelf) -> Unit)? = null,
     playerRepository: PlayerRepository = koinInject(),
     downloadRepository: com.hypermusic.core.data.repository.DownloadRepository = koinInject()
 ) {
@@ -92,7 +94,8 @@ fun FeedCarousel(
         )
     }
     
-    val isPlayableShelf = remember(shelf.type, shelf.items) {
+    val isPlayableShelf = remember(shelf.id, shelf.type, shelf.items) {
+        shelf.id != "local_keep_listening" &&
         shelf.type != "collection_cards" &&
         shelf.type != "chart_artists" &&
         shelf.items.isNotEmpty() && shelf.items.all {
@@ -111,6 +114,7 @@ fun FeedCarousel(
             isPlayableShelf = isPlayableShelf,
             shelf = shelf,
             onShelfMoreClick = onShelfMoreClick,
+            onArtistHeaderClick = onArtistHeaderClick,
             onPlayAll = onPlayAll
         )
 
@@ -121,7 +125,8 @@ fun FeedCarousel(
                     onTrackClick = onTrackClick,
                     onPlayAll = onPlayAll,
                     onMoreClick = onMoreClick,
-                    playerRepository = playerRepository
+                    playerRepository = playerRepository,
+                    downloadRepository = downloadRepository
                 )
             }
             shelf.type == "chart_artists" -> {
@@ -162,6 +167,7 @@ private fun FeedCarouselHeader(
     isPlayableShelf: Boolean,
     shelf: BrowseShelf,
     onShelfMoreClick: ((BrowseShelf) -> Unit)?,
+    onArtistHeaderClick: ((BrowseShelf) -> Unit)?,
     onPlayAll: ((List<Track>) -> Unit)?
 ) {
     Row(
@@ -171,22 +177,81 @@ private fun FeedCarouselHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            ),
-            modifier = Modifier.weight(1f, fill = false)
-        )
+        if (shelf.headerArtist != null) {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(ShapeSm)
+                    .clickable(enabled = onArtistHeaderClick != null) {
+                        onArtistHeaderClick?.invoke(shelf)
+                    }
+                    .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                ) {
+                    MediaArtwork(
+                        imageUrl = shelf.headerArtworkUrl,
+                        contentDescription = title,
+                        trackType = "artist",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    shelf.headerSubtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                ),
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (!moreEndpoint.isNullOrEmpty() && onShelfMoreClick != null) {
+            val showAllAction: (() -> Unit)? = when {
+                !moreEndpoint.isNullOrEmpty() && onShelfMoreClick != null -> ({ onShelfMoreClick(shelf) })
+                shelf.headerArtist != null && onArtistHeaderClick != null -> ({ onArtistHeaderClick(shelf) })
+                else -> null
+            }
+
+            if (showAllAction != null) {
                 TextButton(
-                    onClick = { onShelfMoreClick(shelf) },
+                    onClick = showAllAction,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.height(32.dp)
                 ) {
@@ -232,7 +297,8 @@ private fun CollectionCardsCarousel(
     onTrackClick: (Track) -> Unit,
     onPlayAll: ((List<Track>) -> Unit)?,
     onMoreClick: ((Track) -> Unit)?,
-    playerRepository: PlayerRepository
+    playerRepository: PlayerRepository,
+    downloadRepository: com.hypermusic.core.data.repository.DownloadRepository
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -247,7 +313,7 @@ private fun CollectionCardsCarousel(
                 collection = collectionTrack,
                 onCardClick = { onTrackClick(collectionTrack) },
                 onPlayAllClick = {
-                    val previewList = collectionTrack.previewTracks ?: emptyList()
+                    val previewList = (collectionTrack.previewTracks ?: emptyList()).take(3)
                     val playable = MediaActionHandler.filterPlayableTracks(previewList)
                     if (playable.isNotEmpty()) {
                         onPlayAll?.invoke(playable) ?: playerRepository.playTracks(playable, 0)
@@ -264,6 +330,20 @@ private fun CollectionCardsCarousel(
                 },
                 onTrackMoreClick = { track ->
                     onMoreClick?.invoke(track)
+                },
+                resolveTrackState = { track ->
+                    val isCurrentTrack by rememberIsCurrentTrack(track.id, playerRepository)
+                    val entry by rememberDownloadEntry(track.id, downloadRepository)
+                    val isPlaying = if (isCurrentTrack) {
+                        val playing by playerRepository.isPlaying.collectAsState()
+                        playing
+                    } else false
+                    PreviewTrackUiState(
+                        isCurrentTrack = isCurrentTrack,
+                        isPlaying = isPlaying,
+                        downloadProgress = entry?.progress?.div(100f),
+                        downloadStatus = entry?.status
+                    )
                 }
             )
         }
@@ -500,7 +580,9 @@ private fun CompactTracksGrid(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val subtitleText = if (!track.artist.isNullOrBlank()) {
+                    val subtitleText = if (!track.subtitleOverride.isNullOrBlank()) {
+                        track.subtitleOverride
+                    } else if (!track.artist.isNullOrBlank()) {
                         track.artist
                     } else if (isArtist) {
                         "Artist"

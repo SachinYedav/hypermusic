@@ -38,8 +38,8 @@ android {
         applicationId = "com.hypermusic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         buildConfigField("String", "PROJECT_REPOSITORY_URL", "\"https://github.com/SachinYedav/hypermusic\"")
 
         vectorDrawables {
@@ -125,6 +125,7 @@ tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }
 }
 
 dependencies {
+    testImplementation(libs.junit)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     // AndroidX Core & Lifecycle
@@ -161,6 +162,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.ui)
+    implementation(libs.media3.transformer)
 
     // Networking & Extractor Engine
     implementation(libs.okhttp)

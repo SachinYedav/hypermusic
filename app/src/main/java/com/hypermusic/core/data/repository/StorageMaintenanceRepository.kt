@@ -8,6 +8,7 @@ import com.hypermusic.core.data.local.dao.TrackDao
 import com.hypermusic.core.lyrics.LyricsDiskCache
 import com.hypermusic.core.player.HyperCache
 import com.hypermusic.core.player.StreamUrlCache
+import com.hypermusic.core.ringtone.RingtoneTempRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,14 +29,16 @@ class StorageMaintenanceRepository(
     private val trackDao: TrackDao,
     private val appDatabase: AppDatabase,
     private val lyricsDiskCache: LyricsDiskCache = LyricsDiskCache(context),
-    private val historyWriter: PlaybackHistoryWriter
+    private val historyWriter: PlaybackHistoryWriter,
+    private val ringtoneTempRegistry: RingtoneTempRegistry,
+    private val discoveryRepository: DiscoveryRepository? = null
 ) {
 
     suspend fun getStorageSizes(): StorageSizes = withContext(Dispatchers.IO) {
         val cacheSize = getCacheSize()
         val downloadsSize = getDownloadsSize()
         val databaseSize = getDatabaseSize()
-        val historyCount = historyDao.getHistoryCount()
+        val historyCount = historyDao.getHistoryCount() + appDatabase.episodeProgressDao().getAdditionalHistoryCount()
 
         val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
         val blockSize = stat.blockSizeLong
@@ -123,10 +126,12 @@ class StorageMaintenanceRepository(
             coil.Coil.imageLoader(context).memoryCache?.clear()
         }
 
-        // Clear internal cache contents while preserving the root directory.
+        // HyperCache manages its own files. Keep any ringtone export still being written.
         context.cacheDir?.listFiles()?.forEach { child ->
-            if (child.name != "hyper_media_cache") {
-                child.deleteRecursively()
+            when (child.name) {
+                "hyper_media_cache" -> Unit
+                RingtoneTempRegistry.TEMP_DIR_NAME -> ringtoneTempRegistry.clearInactive(context)
+                else -> child.deleteRecursively()
             }
         }
 
@@ -139,10 +144,17 @@ class StorageMaintenanceRepository(
             val downloadedTrackIds = downloadDao.getAllDownloadedTrackIds().toSet()
             lyricsDiskCache.clearNonDownloaded(downloadedTrackIds)
         } catch (_: Exception) {}
+
+        try {
+            discoveryRepository?.clearCache()
+        } catch (_: Exception) {}
     }
 
     suspend fun clearHistory() = withContext(Dispatchers.IO) {
         historyWriter.clear()
+        try {
+            discoveryRepository?.clearCache()
+        } catch (_: Exception) {}
         try {
             appDatabase.openHelper.writableDatabase.execSQL("VACUUM")
         } catch (_: Exception) {}

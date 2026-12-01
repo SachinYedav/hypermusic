@@ -74,10 +74,6 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesManager.toggleDownloadPodcastsAsVideo(downloadAsVideo) }
     }
 
-    fun setBackgroundTheme(theme: String) {
-        viewModelScope.launch { preferencesManager.setBackgroundTheme(theme) }
-    }
-
     fun toggleExplicitContent(allow: Boolean) {
         viewModelScope.launch { preferencesManager.toggleExplicitContent(allow) }
     }

@@ -12,6 +12,7 @@ import com.hypermusic.core.data.repository.DeviceMediaRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -118,7 +119,7 @@ class LibraryViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                Logger.e("LibraryViewModel", "Failed to load device media", e)
             }
         }
     }

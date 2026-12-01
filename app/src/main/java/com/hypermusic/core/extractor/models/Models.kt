@@ -53,7 +53,8 @@ data class HomeFeed(
     val shelves: Array<BrowseShelf>,
     val chips: Array<FilterChip>? = null,
     val continuationToken: String? = null,
-    val visitorData: String? = null
+    val visitorData: String? = null,
+    val backgroundImageUrl: String? = null
 )
 
 data class AlbumDetails(

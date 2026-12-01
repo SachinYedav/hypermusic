@@ -10,7 +10,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -118,11 +117,6 @@ class PlaybackStateStore(context: Context) {
             val write = Write(null, ++revision)
             latest.set(write); writes.trySend(write)
         }
-    }
-
-    internal suspend fun awaitWrites() {
-        val expected = synchronized(latest) { revision }
-        committedRevision.first { it >= expected }
     }
 
     private fun writeInternal(content: String) {

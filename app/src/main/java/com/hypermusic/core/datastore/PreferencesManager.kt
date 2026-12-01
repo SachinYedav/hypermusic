@@ -31,7 +31,6 @@ class PreferencesManager(private val context: Context) {
         val DOWNLOAD_PODCASTS_AS_VIDEO = booleanPreferencesKey("download_podcasts_as_video")
         val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
         val LIBRARY_SORT_MODE = stringPreferencesKey("library_sort_mode")
-        val BACKGROUND_THEME = stringPreferencesKey("background_theme")
         val ALLOW_EXPLICIT_CONTENT = booleanPreferencesKey("allow_explicit_content")
         val CONTENT_LANGUAGE = stringPreferencesKey("content_language")
         val CONTENT_REGION = stringPreferencesKey("content_region")
@@ -81,7 +80,6 @@ class PreferencesManager(private val context: Context) {
             repeatMode = prefs[REPEAT_MODE] ?: "off",
             isShuffleEnabled = prefs[SHUFFLE_MODE] ?: false,
             downloadPodcastsAsVideo = prefs[DOWNLOAD_PODCASTS_AS_VIDEO] ?: true,
-            backgroundTheme = prefs[BACKGROUND_THEME] ?: "auto",
             allowExplicitContent = prefs[ALLOW_EXPLICIT_CONTENT] ?: true,
             contentLanguage = prefs[CONTENT_LANGUAGE] ?: "auto",
             contentRegion = prefs[CONTENT_REGION] ?: "auto",
@@ -142,10 +140,6 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun toggleDownloadPodcastsAsVideo(downloadAsVideo: Boolean) {
         context.dataStore.edit { prefs -> prefs[DOWNLOAD_PODCASTS_AS_VIDEO] = downloadAsVideo }
-    }
-
-    suspend fun setBackgroundTheme(theme: String) {
-        context.dataStore.edit { prefs -> prefs[BACKGROUND_THEME] = theme }
     }
 
     suspend fun toggleExplicitContent(allow: Boolean) {

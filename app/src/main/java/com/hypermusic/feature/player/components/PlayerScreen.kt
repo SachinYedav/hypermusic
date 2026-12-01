@@ -86,6 +86,8 @@ fun PlayerScreen(
     queueDragProgress: Float,
     dragDistanceToHalf: Float,
     dragDistanceToFull: Float,
+    isQueueOpen: Boolean = false,
+    isQueueSettled: Boolean = false,
     viewportHeight: Dp = Dp.Unspecified,
     viewportHeightPx: Float = 0f,
     onExpand: () -> Unit,
@@ -97,6 +99,7 @@ fun PlayerScreen(
     onClearQueue: () -> Unit = {},
     onSaveQueue: () -> Unit = {},
     onNavigateToEqualizer: () -> Unit = {},
+    onOpenRingtoneEditor: (Track) -> Unit = {},
     onNavigateToCollection: ((String, String, String?, String?, String?) -> Unit)? = null,
     isClosingDrawer: Boolean = false,
     playerViewModel: PlayerViewModel = koinViewModel(),
@@ -559,6 +562,8 @@ fun PlayerScreen(
                     parentProgress = progress,
                     queueDragProgress = queueDragProgress,
                     dragDistanceToHalf = dragDistanceToHalf,
+                    isQueueOpen = isQueueOpen,
+                    isQueueSettled = isQueueSettled,
                     isAutoplayEnabled = userSettings.isAutoplayEnabled,
                     onAutoplayToggle = { enabled -> 
                         playerViewModel.toggleAutoplay(enabled)
@@ -690,6 +695,10 @@ fun PlayerScreen(
                 onNavigateToEqualizer = {
                     showPlayerMenu = false
                     onNavigateToEqualizer()
+                },
+                onSetAsRingtone = { tr ->
+                    showPlayerMenu = false
+                    onOpenRingtoneEditor(tr)
                 },
                 onOpenSleepTimer = {
                     showPlayerMenu = false

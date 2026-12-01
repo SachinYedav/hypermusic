@@ -234,7 +234,8 @@ object YouTubeMusicEngine {
                 shelves = shelves,
                 chips = homeParsed.chips,
                 continuationToken = homeParsed.continuationToken,
-                visitorData = homeParsed.visitorData
+                visitorData = homeParsed.visitorData,
+                backgroundImageUrl = homeParsed.backgroundImageUrl
             )
         } catch (e: ExtractorException) {
             throw e

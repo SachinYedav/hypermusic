@@ -216,7 +216,7 @@ fun StorageManagementScreen(
 
                         StorageItemCard(
                             title = "App Cache",
-                            subtitle = "Artwork images, stream cache and temporary data",
+                            subtitle = "Artwork, stream, lyrics, and temporary cache (also clears discovery cache)",
                             size = uiState.cacheSize,
                             icon = AppIcons.Database,
                             onClearClick = { showClearCacheDialog = true }
@@ -236,7 +236,7 @@ fun StorageManagementScreen(
 
                         StorageItemCard(
                             title = "App Database & Data",
-                            subtitle = "Saved playlists, albums, favorites and library metadata",
+                            subtitle = "Saved library, history, podcast progress, and discovery cache",
                             size = uiState.databaseSize,
                             icon = AppIcons.Library,
                             onClearClick = null
@@ -246,7 +246,7 @@ fun StorageManagementScreen(
 
                         StorageItemCard(
                             title = "Playback History",
-                            subtitle = "Records of what you've listened to",
+                            subtitle = "Listening history and podcast resume progress",
                             size = uiState.historyCount,
                             icon = AppIcons.History,
                             onClearClick = { showClearHistoryDialog = true }
@@ -260,7 +260,7 @@ fun StorageManagementScreen(
     if (showClearCacheDialog) {
         AppConfirmationModal(
             title = "Clear Cache",
-            message = "This will free up space by removing temporary images and data. They will be re-downloaded when needed.",
+            message = "This will free up space by removing cached images, streams, and discovery recommendations. They will be fetched again when needed.",
             onConfirm = {
                 viewModel.clearCache()
                 showClearCacheDialog = false
@@ -272,7 +272,7 @@ fun StorageManagementScreen(
     if (showClearHistoryDialog) {
         AppConfirmationModal(
             title = "Clear History",
-            message = "This will permanently remove all your listening history. It cannot be undone.",
+            message = "This will permanently remove your listening history and podcast Keep listening progress. It cannot be undone.",
             onConfirm = {
                 viewModel.clearHistory()
                 showClearHistoryDialog = false

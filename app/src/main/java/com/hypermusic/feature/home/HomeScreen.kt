@@ -1,19 +1,25 @@
 package com.hypermusic.feature.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,20 +35,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.hypermusic.core.designsystem.components.AppFilterChipsRow
 import com.hypermusic.core.designsystem.components.CollapsibleHeaderLayout
 import com.hypermusic.core.designsystem.components.ErrorStateView
 import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.components.rememberCollapsibleHeaderState
+import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.core.player.PlayerRepository
+import com.hypermusic.core.utils.ArtworkQuality
+import com.hypermusic.core.utils.ArtworkUrlResolver
 import com.hypermusic.feature.shared.components.FeedCarousel
+import com.hypermusic.feature.shared.state.ActionContext
 import com.hypermusic.feature.shared.state.ActionSheetViewModel
 import com.hypermusic.feature.shared.utils.MediaActionHandler
-import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -64,8 +80,7 @@ fun HomeScreen(
     }
 
     ScreenWrapper(
-        disableSafeAreaTop = true,
-        enableAmbientGlow = true
+        disableSafeAreaTop = true
     ) {
 
         when (uiState) {
@@ -109,7 +124,8 @@ fun HomeScreen(
                     }
                 }
 
-                val canTriggerLoadMore = shouldLoadMore.value &&
+                val canTriggerLoadMore = (shouldLoadMore.value || shelves.isEmpty()) &&
+                    !successState.isLoadingShelves &&
                     !successState.isLoadingMore &&
                     !successState.isExhausted &&
                     !successState.continuationError &&
@@ -136,39 +152,53 @@ fun HomeScreen(
                         }
                     }
                 }
+                val hasBackdrop = !successState.headerBackdropUrl.isNullOrBlank()
 
-                CollapsibleHeaderLayout(
-                    state = headerState,
-                    scrollAlpha = scrollAlpha,
-                    canScrollProvider = {
-                        listState.canScrollForward || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-                    },
-                    header = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)
-                            ) {
-                                Text(
-                                    text = "HyperMusic",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
+                Box(modifier = Modifier.fillMaxSize()) {
+                    HomeHeaderBackdrop(
+                        backdropUrl = successState.headerBackdropUrl,
+                        scrollOffsetPxProvider = {
+                            if (listState.firstVisibleItemIndex == 0) {
+                                listState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                Float.MAX_VALUE
+                            }
+                        }
+                    )
+
+                    CollapsibleHeaderLayout(
+                        state = headerState,
+                        scrollAlpha = scrollAlpha,
+                        canScrollProvider = {
+                            listState.canScrollForward || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                        },
+                        header = {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "HyperMusic",
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
                                     )
+                                }
+
+                                AppFilterChipsRow(
+                                    chips = chips,
+                                    activeChip = activeChip,
+                                    onChipSelect = { chip -> viewModel.loadHomeFeed(chip) },
+                                    titleProvider = { it.title },
+                                    isEqual = { a, b -> a.params == b.params },
+                                    hasBackdrop = hasBackdrop
                                 )
                             }
-
-                            AppFilterChipsRow(
-                                chips = chips,
-                                activeChip = activeChip,
-                                onChipSelect = { chip -> viewModel.loadHomeFeed(chip) },
-                                titleProvider = { it.title },
-                                isEqual = { a, b -> a.params == b.params }
-                            )
                         }
-                    }
-                ) { contentPadding ->
+                    ) { contentPadding ->
                     if (successState.isLoadingShelves) {
                         Box(
                             modifier = Modifier
@@ -195,10 +225,10 @@ fun HomeScreen(
                                 FeedCarousel(
                                     shelf = shelf,
                                     onTrackClick = { track ->
-                                        if (track.id == "local_liked_songs") {
-                                            onNavigateToLikedSongs()
-                                        } else {
-                                            MediaActionHandler.handleTrackClick(
+                                        when {
+                                            track.id == "local_liked_songs" -> onNavigateToLikedSongs()
+                                            shelf.id == "local_keep_listening" -> playerRepository.playTrack(track)
+                                            else -> MediaActionHandler.handleTrackClick(
                                                 track = track,
                                                 onNavigateToCollection = onNavigateToCollection,
                                                 playerRepository = playerRepository,
@@ -208,10 +238,21 @@ fun HomeScreen(
                                         }
                                     },
                                     onMoreClick = { track ->
-                                        MediaActionHandler.handleTrackMoreClick(
-                                            track = track,
-                                            actionSheetViewModel = actionSheetViewModel
-                                        )
+                                        if (shelf.id == "local_keep_listening") {
+                                            actionSheetViewModel.openSheet(
+                                                ActionContext.PodcastEpisodeContext(
+                                                    track = track,
+                                                    showId = track.albumId,
+                                                    showTitle = track.album,
+                                                    isKeepListening = true
+                                                )
+                                            )
+                                        } else {
+                                            MediaActionHandler.handleTrackMoreClick(
+                                                track = track,
+                                                actionSheetViewModel = actionSheetViewModel
+                                            )
+                                        }
                                     },
                                     onShelfMoreClick = { targetShelf ->
                                         val endpoint = targetShelf.moreEndpoint
@@ -222,9 +263,17 @@ fun HomeScreen(
                                                     onNavigateToCategory(cleanId, targetShelf.title)
                                                 }
                                                 else -> {
-                                                    onNavigateToCatalog(endpoint, targetShelf.title, null)
+                                                    val catalogTitle = targetShelf.headerSubtitle?.takeIf { it.isNotBlank() }
+                                                        ?.let { "${targetShelf.title} • $it" }
+                                                        ?: targetShelf.title
+                                                    onNavigateToCatalog(endpoint, catalogTitle, null)
                                                 }
                                             }
+                                        }
+                                    },
+                                    onArtistHeaderClick = { targetShelf ->
+                                        targetShelf.headerArtist?.let { artist ->
+                                            onNavigateToCollection("artist", artist.id, artist.name, null, targetShelf.headerArtworkUrl)
                                         }
                                     },
                                     onPlayAll = { tracks ->
@@ -271,7 +320,80 @@ fun HomeScreen(
                         }
                     }
                 }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeHeaderBackdrop(
+    backdropUrl: String?,
+    scrollOffsetPxProvider: () -> Float
+) {
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val isDark = backgroundColor.luminance() < 0.5f
+    val statusBarHeightDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val backdropHeight = statusBarHeightDp + 320.dp
+    val fadeDistancePx = with(LocalDensity.current) { 260.dp.toPx() }
+    val context = LocalContext.current
+
+    val scrimBrush = remember(backgroundColor, isDark) {
+        if (isDark) {
+            Brush.verticalGradient(
+                0.00f to backgroundColor.copy(alpha = 0.50f),
+                0.30f to backgroundColor.copy(alpha = 0.34f),
+                0.60f to backgroundColor.copy(alpha = 0.65f),
+                0.86f to backgroundColor.copy(alpha = 0.92f),
+                1.00f to backgroundColor
+            )
+        } else {
+            Brush.verticalGradient(
+                0.00f to backgroundColor.copy(alpha = 0.78f),
+                0.30f to backgroundColor.copy(alpha = 0.58f),
+                0.62f to backgroundColor.copy(alpha = 0.82f),
+                0.86f to backgroundColor.copy(alpha = 0.96f),
+                1.00f to backgroundColor
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(backdropHeight)
+            .graphicsLayer {
+                val scrollPx = scrollOffsetPxProvider().coerceIn(0f, fadeDistancePx)
+                translationY = -scrollPx * 0.45f
+                alpha = (1f - (scrollPx / fadeDistancePx)).coerceIn(0f, 1f)
+            }
+    ) {
+        Crossfade(
+            targetState = backdropUrl,
+            animationSpec = tween(durationMillis = 450),
+            label = "HomeHeaderBackdropCrossfade",
+            modifier = Modifier.fillMaxSize()
+        ) { url ->
+            if (!url.isNullOrBlank()) {
+                val resolvedUrl = remember(url) {
+                    ArtworkUrlResolver.resolveUrl(url, ArtworkQuality.BACKDROP) ?: url
+                }
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(resolvedUrl)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scrimBrush)
+        )
     }
 }

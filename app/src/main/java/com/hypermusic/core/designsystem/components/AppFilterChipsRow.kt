@@ -42,7 +42,8 @@ fun <T> AppFilterChipsRow(
     onChipSelect: (T?) -> Unit,
     titleProvider: (T) -> String,
     modifier: Modifier = Modifier,
-    isEqual: (T, T) -> Boolean = { a, b -> a == b }
+    isEqual: (T, T) -> Boolean = { a, b -> a == b },
+    hasBackdrop: Boolean = false
 ) {
     if (chips.isEmpty()) return
 
@@ -59,7 +60,18 @@ fun <T> AppFilterChipsRow(
     }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val inactiveBg = if (isDark) Color(0xFF1E2939) else MaterialTheme.colorScheme.surfaceVariant
+    val targetInactiveBg = when {
+        hasBackdrop && isDark -> Color(0xFF0F0F0F).copy(alpha = 0.48f)
+        hasBackdrop && !isDark -> Color.White.copy(alpha = 0.65f)
+        isDark -> Color(0xFF1E2939)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val inactiveBg by animateColorAsState(targetInactiveBg, label = "ChipInactiveBgColor")
+    val inactiveBorderColor = when {
+        hasBackdrop && isDark -> Color.White.copy(alpha = 0.16f)
+        hasBackdrop && !isDark -> Color.Black.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    }
 
     Row(
         modifier = modifier
@@ -75,7 +87,7 @@ fun <T> AppFilterChipsRow(
                 modifier = Modifier
                     .clip(ShapeSm)
                     .background(inactiveBg)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), ShapeSm)
+                    .border(1.dp, inactiveBorderColor, ShapeSm)
                     .clickable {
                         onChipSelect(null)
                         coroutineScope.launch { scrollState.animateScrollTo(0) }
@@ -96,14 +108,14 @@ fun <T> AppFilterChipsRow(
             val isSelected = activeChip != null && isEqual(activeChip, chip)
 
             val backgroundColor by animateColorAsState(
-                if (isSelected) MaterialTheme.colorScheme.onSurface else inactiveBg,
+                if (isSelected) MaterialTheme.colorScheme.onSurface else targetInactiveBg,
                 label = "ChipBgColor"
             )
             val textColor by animateColorAsState(
                 if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                 label = "ChipTextColor"
             )
-            val borderColor = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            val borderColor = if (isSelected) Color.Transparent else inactiveBorderColor
 
             Box(
                 modifier = Modifier

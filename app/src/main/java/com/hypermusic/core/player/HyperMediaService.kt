@@ -159,7 +159,11 @@ class HyperMediaService : MediaSessionService() {
                         ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
                     val track = TrackMediaItemMapper.fromMediaItem(item)
                     if (track.id.isBlank()) return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                    if (customCommand.customAction == "PLAY_TRACK") coordinator?.playTrack(track, args.getString("entryId"))
+                    if (customCommand.customAction == "PLAY_TRACK") coordinator?.playTrack(
+                        track,
+                        args.getString("entryId"),
+                        args.getLong("resumePositionMs", 0L)
+                    )
                     else coordinator?.enqueue(track, customCommand.customAction == "INSERT_NEXT")
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }

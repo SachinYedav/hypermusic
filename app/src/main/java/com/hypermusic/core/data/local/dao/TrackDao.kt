@@ -15,7 +15,7 @@ interface TrackDao {
         val artwork = track.artworkUrl?.takeIf { it.isNotBlank() }
         insertTrack(track.copy(artworkUrl = artwork))
         enrichMetadata(track.id, track.title, track.artist, track.artistId, track.album,
-            track.albumId, track.artistsJson, track.duration, artwork, track.trackType)
+            track.albumId, track.artistsJson, track.duration, artwork, track.trackType, track.isExplicit)
     }
 
     @androidx.room.Transaction
@@ -31,9 +31,11 @@ interface TrackDao {
         albumId = COALESCE(:albumId, albumId), artistsJson = COALESCE(:artists, artistsJson),
         duration = COALESCE(:duration, duration),
         artworkUrl = CASE WHEN :artwork IS NOT NULL AND TRIM(:artwork, char(9,10,11,12,13,32)) != '' THEN :artwork ELSE artworkUrl END,
-        trackType = :type WHERE id = :id""")
+        trackType = :type,
+        isExplicit = CASE WHEN :isExplicit != 0 THEN 1 ELSE isExplicit END WHERE id = :id""")
     suspend fun enrichMetadata(id: String, title: String, artist: String, artistId: String?,
-        album: String?, albumId: String?, artists: String?, duration: Int?, artwork: String?, type: String)
+        album: String?, albumId: String?, artists: String?, duration: Int?, artwork: String?, type: String,
+        isExplicit: Boolean)
 
     @Query("UPDATE Tracks SET localFilePath = :path, localArtworkPath = :artwork WHERE id = :id")
     suspend fun updateLocalPaths(id: String, path: String?, artwork: String?)

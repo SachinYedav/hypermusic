@@ -10,6 +10,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
+import com.hypermusic.core.data.repository.DiscoveryRepository
 import com.hypermusic.core.data.repository.PlaybackStateSnapshot
 import com.hypermusic.core.data.repository.PlaybackStateStore
 import com.hypermusic.core.datastore.PreferencesManager
@@ -52,7 +53,8 @@ class PlayerRepository(
     private val playbackStateStore: PlaybackStateStore = PlaybackStateStore(context),
     private val lyricsDiskCache: LyricsDiskCache = LyricsDiskCache(context),
     private val lyricsTranslationService: LyricsTranslationService = LyricsTranslationService(),
-    private val runtime: PlaybackRuntimeState
+    private val runtime: PlaybackRuntimeState,
+    private val discoveryRepository: DiscoveryRepository
 ) {
 
     private val _mediaController = MutableStateFlow<MediaController?>(null)
@@ -120,7 +122,7 @@ class PlayerRepository(
     private val _activeOverlaySheet = MutableStateFlow(PlayerOverlaySheet.NONE)
     val activeOverlaySheet: StateFlow<PlayerOverlaySheet> = _activeOverlaySheet.asStateFlow()
 
-    private val content = PlayerContentRepository(musicService, lyricsDiskCache, lyricsTranslationService)
+    private val content = PlayerContentRepository(musicService, lyricsDiskCache, lyricsTranslationService, discoveryRepository)
     val lyricsState: StateFlow<LyricsUiState> = content.lyrics
     val relatedState: StateFlow<RelatedUiState> = content.related
     val isTranslationEnabled: StateFlow<Boolean> = content.translationEnabled
@@ -304,13 +306,16 @@ class PlayerRepository(
             android.os.Bundle().apply {
                 putBundle("item", trackToMediaItem(track).toBundle())
                 putString("entryId", track.queueEntryId)
+                putLong("resumePositionMs", (track.resumePositionMs ?: 0L).coerceAtLeast(0L))
             })
     }
     fun playTracks(tracks: List<Track>, startIndex: Int = 0) = whenReady {
         if (tracks.isEmpty()) { clearQueue(); return@whenReady }
         val ctrl = controller ?: return@whenReady
+        val safeIndex = startIndex.coerceIn(tracks.indices)
+        val startPosMs = (tracks.getOrNull(safeIndex)?.resumePositionMs ?: 0L).coerceAtLeast(0L)
         ctrl.setMediaItems(tracks.map { trackToMediaItem(it.copy(isImplicit = false, queueEntryId = java.util.UUID.randomUUID().toString())) },
-            startIndex.coerceIn(tracks.indices), 0)
+            safeIndex, startPosMs)
         ctrl.prepare(); ctrl.play()
     }
     fun playTracksShuffled(tracks: List<Track>) = whenReady {

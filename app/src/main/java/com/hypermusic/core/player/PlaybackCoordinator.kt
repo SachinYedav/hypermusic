@@ -60,7 +60,11 @@ class PlaybackCoordinator(
     private var lastTick = SystemClock.elapsedRealtime()
     private var wasPlaying = false
     private var historyEpoch = history.generation
+    private var trackGeneration = 0L
+    private var episodeGeneration = 0L
     private var lastCheckpoint = 0L
+    private var lastHistoryFlush = 0L
+    private val podcastProgress = PodcastProgressTracker(history.generation)
     private var retriedEntry: String? = null
     private val failures = ConsecutiveFailurePolicy()
     private var recovery: Job? = null
@@ -145,9 +149,14 @@ class PlaybackCoordinator(
             while (isActive) {
                 delay(1_000)
                 accrue()
-                if (player.isPlaying && SystemClock.elapsedRealtime() - lastCheckpoint >= 10_000) {
-                    checkpoint()
-                    flushHistory()
+                if (player.isPlaying) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (persistent && now - lastCheckpoint >= 10_000) {
+                        checkpoint()
+                    }
+                    if (now - lastHistoryFlush >= 10_000) {
+                        flushHistory()
+                    }
                 }
             }
         }
@@ -158,6 +167,26 @@ class PlaybackCoordinator(
 
     private fun isVideo(track: Track) = track.trackType in setOf("video", "podcast", "podcast_episode") && !track.isDeviceOrigin()
     private fun entries() = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaMetadata.extras?.getString("queueEntryId") ?: player.getMediaItemAt(it).mediaId }
+
+    private fun matchesActiveMediaItem(current: Track?): Boolean {
+        current ?: return false
+        val activeItem = player.currentMediaItem ?: return false
+        val activeEntryId = activeItem.mediaMetadata.extras?.getString("queueEntryId") ?: activeItem.mediaId
+        val currentEntryId = current.queueEntryId ?: current.id
+        return activeEntryId == currentEntryId
+    }
+
+    private fun persistPodcastCommand(command: PodcastProgressTracker.PersistCommand?) {
+        command ?: return
+        history.saveEpisodeProgress(
+            track = command.track,
+            positionMs = command.positionMs,
+            durationMs = command.durationMs,
+            completed = command.completed,
+            generation = command.generation,
+            forcePersistPosition = command.forcePersistPosition
+        )
+    }
 
     /** Called synchronously by the session adapter, before its mutation reaches event callbacks. */
     fun invalidateSelection(clear: Boolean = false) {
@@ -197,12 +226,15 @@ class PlaybackCoordinator(
             return
         }
         accrue()
-        flushHistory()
+        flushHistory(completed = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
         track = nextTrack
         session = UUID.randomUUID().toString()
         activeMs = 0
         lastTick = SystemClock.elapsedRealtime()
         historyEpoch = history.generation
+        trackGeneration = nextTrack?.let { history.trackGeneration(it.id) } ?: 0L
+        episodeGeneration = nextTrack?.let { history.episodeGeneration(it.id) } ?: 0L
+        podcastProgress.resetForTrack(historyEpoch)
         retriedEntry = null
         state.error.value = null
         timer.onTrackTransition(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
@@ -222,9 +254,33 @@ class PlaybackCoordinator(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         timer.onPlayingChanged(isPlaying)
+        if (isPlaying) {
+            podcastProgress.onPlayingStarted(history.generation)
+        }
         accrue()
         wasPlaying = isPlaying
         if (!isPlaying) flushHistory()
+    }
+
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int
+    ) {
+        if (released || restoring) return
+        if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
+        if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
+        val current = track ?: return
+        if (!matchesActiveMediaItem(current)) return
+        persistPodcastCommand(
+            podcastProgress.onExplicitSeek(
+                track = current,
+                seekPositionMs = newPosition.positionMs,
+                playerDurationMs = player.duration,
+                currentEpoch = history.generation,
+                restoring = restoring
+            )
+        )
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -254,7 +310,20 @@ class PlaybackCoordinator(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_ENDED) timer.onTrackTransition(true)
+        if (playbackState == Player.STATE_ENDED) {
+            val current = track
+            if (matchesActiveMediaItem(current)) {
+                persistPodcastCommand(
+                    podcastProgress.onEnded(
+                        track = current,
+                        playerDurationMs = player.duration,
+                        currentEpoch = history.generation,
+                        restoring = restoring
+                    )
+                )
+            }
+            timer.onTrackTransition(true)
+        }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -413,17 +482,62 @@ class PlaybackCoordinator(
         }
     }
 
+    private fun capturePodcastProgress() {
+        if (restoring || released) return
+        val current = track ?: return
+        if (!matchesActiveMediaItem(current)) return
+        podcastProgress.samplePosition(
+            track = current,
+            positionMs = player.currentPosition,
+            playerDurationMs = player.duration,
+            isPlaying = player.isPlaying,
+            restoring = restoring
+        )
+    }
+
     private fun accrue() {
         val now = SystemClock.elapsedRealtime()
+        val currentTrack = track
         if (historyEpoch != history.generation) {
             activeMs = if (wasPlaying) (now - maxOf(lastTick, history.clearedAtMs)).coerceAtLeast(0) else 0
-            session = UUID.randomUUID().toString(); historyEpoch = history.generation
-        } else if (wasPlaying) activeMs += (now - lastTick).coerceAtLeast(0)
+            session = UUID.randomUUID().toString()
+            historyEpoch = history.generation
+            trackGeneration = currentTrack?.let { history.trackGeneration(it.id) } ?: 0L
+            episodeGeneration = currentTrack?.let { history.episodeGeneration(it.id) } ?: 0L
+            podcastProgress.syncHistoryEpoch(historyEpoch, isPlaying = wasPlaying)
+        } else if (currentTrack != null && trackGeneration != history.trackGeneration(currentTrack.id)) {
+            trackGeneration = history.trackGeneration(currentTrack.id)
+            episodeGeneration = history.episodeGeneration(currentTrack.id)
+            activeMs = 0L
+            session = UUID.randomUUID().toString()
+            podcastProgress.resetOnExternalClear(isPlaying = wasPlaying)
+        } else {
+            if (currentTrack != null && episodeGeneration != history.episodeGeneration(currentTrack.id)) {
+                episodeGeneration = history.episodeGeneration(currentTrack.id)
+                podcastProgress.resetOnExternalClear(isPlaying = wasPlaying)
+            }
+            if (wasPlaying) activeMs += (now - lastTick).coerceAtLeast(0)
+        }
         failures.onPlayingTime(activeMs)
+        capturePodcastProgress()
         lastTick = now
     }
 
-    private fun flushHistory() { track?.let { history.checkpoint(it, session, activeMs, historyEpoch) } }
+    private fun flushHistory(completed: Boolean = false) {
+        lastHistoryFlush = SystemClock.elapsedRealtime()
+        val currentTrack = track ?: return
+        if (historyEpoch != history.generation) return
+        if (trackGeneration != history.trackGeneration(currentTrack.id)) return
+        history.checkpoint(currentTrack, session, activeMs, historyEpoch)
+        if (episodeGeneration != history.episodeGeneration(currentTrack.id)) return
+        persistPodcastCommand(
+            podcastProgress.buildFlush(
+                track = currentTrack,
+                completed = completed,
+                currentEpoch = history.generation
+            )
+        )
+    }
 
     fun checkpoint() {
         if (restoring || !persistent || released) return
@@ -532,18 +646,23 @@ class PlaybackCoordinator(
         restartAttempt(play = true)
     }
 
-    fun playTrack(track: Track, entryId: String?) {
+    fun playTrack(track: Track, entryId: String?, resumePositionMs: Long = 0L) {
         val index = if (entryId != null) entries().indexOf(entryId) else
             (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == track.id } ?: -1
         // A row removed since the controller rendered it must not become a new selection.
         if (entryId != null && index < 0) return
         invalidateSelection()
+        val startPosMs = resumePositionMs.coerceAtLeast(0L)
         if (index >= 0) {
             val item = player.getMediaItemAt(index)
             if (TrackMediaItemMapper.fromMediaItem(item).isImplicit) player.replaceMediaItem(index, TrackMediaItemMapper.promote(item))
-            player.seekToDefaultPosition(index)
+            val effectivePosMs = if (startPosMs > 0L) {
+                if (index == player.currentMediaItemIndex) maxOf(player.currentPosition.coerceAtLeast(0L), startPosMs) else startPosMs
+            } else 0L
+            if (effectivePosMs > 0L) player.seekTo(index, effectivePosMs) else player.seekToDefaultPosition(index)
         } else {
-            player.setMediaItem(mediaItem(track.copy(isImplicit = false, queueEntryId = UUID.randomUUID().toString())))
+            val item = mediaItem(track.copy(isImplicit = false, queueEntryId = UUID.randomUUID().toString()))
+            if (startPosMs > 0L) player.setMediaItem(item, startPosMs) else player.setMediaItem(item)
         }
         player.prepare()
         player.play()

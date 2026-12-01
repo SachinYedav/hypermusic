@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -87,7 +88,7 @@ class DeviceMediaRepository(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            e.printStackTrace()
+            Logger.e("DeviceMediaRepository", "Failed to query device audio files", e)
         }
         tracks
     }

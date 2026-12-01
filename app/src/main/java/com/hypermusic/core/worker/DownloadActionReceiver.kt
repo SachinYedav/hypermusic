@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.hypermusic.core.data.repository.DownloadRepository
+import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,7 +26,7 @@ class DownloadActionReceiver : BroadcastReceiver(), KoinComponent {
                 try {
                     downloadRepository.cancelDownload(trackId)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Logger.e("DownloadActionReceiver", "Failed to cancel download", e)
                 } finally {
                     pendingResult.finish()
                 }

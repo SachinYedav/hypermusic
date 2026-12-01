@@ -8,7 +8,8 @@ enum class ArtworkQuality(val sizeParam: String) {
     THUMBNAIL("w240-h240-c-l90-rj"),
     CARD("w544-h544-c-l90-rj"),
     VIDEO_CARD("w1200-h675-c-l90-rj"),
-    HERO("w1200-h1200-c-l90-rj")
+    HERO("w1200-h1200-c-l90-rj"),
+    BACKDROP("w1500-h844-l90-rj")
 }
 
 /**
@@ -47,7 +48,7 @@ object ArtworkUrlResolver {
             val clean = if (url.contains("?")) url.substringBefore("?") else url
             val base = clean.substringBeforeLast("/")
             return when (quality) {
-                ArtworkQuality.HERO, ArtworkQuality.VIDEO_CARD -> "$base/maxresdefault.jpg"
+                ArtworkQuality.HERO, ArtworkQuality.VIDEO_CARD, ArtworkQuality.BACKDROP -> "$base/maxresdefault.jpg"
                 ArtworkQuality.CARD -> "$base/sddefault.jpg"
                 ArtworkQuality.THUMBNAIL -> "$base/mqdefault.jpg"
             }

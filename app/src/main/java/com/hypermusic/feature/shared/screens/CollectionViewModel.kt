@@ -270,7 +270,7 @@ class CollectionViewModel(
                     title = details.title,
                     subtitle = details.subtitle.ifBlank { null },
                     artworkUrl = details.artworkUrl.ifBlank { null },
-                    previewTracks = details.tracks.take(4)
+                    previewTracks = details.tracks.take(3)
                 )
             }
         }

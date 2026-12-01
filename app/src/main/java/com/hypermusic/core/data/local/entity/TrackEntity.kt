@@ -18,5 +18,6 @@ data class TrackEntity(
     val localArtworkPath: String? = null,
     val isLiked: Boolean = false,
     val addedAt: Long = System.currentTimeMillis(),
-    val trackType: String = "song"
+    val trackType: String = "song",
+    val isExplicit: Boolean = false
 )

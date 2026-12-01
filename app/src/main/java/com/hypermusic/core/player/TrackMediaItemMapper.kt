@@ -21,7 +21,9 @@ object TrackMediaItemMapper {
         val deviceOrigin = track.isDeviceOrigin()
         val entry = track.copy(
             isDeviceLocal = deviceOrigin,
-            queueEntryId = track.queueEntryId ?: UUID.randomUUID().toString()
+            queueEntryId = track.queueEntryId ?: UUID.randomUUID().toString(),
+            subtitleOverride = null,
+            resumePositionMs = null
         )
         val extras = Bundle().apply {
             putString(TRACK, json.encodeToString(entry))
