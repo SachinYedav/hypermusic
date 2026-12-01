@@ -2,6 +2,38 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.2.0",
+      "versionCode": 2,
+      "date": "2026-12-01",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.2.0",
+      "summary": "Discover music on Home based on what you listen to, pick up unfinished podcast episodes, and turn a clip from your music into a ringtone.",
+      "details": {
+        "features": [
+          "Music recommendations on Home. Find related songs, albums and playlists based on your listening history, liked songs and favorite artists.",
+          "Keep listening. Resume unfinished podcast episodes from Home at your saved position. Remove an episode from the shelf through its menu.",
+          "Ringtone editor. Trim and preview up to 40 seconds from a supported downloaded track or a music file on your device. Save the clip to Ringtones or set it as your phone's ringtone."
+        ],
+        "improvements": [
+          "Artists you love. Home now considers the artists you listen to alongside those you follow or visit.",
+          "Jump back in. Redesigned collection cards show up to three tracks and let you play the preview directly from Home.",
+          "Home appearance. The header displays artwork when the feed provides it. The Ambient Accent Theme setting has been removed.",
+          "Queue navigation. Opening the queue now scrolls smoothly to the current track.",
+          "Storage controls. Clear Cache now also clears saved discovery recommendations. Clear History also removes saved podcast positions."
+        ],
+        "fixes": [
+          "Search suggestions. Opening a suggestion's three-dot menu now keeps the suggestions visible behind it."
+        ]
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.2.0.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.2.0/HyperMusic-0.2.0.apk",
+        "bytes": 7969874,
+        "sha256": "7b777633943d4932abdb67721b15f1843bb8cdfea8220a2a81ddf7cd9b98b111"
+      }
+    },
+    {
       "version": "0.1.0",
       "versionCode": 1,
       "date": "2026-11-25",
@@ -39,67 +71,47 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.1.0",
-    "versionCode": 1,
+    "latestVersion": "0.2.0",
+    "versionCode": 2,
     "forceUpdate": false,
-    "releaseDate": "2026-11-25",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.1.0/HyperMusic-0.1.0.apk",
+    "releaseDate": "2026-12-01",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.2.0/HyperMusic-0.2.0.apk",
     "changelog": [
       {
         "type": "feature",
-        "text": "Discovery and search. Browse new releases, moods and mixes, or find songs, albums, artists and podcasts. Includes search suggestions, voice search on supported devices, and content language and region settings."
+        "text": "Music recommendations on Home. Find related songs, albums and playlists based on your listening history, liked songs and favorite artists."
       },
       {
         "type": "feature",
-        "text": "Background playback. Listen to music and podcasts with notification and lock-screen controls. Switch to video for supported content."
+        "text": "Keep listening. Resume unfinished podcast episodes from Home at your saved position. Remove an episode from the shelf through its menu."
       },
       {
         "type": "feature",
-        "text": "Local music. Browse music in your library’s From Device section. Device files support playback and queueing; adding them to Liked Songs or saved playlists is not supported."
+        "text": "Ringtone editor. Trim and preview up to 40 seconds from a supported downloaded track or a music file on your device. Save the clip to Ringtones or set it as your phone's ringtone."
       },
       {
-        "type": "feature",
-        "text": "Offline downloads. Download supported tracks and podcast episodes, including video for supported podcasts. Pause, resume or cancel downloads, with a Wi-Fi-only option."
+        "type": "improvement",
+        "text": "Artists you love. Home now considers the artists you listen to alongside those you follow or visit."
       },
       {
-        "type": "feature",
-        "text": "Your library. Create playlists, like tracks, save albums and podcasts, follow artists, and keep episodes for later. Your library is stored locally, with no HyperMusic account required."
+        "type": "improvement",
+        "text": "Jump back in. Redesigned collection cards show up to three tracks and let you play the preview directly from Home."
       },
       {
-        "type": "feature",
-        "text": "Queue and history. Add, remove and reorder tracks, shuffle or repeat, and enable autoplay. Optionally keep your queue between sessions and revisit recently played tracks."
+        "type": "improvement",
+        "text": "Home appearance. The header displays artwork when the feed provides it. The Ambient Accent Theme setting has been removed."
       },
       {
-        "type": "feature",
-        "text": "Lyrics and sharing. View synced or plain lyrics where available, translate lyrics on demand, share selected lines as text or a lyric card, and share track links."
+        "type": "improvement",
+        "text": "Queue navigation. Opening the queue now scrolls smoothly to the current track."
       },
       {
-        "type": "feature",
-        "text": "Quality settings. Choose Data Saver, Standard or High separately for streaming and downloads. Available quality depends on the source."
+        "type": "improvement",
+        "text": "Storage controls. Clear Cache now also clears saved discovery recommendations. Clear History also removes saved podcast positions."
       },
       {
-        "type": "feature",
-        "text": "Sound controls. Adjust equalizer bands or use presets, bass boost, virtualizer, loudness boost and skip silence. Some audio effects depend on device support."
-      },
-      {
-        "type": "feature",
-        "text": "Sleep timer. Stop playback after 15, 30, 45 or 60 minutes, or when the current track ends."
-      },
-      {
-        "type": "feature",
-        "text": "Themes and player colors. Choose Light, Dark or System Default, with optional artwork-driven player colors."
-      },
-      {
-        "type": "feature",
-        "text": "Widgets and shortcuts. Choose from four home-screen widget layouts. Open Search, Playlists, Liked Songs or History through supported launcher shortcuts."
-      },
-      {
-        "type": "feature",
-        "text": "Storage and updates. Review storage usage, clear caches, history or downloads, and check for app updates from Settings."
-      },
-      {
-        "type": "feature",
-        "text": "No app-inserted ads. HyperMusic does not insert ads into playback or display ad banners. Sponsorships included in the original content may still play."
+        "type": "fix",
+        "text": "Search suggestions. Opening a suggestion's three-dot menu now keeps the suggestions visible behind it."
       }
     ]
   }
