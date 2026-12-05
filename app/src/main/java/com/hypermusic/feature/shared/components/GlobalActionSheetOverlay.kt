@@ -1,5 +1,10 @@
 package com.hypermusic.feature.shared.components
 
+import com.hypermusic.core.model.RadioEndpoint
+import com.hypermusic.core.model.canStartMusicMix
+import com.hypermusic.core.utils.NetworkUtils
+import com.hypermusic.core.player.PlaybackSource
+import com.hypermusic.core.player.QueuePlacement
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -22,8 +27,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.hypermusic.navigation.navigateToArtist
+import com.hypermusic.navigation.navigateToArtistCredit
 import com.hypermusic.navigation.navigateToCollection
 import com.hypermusic.navigation.navigateToRingtoneEditor
+import com.hypermusic.navigation.navigateToUserProfile
 import com.hypermusic.feature.ringtone.rememberCanEditRingtone
 import com.hypermusic.core.designsystem.components.AppFloatingBottomSheet
 import com.hypermusic.core.designsystem.components.MediaArtwork
@@ -31,6 +38,7 @@ import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
+import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.core.utils.ShareHelper
 import com.hypermusic.core.utils.ShareType
 import com.hypermusic.feature.shared.state.ActionContext
@@ -164,7 +172,7 @@ fun GlobalActionSheetOverlay(
                                 item {
                                     ActionRow(
                                         icon = AppIcons.Trash2,
-                                        label = "Remove from Keep listening",
+                                        label = "Remove from resume list",
                                         iconColor = MaterialTheme.colorScheme.error,
                                         textColor = MaterialTheme.colorScheme.error,
                                         onClick = { actionSheetViewModel.removeFromKeepListening(ctx.track.id) }
@@ -186,7 +194,14 @@ fun GlobalActionSheetOverlay(
                                 id = ctx.id,
                                 title = ctx.title,
                                 isAlbum = true,
+                                isLocal = ctx.isLocal,
+                                radioEndpoint = ctx.radioEndpoint,
+                                loadedTracks = ctx.loadedTracks,
+                                isDetailsScreen = ctx.isDetailsScreen,
+                                creatorId = ctx.creatorId,
+                                creatorIsUserProfile = ctx.creatorIsUserProfile,
                                 viewModel = actionSheetViewModel,
+                                navController = navController,
                                 context = context
                             )
                         }
@@ -195,7 +210,14 @@ fun GlobalActionSheetOverlay(
                                 id = ctx.id,
                                 title = ctx.title,
                                 isAlbum = false,
+                                isLocal = ctx.isLocal,
+                                radioEndpoint = ctx.radioEndpoint,
+                                loadedTracks = ctx.loadedTracks,
+                                isDetailsScreen = ctx.isDetailsScreen,
+                                creatorId = ctx.creatorId,
+                                creatorIsUserProfile = ctx.creatorIsUserProfile,
                                 viewModel = actionSheetViewModel,
+                                navController = navController,
                                 context = context
                             )
                         }
@@ -205,7 +227,12 @@ fun GlobalActionSheetOverlay(
                                 title = ctx.title,
                                 author = ctx.author,
                                 artworkUrl = ctx.artworkUrl,
+                                loadedTracks = ctx.loadedTracks,
+                                isDetailsScreen = ctx.isDetailsScreen,
+                                creatorId = ctx.creatorId,
+                                creatorIsUserProfile = ctx.creatorIsUserProfile,
                                 viewModel = actionSheetViewModel,
+                                navController = navController,
                                 context = context
                             )
                         }
@@ -214,6 +241,8 @@ fun GlobalActionSheetOverlay(
                                 id = ctx.id,
                                 name = ctx.name,
                                 avatarUrl = ctx.avatarUrl,
+                                radioEndpoint = ctx.radioEndpoint,
+                                isUserProfile = ctx.isUserProfile,
                                 viewModel = actionSheetViewModel,
                                 navController = navController,
                                 context = context
@@ -229,6 +258,7 @@ fun GlobalActionSheetOverlay(
     val playlistSelectorTracks by actionSheetViewModel.playlistSelectorTracks.collectAsState()
     if (playlistSelectorTracks != null) {
         PlaylistSelectorSheet(
+            preserveOccurrences = actionSheetViewModel.preservePlaylistOccurrences,
             tracks = playlistSelectorTracks!!,
             onDismiss = { actionSheetViewModel.closePlaylistSelector() }
         )
@@ -243,6 +273,11 @@ private fun LazyListScope.renderTrackActions(
     navController: NavController,
     context: Context
 ) {
+    if (track.canStartMusicMix()) {
+        item {
+            ActionRow(icon = AppIcons.Radio, label = "Start mix", onClick = { viewModel.startMix(track) })
+        }
+    }
     item {
         ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = { viewModel.playNext(track) })
     }
@@ -280,21 +315,23 @@ private fun LazyListScope.renderTrackActions(
             }
         )
     }
-    item {
-        ActionRow(
-            icon = AppIcons.User,
-            label = "Go to Artist",
-            onClick = {
-                viewModel.closeSheet()
-                if (!track.artists.isNullOrEmpty()) {
-                    if (track.artists.size == 1) {
-                        navController.navigateToArtist(track.artists[0].id)
+    val artists = track.artists.normalizedArtistCredits()
+    if (artists.isNotEmpty()) {
+        item {
+            val artist = artists.singleOrNull()
+            ActionRow(
+                icon = AppIcons.User,
+                label = if (artist?.isUserProfile == true) "Go to Profile" else "Go to Artist",
+                onClick = {
+                    if (artist == null) {
+                        viewModel.openArtistSelector(artists)
                     } else {
-                        viewModel.openArtistSelector(track.artists)
+                        viewModel.closeSheet()
+                        navController.navigateToArtistCredit(artist.id, artist.isUserProfile)
                     }
                 }
-            }
-        )
+            )
+        }
     }
     item {
         if (rememberCanEditRingtone(track)) ActionRow(icon = AppIcons.Bell, label = "Set as Ringtone", onClick = {
@@ -393,53 +430,94 @@ private fun LazyListScope.renderContainerActions(
     id: String,
     title: String,
     isAlbum: Boolean,
+    isLocal: Boolean,
+    radioEndpoint: RadioEndpoint?,
+    loadedTracks: List<Track>?,
+    isDetailsScreen: Boolean,
+    creatorId: String?,
+    creatorIsUserProfile: Boolean,
     viewModel: ActionSheetViewModel,
+    navController: NavController,
     context: Context
 ) {
     val typeName = if (isAlbum) "Album" else "Playlist"
     val shareType = if (isAlbum) ShareType.ALBUM else ShareType.PLAYLIST
 
-    item {
-        ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
-            viewModel.playContainer(id, isAlbum)
-        })
+    val source = PlaybackSource(if (isAlbum) PlaybackSource.Kind.ALBUM else PlaybackSource.Kind.PLAYLIST, title, id)
+    if (radioEndpoint != null && !isLocal && NetworkUtils.isValidatedConnection(context)) {
+        item {
+            ActionRow(icon = AppIcons.Radio, label = "Start mix", onClick = { viewModel.startMix(title, radioEndpoint) })
+        }
+    }
+    if (!isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
+                viewModel.playContainer(source, QueuePlacement.PLAY, isLocal, loadedTracks)
+            })
+        }
+        item {
+            ActionRow(icon = AppIcons.Shuffle, label = "Shuffle Play", onClick = {
+                viewModel.playContainer(source, QueuePlacement.SHUFFLE, isLocal, loadedTracks)
+            })
+        }
     }
     item {
-        ActionRow(icon = AppIcons.Shuffle, label = "Shuffle Play", onClick = {
-            viewModel.playContainer(id, isAlbum, shuffle = true)
+        ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = {
+            viewModel.playContainer(source, QueuePlacement.NEXT, isLocal, loadedTracks)
         })
     }
     item {
         ActionRow(icon = AppIcons.AddToQueue, label = "Add to Queue", onClick = {
-            viewModel.playContainer(id, isAlbum, appendToQueue = true)
+            viewModel.playContainer(source, QueuePlacement.APPEND, isLocal, loadedTracks)
         })
     }
-    item {
-        val isSaved by if (isAlbum) {
-            viewModel.isAlbumSavedFlow(id).collectAsState(initial = false)
-        } else {
-            viewModel.isPlaylistSavedFlow(id).collectAsState(initial = false)
+    val selectableTracks = loadedTracks?.filterNot { it.isDeviceOrigin() }.orEmpty()
+    if (!isLocal && selectableTracks.isNotEmpty()) {
+        item {
+            ActionRow(icon = AppIcons.AddToPlaylist, label = "Add to Playlist", onClick = {
+                viewModel.openPlaylistSelector(selectableTracks, preserveOccurrences = true)
+            })
         }
-        ActionRow(
-            icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
-            label = if (isSaved) "Remove from Library" else "Save $typeName",
-            iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
-            onClick = {
-                if (isAlbum) viewModel.toggleSaveAlbum(id, isSaved)
-                else viewModel.toggleSavePlaylist(id, isSaved)
+    }
+    if (!creatorId.isNullOrBlank()) {
+        item {
+            val creatorLabel = if (creatorIsUserProfile) "Go to Profile" else "Go to Artist"
+            ActionRow(icon = AppIcons.User, label = creatorLabel, onClick = {
+                viewModel.closeSheet()
+                navController.navigateToArtistCredit(creatorId, creatorIsUserProfile)
+            })
+        }
+    }
+    if (!isDetailsScreen) {
+        item {
+            val isSaved by if (isAlbum) {
+                viewModel.isAlbumSavedFlow(id).collectAsState(initial = false)
+            } else {
+                viewModel.isPlaylistSavedFlow(id).collectAsState(initial = false)
             }
-        )
+            ActionRow(
+                icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
+                label = if (isSaved) "Remove from Library" else "Save $typeName",
+                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    if (isAlbum) viewModel.toggleSaveAlbum(id, isSaved)
+                    else viewModel.toggleSavePlaylist(id, isSaved)
+                }
+            )
+        }
+        item {
+            ActionRow(icon = AppIcons.ArrowDownToLine, label = "Download", onClick = {
+                viewModel.downloadContainer(id, isAlbum)
+            })
+        }
     }
-    item {
-        ActionRow(icon = AppIcons.ArrowDownToLine, label = "Download", onClick = {
-            viewModel.downloadContainer(id, isAlbum)
-        })
-    }
-    item {
-        ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
-            ShareHelper.shareContent(context, shareType, id, title)
-            viewModel.closeSheet()
-        })
+    if (!isLocal) {
+        item {
+            ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
+                ShareHelper.shareContent(context, shareType, id, title)
+                viewModel.closeSheet()
+            })
+        }
     }
 }
 
@@ -448,29 +526,54 @@ private fun LazyListScope.renderPodcastShowActions(
     title: String,
     author: String,
     artworkUrl: String?,
+    loadedTracks: List<Track>?,
+    isDetailsScreen: Boolean,
+    creatorId: String?,
+    creatorIsUserProfile: Boolean,
     viewModel: ActionSheetViewModel,
+    navController: NavController,
     context: Context
 ) {
-    item {
-        ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
-            viewModel.playPodcastShow(id)
-        })
+    if (!isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
+                viewModel.queuePodcastShow(id, title, QueuePlacement.PLAY, loadedTracks)
+            })
+        }
     }
     item {
         ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = {
-            viewModel.queuePodcastShowNext(id)
+            viewModel.queuePodcastShow(id, title, QueuePlacement.NEXT, loadedTracks)
         })
     }
-    item {
-        val isSaved by viewModel.isPodcastSavedFlow(id).collectAsState(initial = false)
-        ActionRow(
-            icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
-            label = if (isSaved) "Remove from Library" else "Save Podcast",
-            iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
-            onClick = {
-                viewModel.toggleSavePodcastShow(id, isSaved, title, author, artworkUrl)
-            }
-        )
+    if (!loadedTracks.isNullOrEmpty()) {
+        item {
+            ActionRow(icon = AppIcons.AddToQueue, label = "Add to Queue", onClick = {
+                viewModel.queuePodcastShow(id, title, QueuePlacement.APPEND, loadedTracks)
+            })
+        }
+    }
+    if (!creatorId.isNullOrBlank()) {
+        item {
+            val creatorLabel = if (creatorIsUserProfile) "Go to Profile" else "Go to Creator"
+            ActionRow(icon = AppIcons.User, label = creatorLabel, onClick = {
+                viewModel.closeSheet()
+                navController.navigateToArtistCredit(creatorId, creatorIsUserProfile)
+            })
+        }
+    }
+    if (!isDetailsScreen) {
+        item {
+            val isSaved by viewModel.isPodcastSavedFlow(id).collectAsState(initial = false)
+            ActionRow(
+                icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
+                label = if (isSaved) "Remove from Library" else "Save Podcast",
+                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    viewModel.toggleSavePodcastShow(id, isSaved, title, author, artworkUrl)
+                }
+            )
+        }
     }
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
@@ -484,29 +587,42 @@ private fun LazyListScope.renderArtistActions(
     id: String,
     name: String,
     avatarUrl: String?,
+    radioEndpoint: RadioEndpoint?,
+    isUserProfile: Boolean,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
 ) {
+    if (radioEndpoint != null && !isUserProfile && NetworkUtils.isValidatedConnection(context)) {
+        item {
+            ActionRow(icon = AppIcons.Radio, label = "Start mix", onClick = { viewModel.startMix(name, radioEndpoint) })
+        }
+    }
     item {
         ActionRow(icon = AppIcons.User, label = "Go to Profile", onClick = {
             viewModel.closeSheet()
-            navController.navigateToArtist(id)
+            if (isUserProfile) {
+                navController.navigateToUserProfile(id)
+            } else {
+                navController.navigateToArtist(id)
+            }
         })
     }
-    item {
-        var isSaved by remember(id) { mutableStateOf(false) }
-        LaunchedEffect(id) {
-            isSaved = viewModel.isArtistSaved(id)
-        }
-        ActionRow(
-            icon = if (isSaved) AppIcons.UserCheck else AppIcons.UserPlus,
-            label = if (isSaved) "Unfollow" else "Follow",
-            iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
-            onClick = {
-                viewModel.toggleFollowArtist(id, name, avatarUrl, isSaved)
+    if (!isUserProfile) {
+        item {
+            var isSaved by remember(id) { mutableStateOf(false) }
+            LaunchedEffect(id) {
+                isSaved = viewModel.isArtistSaved(id)
             }
-        )
+            ActionRow(
+                icon = if (isSaved) AppIcons.UserCheck else AppIcons.UserPlus,
+                label = if (isSaved) "Unfollow" else "Follow",
+                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    viewModel.toggleFollowArtist(id, name, avatarUrl, isSaved)
+                }
+            )
+        }
     }
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
@@ -525,6 +641,7 @@ fun ActionSheetHeader(context: ActionContext) {
     val isCircular: Boolean
     val trackType: String?
     val isDeviceLocal: Boolean
+    val isExplicit: Boolean
 
     when (context) {
         is ActionContext.TrackContext,
@@ -552,6 +669,7 @@ fun ActionSheetHeader(context: ActionContext) {
             isCircular = false
             trackType = track.trackType
             isDeviceLocal = track.isDeviceOrigin()
+            isExplicit = track.isExplicitContent
         }
         is ActionContext.AlbumContext -> {
             title = context.title
@@ -561,6 +679,7 @@ fun ActionSheetHeader(context: ActionContext) {
             isCircular = false
             trackType = "album"
             isDeviceLocal = false
+            isExplicit = false
         }
         is ActionContext.PlaylistContext -> {
             title = context.title
@@ -569,14 +688,16 @@ fun ActionSheetHeader(context: ActionContext) {
             isCircular = false
             trackType = "playlist"
             isDeviceLocal = false
+            isExplicit = false
         }
         is ActionContext.ArtistContext -> {
             title = context.name
-            subtitle = "Artist"
+            subtitle = if (context.isUserProfile) "Profile" else "Artist"
             artworkUrl = context.avatarUrl
             isCircular = true
-            trackType = "artist"
+            trackType = if (context.isUserProfile) "user_profile" else "artist"
             isDeviceLocal = false
+            isExplicit = false
         }
         is ActionContext.PodcastContext -> {
             title = context.title
@@ -586,6 +707,7 @@ fun ActionSheetHeader(context: ActionContext) {
             isCircular = false
             trackType = "podcast"
             isDeviceLocal = false
+            isExplicit = false
         }
         is ActionContext.PodcastEpisodeContext -> {
             title = context.track.title
@@ -600,6 +722,7 @@ fun ActionSheetHeader(context: ActionContext) {
             isCircular = false
             trackType = "podcast_episode"
             isDeviceLocal = false
+            isExplicit = context.track.isExplicitContent
         }
     }
 
@@ -635,13 +758,11 @@ fun ActionSheetHeader(context: ActionContext) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
+            com.hypermusic.core.designsystem.components.MediaSubtitleText(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                isExplicit = isExplicit,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

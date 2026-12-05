@@ -1,32 +1,41 @@
 package com.hypermusic.core.player
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueOrderTest {
 
     @Test
-    fun acceptsResultRequiresMatchingGenerationEntriesEnabledAndRepeatOff() {
-        val entries = listOf("a", "b", "c")
+    fun tappingLaterSuggestionMovesTheOccurrenceAheadOfAllPendingSuggestions() {
+        val order = listOf("e1", "e2", "r1", "r2", "r3")
+        val pending = setOf("r1", "r2", "r3")
+        assertEquals(order, QueueOrder.promoteSuggestion(order, "r1", pending))
+        assertEquals(listOf("e1", "e2", "r2", "r1", "r3"), QueueOrder.promoteSuggestion(order, "r2", pending))
+        assertEquals(listOf("e1", "e2", "r3", "r1", "r2"), QueueOrder.promoteSuggestion(order, "r3", pending))
+    }
 
-        assertTrue(
-            QueueOrder.acceptsResult(
-                generation = 4L,
-                currentGeneration = 4L,
-                requestedEntries = entries,
-                currentEntries = entries,
-                enabled = true,
-                repeatOff = true
-            )
-        )
-        assertFalse(QueueOrder.acceptsResult(3L, 4L, entries, entries, enabled = true, repeatOff = true))
-        assertFalse(QueueOrder.acceptsResult(4L, 4L, entries, listOf("a", "b"), enabled = true, repeatOff = true))
-        assertFalse(QueueOrder.acceptsResult(4L, 4L, entries, entries, enabled = false, repeatOff = true))
-        assertFalse(QueueOrder.acceptsResult(4L, 4L, entries, entries, enabled = true, repeatOff = false))
+    @Test
+    fun promotionPreservesBothCanonicalAndShuffledOrderAndSupportsDragAndAppend() {
+        val physical = listOf("e1", "e2", "r1", "r2", "r3")
+        val shuffled = listOf("e2", "e1", "r3", "r2", "r1")
+        val pending = setOf("r1", "r2", "r3")
+
+        val newPhysical = QueueOrder.promoteSuggestion(physical, "r2", pending)
+        val active = QueueOrder.promoteSuggestion(shuffled, "r2", pending)
+        val remaining = pending - "r2"
+        assertEquals(listOf("e1", "e2", "r2", "r1", "r3"), newPhysical)
+        assertEquals(listOf("e2", "e1", "r2", "r3", "r1"), active)
+        assertEquals(listOf("e2", "r2", "e1", "r3", "r1"),
+            QueueOrder.moveInTraversal(active, "r2", "r2", "e1", remaining))
+        assertNull(QueueOrder.moveInTraversal(active, "r2", "r2", "r1", remaining))
+        val appended = active.toMutableList().apply {
+            add(QueueOrder.suggestionBoundary(active, remaining), "manual")
+        }
+        assertEquals(listOf("e2", "e1", "r2", "manual", "r3", "r1"), appended)
+        val reshuffled = QueueOrder.buildShuffledTraversal(appended, "r2", remaining, seed = 7L)
+        assertEquals(appended, reshuffled)
     }
 
     @Test

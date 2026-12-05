@@ -2,12 +2,14 @@ package com.hypermusic.core.extractor.engine
 
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.VideoStream
 import kotlin.math.abs
 
 internal object StreamSelector {
     fun audio(streams: List<AudioStream?>, quality: String): AudioStream? {
-        val available = streams.filterNotNull().filter { !it.content.isNullOrBlank() }
+        val available = streams.filterNotNull().filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+            !it.content.isNullOrBlank() }
         val rated = available.filter { it.averageBitrate > 0 }
         val selected = when (quality) {
             "data_saver" -> rated.minByOrNull { it.averageBitrate }
@@ -24,7 +26,8 @@ internal object StreamSelector {
 
     /** Never selects a video-only stream; callers supply NewPipe's progressive stream list. */
     fun progressiveVideo(streams: List<VideoStream?>): VideoStream? {
-        val available = streams.filterNotNull().filter { !it.isVideoOnly() && !it.content.isNullOrBlank() }
+        val available = streams.filterNotNull().filter { !it.isVideoOnly() && it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+            !it.content.isNullOrBlank() }
         return available.firstOrNull { it.format == MediaFormat.MPEG_4 && it.getResolution() in setOf("360p", "480p") }
             ?: available.firstOrNull { it.format == MediaFormat.MPEG_4 }
             ?: available.firstOrNull()

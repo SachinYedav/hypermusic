@@ -8,7 +8,6 @@ import androidx.media3.common.MediaMetadata
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.model.isDeviceUri
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
@@ -26,7 +25,6 @@ object TrackMediaItemMapper {
             resumePositionMs = null
         )
         val extras = Bundle().apply {
-            putString(TRACK, json.encodeToString(entry))
             putString("queueEntryId", entry.queueEntryId)
             putString("trackType", entry.trackType)
             putBoolean("isImplicit", entry.isImplicit)
@@ -64,9 +62,4 @@ object TrackMediaItemMapper {
             queueEntryId = extras?.getString("queueEntryId"))
     }
 
-    /** Metadata promotion must retain the exact source configuration of the existing item. */
-    fun promote(item: MediaItem): MediaItem = item.buildUpon().setMediaMetadata(
-        toMediaItem(fromMediaItem(item).copy(isImplicit = false),
-            item.localConfiguration?.uri?.toString().orEmpty()).mediaMetadata
-    ).build()
 }

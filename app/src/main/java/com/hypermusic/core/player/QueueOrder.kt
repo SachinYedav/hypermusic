@@ -4,9 +4,17 @@ import java.util.Random
 
 /** Queue entries, unlike media IDs, are unique even when the same song is queued twice. */
 object QueueOrder {
-    fun acceptsResult(generation: Long, currentGeneration: Long, requestedEntries: List<String>,
-        currentEntries: List<String>, enabled: Boolean, repeatOff: Boolean): Boolean =
-        enabled && repeatOff && generation == currentGeneration && requestedEntries == currentEntries
+    internal fun suggestionBoundary(order: List<String>, pendingIds: Set<String>): Int =
+        order.indexOfFirst { it in pendingIds }.takeIf { it >= 0 } ?: order.size
+
+    /** The existing groups retain their order while the selected occurrence joins the retained group. */
+    internal fun promoteSuggestion(order: List<String>, id: String, pendingIds: Set<String>): List<String> {
+        val from = order.indexOf(id)
+        if (from < 0 || id !in pendingIds) return order
+        val boundary = suggestionBoundary(order, pendingIds)
+        if (from == boundary) return order
+        return order.toMutableList().apply { add(boundary, removeAt(from)) }
+    }
 
     private fun shuffleListInPlace(list: MutableList<String>, rng: Random) {
         for (i in list.size - 1 downTo 1) {

@@ -8,14 +8,27 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,28 +36,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import com.hypermusic.core.designsystem.icon.AppIcons
-import com.hypermusic.core.designsystem.icon.Music
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.hypermusic.core.designsystem.icon.AppIcons
+import com.hypermusic.core.designsystem.icon.FastForward
+import com.hypermusic.core.designsystem.icon.Music
+import com.hypermusic.core.designsystem.icon.Rewind
 import com.hypermusic.core.utils.ArtworkQuality
 import com.hypermusic.core.utils.ArtworkUrlResolver
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -67,6 +88,10 @@ fun PlayerArtwork(
     currentWidth: Dp,
     currentHeight: Dp,
     currentShape: androidx.compose.ui.graphics.Shape,
+    queueEntryId: String? = null,
+    showArtworkSeek: Boolean = false,
+    onSeekBackward: () -> Unit = {},
+    onSeekForward: () -> Unit = {},
     onClick: (() -> Unit)? = null,
     onSwipeLeft: (() -> Unit)? = null,
     onSwipeRight: (() -> Unit)? = null
@@ -78,8 +103,8 @@ fun PlayerArtwork(
     val isTrackChanged = trackId != lastTrackId
     val effectiveOffsetX = if (isTrackChanged) 0f else offsetX.value
 
-    // Only allow adjacent cards and horizontal swipe when artwork is large (expanded/resting)
     val isLargeArtwork = onClick == null && (currentWidth > 150.dp || (isLandscape && currentWidth > 90.dp))
+    val seekEnabled = isLargeArtwork && showArtworkSeek
     val isSwiping = isLargeArtwork && effectiveOffsetX != 0f
     val showPreviews = isLargeArtwork && (previewFactor > 0.01f || isSwiping)
 
@@ -263,6 +288,23 @@ fun PlayerArtwork(
             )
         }
 
+        val hasVideoFrame = rememberHasVideoFrame(
+            mediaController = mediaController,
+            queueEntryId = queueEntryId,
+            trackId = trackId,
+            isVideoMode = isVideoMode
+        )
+        val coverAlpha = remember(queueEntryId, trackId, isVideoMode) {
+            Animatable(if (!isVideoMode || !hasVideoFrame) 1f else 0f)
+        }
+        LaunchedEffect(hasVideoFrame, isVideoMode, queueEntryId, trackId) {
+            if (isVideoMode && hasVideoFrame) {
+                coverAlpha.animateTo(0f, tween(durationMillis = 150))
+            } else {
+                coverAlpha.snapTo(1f)
+            }
+        }
+
         if (isVideoMode) {
             AndroidView(
                 factory = { ctx ->
@@ -276,6 +318,7 @@ fun PlayerArtwork(
                         )
                     }
                 },
+                onRelease = { it.player = null },
                 update = { view ->
                     view.player = mediaController
                     if (view.keepScreenOn != shouldKeepScreenOn) {
@@ -291,7 +334,8 @@ fun PlayerArtwork(
                     .clip(currentShape)
                     .background(Color.Black)
             )
-        } else {
+        }
+        if (!isVideoMode || coverAlpha.value > 0.01f) {
             SingleArtworkCard(
                 url = highResUrl,
                 shape = currentShape,
@@ -301,9 +345,220 @@ fun PlayerArtwork(
                     .fillMaxSize()
                     .graphicsLayer {
                         translationX = if (isLargeArtwork) effectiveOffsetX else 0f
-                        alpha = if (isLargeArtwork) centerAlpha else 1f
+                        alpha = (if (isLargeArtwork) centerAlpha else 1f) * (if (isVideoMode) coverAlpha.value else 1f)
                     }
             )
+        }
+        if (seekEnabled) {
+            ArtworkDoubleTapSeekOverlay(
+                queueEntryId = queueEntryId,
+                cardWidth = currentWidth,
+                cardShape = currentShape,
+                effectiveOffsetX = effectiveOffsetX,
+                isSwiping = isSwiping,
+                onSeekBackward = onSeekBackward,
+                onSeekForward = onSeekForward
+            )
+        }
+    }
+}
+
+private enum class ArtworkSeekDirection { BACKWARD, FORWARD }
+
+@Composable
+private fun rememberHasVideoFrame(
+    mediaController: Player?,
+    queueEntryId: String?,
+    trackId: String?,
+    isVideoMode: Boolean
+): Boolean {
+    fun isReady(player: Player?): Boolean {
+        if (player == null || !isVideoMode) return false
+        val item = player.currentMediaItem
+        val mediaId = item?.mediaId
+        val itemEntry = item?.mediaMetadata?.extras?.getString("queueEntryId") ?: mediaId
+        val expected = queueEntryId ?: trackId
+        val matches = expected == null || itemEntry == expected || mediaId == trackId
+        return matches &&
+            player.playbackState == Player.STATE_READY &&
+            player.videoSize.width > 0 &&
+            player.videoSize.height > 0 &&
+            player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+    }
+
+    var hasVideoFrame by remember(queueEntryId, trackId, isVideoMode) {
+        mutableStateOf(isReady(mediaController))
+    }
+
+    DisposableEffect(mediaController, queueEntryId, trackId, isVideoMode) {
+        val player = mediaController
+        if (player == null || !isVideoMode) {
+            onDispose { }
+        } else {
+            if (!hasVideoFrame && isReady(player)) {
+                hasVideoFrame = true
+            }
+            val listener = object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (!hasVideoFrame && isReady(player)) {
+                        hasVideoFrame = true
+                    }
+                }
+
+                override fun onRenderedFirstFrame() {
+                    if (isVideoMode && isReady(player)) {
+                        hasVideoFrame = true
+                    }
+                }
+            }
+            player.addListener(listener)
+            onDispose { player.removeListener(listener) }
+        }
+    }
+    return hasVideoFrame
+}
+
+@Composable
+private fun ArtworkDoubleTapSeekOverlay(
+    queueEntryId: String?,
+    cardWidth: Dp,
+    cardShape: androidx.compose.ui.graphics.Shape,
+    effectiveOffsetX: Float,
+    isSwiping: Boolean,
+    onSeekBackward: () -> Unit,
+    onSeekForward: () -> Unit
+) {
+    val density = LocalDensity.current
+    var activeDirection by remember(queueEntryId) { mutableStateOf<ArtworkSeekDirection?>(null) }
+    var seekSteps by remember(queueEntryId) { mutableIntStateOf(0) }
+    var seekPulse by remember(queueEntryId) { mutableIntStateOf(0) }
+    var tapOffset by remember(queueEntryId) { mutableStateOf(Offset.Zero) }
+    val overlayAlpha = remember(queueEntryId) { Animatable(0f) }
+    val rippleScale = remember(queueEntryId) { Animatable(0f) }
+    val rippleAlpha = remember(queueEntryId) { Animatable(0f) }
+
+    LaunchedEffect(seekPulse) {
+        if (seekPulse > 0 && activeDirection != null) {
+            overlayAlpha.snapTo(1f)
+            rippleScale.snapTo(0.35f)
+            rippleAlpha.snapTo(0.32f)
+            val scaleJob = launch {
+                rippleScale.animateTo(1.5f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+            }
+            val alphaJob = launch {
+                rippleAlpha.animateTo(0f, tween(durationMillis = 360))
+            }
+            delay(650)
+            scaleJob.cancel()
+            alphaJob.cancel()
+            overlayAlpha.animateTo(0f, tween(durationMillis = 180))
+            activeDirection = null
+            seekSteps = 0
+        }
+    }
+    LaunchedEffect(isSwiping) {
+        if (isSwiping && activeDirection != null) {
+            overlayAlpha.snapTo(0f)
+            activeDirection = null
+            seekSteps = 0
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationX = effectiveOffsetX }
+            .clip(cardShape)
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction("Rewind 10 seconds") { onSeekBackward(); true },
+                    CustomAccessibilityAction("Forward 10 seconds") { onSeekForward(); true }
+                )
+            }
+            .pointerInput(onSeekBackward, onSeekForward) {
+                detectTapGestures(
+                    onDoubleTap = { offset ->
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val direction = when {
+                            offset.x < width * 0.38f -> ArtworkSeekDirection.BACKWARD
+                            offset.x > width * 0.62f -> ArtworkSeekDirection.FORWARD
+                            else -> null
+                        } ?: return@detectTapGestures
+                        if (direction == ArtworkSeekDirection.BACKWARD) {
+                            onSeekBackward()
+                        } else {
+                            onSeekForward()
+                        }
+                        if (activeDirection == direction) {
+                            seekSteps += 1
+                        } else {
+                            activeDirection = direction
+                            seekSteps = 1
+                        }
+                        tapOffset = offset
+                        seekPulse += 1
+                    }
+                )
+            }
+    ) {
+        val direction = activeDirection
+        if (direction != null && seekSteps > 0 && !isSwiping && overlayAlpha.value > 0.01f) {
+            val isForward = direction == ArtworkSeekDirection.FORWARD
+            val sideShape = if (isForward) {
+                RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
+            } else {
+                RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50)
+            }
+            Box(
+                modifier = Modifier
+                    .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.52f)
+                    .graphicsLayer { alpha = overlayAlpha.value }
+                    .clip(sideShape)
+                    .background(Color.Black.copy(alpha = 0.44f)),
+                contentAlignment = Alignment.Center
+            ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val diameter = maxOf(maxWidth, maxHeight) * 0.9f
+                    val localTapX = if (isForward) {
+                        tapOffset.x - with(density) { (cardWidth - maxWidth).toPx() }
+                    } else {
+                        tapOffset.x
+                    }
+                    val centerX = with(density) { (maxWidth / 2f).toPx() }
+                    val centerY = with(density) { (maxHeight / 2f).toPx() }
+                    Box(
+                        modifier = Modifier
+                            .size(diameter)
+                            .graphicsLayer {
+                                translationX = localTapX - centerX
+                                translationY = tapOffset.y - centerY
+                                scaleX = rippleScale.value
+                                scaleY = rippleScale.value
+                                alpha = rippleAlpha.value
+                            }
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isForward) AppIcons.FastForward else AppIcons.Rewind,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Text(
+                            text = if (isForward) "+${seekSteps * 10}s" else "-${seekSteps * 10}s",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
         }
     }
 }

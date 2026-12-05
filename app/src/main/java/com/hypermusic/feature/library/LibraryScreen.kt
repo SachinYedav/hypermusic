@@ -1,5 +1,6 @@
 package com.hypermusic.feature.library
 
+import com.hypermusic.core.player.PlaybackSource
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -384,7 +385,7 @@ fun LibraryScreen(
                 val onlyTracks = sortedOverviewItems.mapNotNull { it.track }
                 val trackIndex = onlyTracks.indexOf(item.track)
                 if (trackIndex >= 0) {
-                    playerRepository.playTracks(onlyTracks, trackIndex)
+                    playerRepository.playTracks(onlyTracks, trackIndex, PlaybackSource(PlaybackSource.Kind.LIBRARY, "Library"))
                 } else {
                     playerRepository.playTrack(item.track)
                 }
@@ -399,9 +400,14 @@ fun LibraryScreen(
             if (item.track != null) {
                 actionSheetViewModel.openSheet(MediaActionHandler.resolveActionContext(item.track))
             } else if (item.trackType == "playlist") {
-                actionSheetViewModel.openSheet(ActionContext.PlaylistContext(item.id, item.title, item.imageUrl, true))
+                actionSheetViewModel.openSheet(
+                    ActionContext.PlaylistContext(
+                        item.id, item.title, item.imageUrl,
+                        isLocal = playlists.any { it.playlistId == item.id && it.isLocal }
+                    )
+                )
             } else if (item.trackType == "album") {
-                actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, item.rawAuthorOrArtist ?: "", item.imageUrl, true))
+                actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, item.rawAuthorOrArtist ?: "", item.imageUrl))
             } else if (item.trackType == "podcast" || item.trackType == "podcast_show") {
                 actionSheetViewModel.openSheet(ActionContext.PodcastContext(item.id, item.title, item.rawAuthorOrArtist ?: "", item.imageUrl))
             } else if (item.trackType == "artist") {
@@ -416,7 +422,7 @@ fun LibraryScreen(
             val tracksPool = displayItems.mapNotNull { it.track }
             val trackIndex = tracksPool.indexOfFirst { it.id == item.id }
             if (trackIndex >= 0) {
-                playerRepository.playTracks(tracksPool, trackIndex)
+                playerRepository.playTracks(tracksPool, trackIndex, PlaybackSource(PlaybackSource.Kind.LIBRARY, "Library"))
             } else if (item.track != null) {
                 playerRepository.playTrack(item.track)
             }
@@ -469,11 +475,16 @@ fun LibraryScreen(
                     if (track != null) actionSheetViewModel.openSheet(ActionContext.DeviceLocalTrackContext(track))
                 }
                 "Playlists" -> {
-                    actionSheetViewModel.openSheet(ActionContext.PlaylistContext(item.id, item.title, item.imageUrl, true))
+                    actionSheetViewModel.openSheet(
+                        ActionContext.PlaylistContext(
+                            item.id, item.title, item.imageUrl,
+                            isLocal = playlists.any { it.playlistId == item.id && it.isLocal }
+                        )
+                    )
                 }
                 "Albums" -> {
                     val album = albums.find { it.albumId == item.id }
-                    actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, album?.artistName ?: item.rawAuthorOrArtist ?: "", item.imageUrl, true))
+                    actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, album?.artistName ?: item.rawAuthorOrArtist ?: "", item.imageUrl))
                 }
                 "Artists" -> {
                     actionSheetViewModel.openSheet(ActionContext.ArtistContext(item.id, item.title, item.imageUrl))
@@ -674,6 +685,7 @@ fun LibraryScreen(
                                                 onClick = { onOverviewClick(item) },
                                                 downloadProgress = if (item.track != null) queueMap[item.id]?.progress?.div(100f) else null,
                                                 downloadStatus = if (item.track != null) queueMap[item.id]?.status else null,
+                                                isExplicit = item.track?.isExplicitContent == true,
                                                 onLongClick = { onOverviewMore(item) }
                                             )
                                         }
@@ -699,7 +711,8 @@ fun LibraryScreen(
                                     isPlaying = isPlaying,
                                     trackId = item.id,
                                     downloadProgress = if (item.track != null) queueMap[item.id]?.progress?.div(100f) else null,
-                                    downloadStatus = if (item.track != null) queueMap[item.id]?.status else null
+                                    downloadStatus = if (item.track != null) queueMap[item.id]?.status else null,
+                                    isExplicit = item.track?.isExplicitContent == true
                                 )
                             }
                         }
@@ -838,6 +851,7 @@ fun LibraryScreen(
                                                 onClick = { onFilteredItemClick(item) },
                                                 downloadProgress = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
                                                 downloadStatus = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.status else null,
+                                                isExplicit = item.track?.isExplicitContent == true,
                                                 onLongClick = { onFilteredItemMore(item) }
                                             )
                                         }
@@ -863,7 +877,8 @@ fun LibraryScreen(
                                     isPlaying = isPlaying,
                                     trackId = if (activeChip == "History" || activeChip == "Downloads") item.id else null,
                                     downloadProgress = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
-                                    downloadStatus = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.status else null
+                                    downloadStatus = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.status else null,
+                                    isExplicit = item.track?.isExplicitContent == true
                                 )
                             }
                         }

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.hypermusic.core.data.local.AppDatabase
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
 import com.hypermusic.core.data.local.entity.PlaybackCheckpoint
+import com.hypermusic.core.data.mapper.metadataTypeHint
 import com.hypermusic.core.data.mapper.toEntity
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
@@ -57,7 +58,7 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
                     try {
                         db.withTransaction {
                             if (isTrackWriteObsolete(track.id, generation, capturedTrackGen)) return@withTransaction
-                            db.trackDao().saveMetadata(track.toEntity())
+                            db.trackDao().saveMetadata(track.toEntity(), track.metadataTypeHint())
                             val old = db.historyDao().getCheckpoint(session)
                             if (old == null) db.historyDao().pruneCheckpoints(System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L)
                             val delta = totalMs - (old?.creditedMs ?: 0)
@@ -114,12 +115,17 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
             commands.trySend {
                 if (isEpisodeWriteObsolete(track.id, generation, capturedTrackGen, capturedEpisodeGen)) return@trySend
                 try {
-                    if (!isFinished && clampedPosMs < 15_000L && !forcePersistPosition &&
-                        db.episodeProgressDao().getProgress(track.id) == null
-                    ) {
-                        return@trySend
+                    db.withTransaction {
+                        if (isEpisodeWriteObsolete(track.id, generation, capturedTrackGen, capturedEpisodeGen)) {
+                            return@withTransaction
+                        }
+                        val progressDao = db.episodeProgressDao()
+                        val previous = progressDao.getProgress(track.id)
+                        if (!isFinished && clampedPosMs < 15_000L && !forcePersistPosition && previous == null) {
+                            return@withTransaction
+                        }
+                        progressDao.upsert(entity.preserveKnownExplicit(previous))
                     }
-                    db.episodeProgressDao().upsert(entity)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -176,3 +182,6 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
         completion.await()
     }
 }
+
+internal fun EpisodeProgressEntity.preserveKnownExplicit(previous: EpisodeProgressEntity?): EpisodeProgressEntity =
+    if (!isExplicit && previous?.isExplicit == true) copy(isExplicit = true) else this

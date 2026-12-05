@@ -25,6 +25,14 @@ fun TrackResultCard(
             val count = track.artist.ifBlank { null }
             if (count != null && !count.equals("Artist", ignoreCase = true)) "Artist • $count" else "Artist"
         }
+        track.trackType == "user_profile" -> {
+            val count = track.artist.ifBlank { null }
+            if (count != null && !count.equals("Profile", ignoreCase = true) && !count.startsWith("Profile ", ignoreCase = true)) {
+                "Profile • $count"
+            } else {
+                count ?: "Profile"
+            }
+        }
         else -> track.artist.ifBlank { null }
             ?: track.trackType?.replaceFirstChar { it.uppercase() }
             ?: ""
@@ -38,8 +46,9 @@ fun TrackResultCard(
         onMoreClick = onMoreClick,
         trackId = track.id,
         trackType = track.trackType,
-        isCircular = track.trackType == "artist",
+        isCircular = track.trackType == "artist" || track.trackType == "user_profile",
         isDeviceLocal = track.isDeviceLocal,
+        isExplicit = track.isExplicitContent,
         isCurrentTrack = isCurrentTrack,
         isPlaying = isPlaying,
         downloadProgress = downloadProgress,

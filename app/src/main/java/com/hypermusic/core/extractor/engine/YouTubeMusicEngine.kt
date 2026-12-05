@@ -9,10 +9,12 @@ import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.models.WatchNextResult
 import com.hypermusic.core.extractor.network.NetworkClient
 import com.hypermusic.core.utils.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -82,54 +84,26 @@ object YouTubeMusicEngine {
         }
     }
 
-    fun getStreamSource(videoId: String, quality: String, extractionType: String = "audio"): com.hypermusic.core.domain.StreamDescriptor {
-        return try {
-            Logger.d("Engine: Getting stream URL for '$videoId', quality '$quality', type '$extractionType'")
+    fun getStreamSource(videoId: String, quality: String, extractionType: String = "audio"): com.hypermusic.core.domain.StreamDescriptor =
+        getStreamRepresentations(videoId).select(quality, extractionType)
+            ?: throw EngineException("No compatible stream for $videoId")
 
-            val videoUrl = "https://www.youtube.com/watch?v=$videoId"
-            val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-
-            if (extractionType == "video" || extractionType == "podcast") {
-                // Use progressive streams containing both audio and video.
-                val videoStreams = info.videoStreams
-                if (videoStreams.isNullOrEmpty()) {
-                    throw EngineException("No progressive video streams found for $videoId")
-                }
-
-                // Prefer MP4 at 360p/480p, then another MP4, then another progressive stream.
-                val selectedVideo = StreamSelector.progressiveVideo(videoStreams)
-                    ?: throw EngineException("Failed to fallback video stream for $videoId")
-
-                val url = selectedVideo.content ?: throw EngineException("Stream URL is empty")
-                Logger.d("Engine: Extracted Video URL via NewPipe (Res: ${selectedVideo.getResolution()})")
-                return describeStream(selectedVideo, true)
+    fun getStreamRepresentations(videoId: String): com.hypermusic.core.domain.StreamRepresentations {
+        val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(
+            ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId"
+        )
+        val audio = buildMap {
+            for (quality in listOf("normal", "high", "data_saver")) {
+                val selected = StreamSelector.audio(info.audioStreams, quality) ?: continue
+                put(quality, describeStream(selected, false, selected.averageBitrate))
             }
-
-            val bestAudio = StreamSelector.audio(info.audioStreams.orEmpty(), quality)
-            if (bestAudio == null) {
-                Logger.d("Engine: No audio streams found. Falling back to progressive video stream for audio playback.")
-                val videoStreams = info.videoStreams
-                if (!videoStreams.isNullOrEmpty()) {
-                    // Reuse the progressive-stream preference when audio-only streams are unavailable.
-                    val selectedVideo = StreamSelector.progressiveVideo(videoStreams)
-
-                    val content = selectedVideo?.content
-                    if (content != null) {
-                        return describeStream(selectedVideo!!, true)
-                    }
-                }
-                throw EngineException("No audio or video streams found for $videoId")
-            }
-
-            val url = bestAudio.content ?: throw EngineException("Stream URL is empty")
-            Logger.d("Engine: Successfully extracted Audio URL via NewPipe (Bitrate: ${bestAudio.averageBitrate})")
-            describeStream(bestAudio, false, bestAudio.averageBitrate)
-        } catch (e: ExtractorException) {
-            throw e
-        } catch (e: Exception) {
-            Logger.e("Engine: getStreamUrl failed", e)
-            throw EngineException("Failed to get stream URL for video: $videoId", e)
         }
+        val video = StreamSelector.progressiveVideo(info.videoStreams)?.let { describeStream(it, true) }
+        return com.hypermusic.core.domain.StreamRepresentations(
+            audio, video,
+            videoChecked = info.errors.none { it.message == "Couldn't get video streams" },
+            hasUnsupportedVideo = video == null && (info.videoStreams.isNotEmpty() || info.videoOnlyStreams.isNotEmpty())
+        )
     }
 
     /** Maps the selected stream to transport metadata. */
@@ -156,20 +130,6 @@ object YouTubeMusicEngine {
 
         val response = NetworkClient.executeSync(request)
         return response.body?.string() ?: throw EngineException("Empty response body")
-    }
-
-    private fun fetchContinuation(continuationToken: String, visitorData: String? = null, hl: String = "en", gl: String = "IN"): String {
-        val payload = PayloadBuilder.buildContinuationPayload(continuationToken, visitorData, hl, gl)
-        val requestBody = payload.toRequestBody(JSON_MEDIA_TYPE)
-
-        val request = Request.Builder()
-            .url("$BASE_URL/browse?continuation=$continuationToken&ctoken=$continuationToken&alt=json&hl=$hl&gl=$gl")
-            .header("Accept-Language", "$hl-$gl,$hl;q=0.9")
-            .post(requestBody)
-            .build()
-
-        val response = NetworkClient.executeSync(request)
-        return response.body?.string() ?: throw EngineException("Empty response body for continuation")
     }
 
     private suspend fun fetchBrowseAsync(
@@ -307,6 +267,34 @@ object YouTubeMusicEngine {
         }
     }
 
+    suspend fun getCollectionContinuation(
+        type: String,
+        continuationToken: String,
+        creator: String? = null,
+        creatorId: String? = null,
+        artworkUrl: String? = null,
+        creatorIsUserProfile: Boolean = false,
+        hl: String = "en",
+        gl: String = "IN"
+    ): com.hypermusic.core.extractor.models.CollectionContinuation {
+        return try {
+            Logger.d("Engine: Fetching Collection Continuation (type=$type)")
+            val responseBody = fetchContinuationAsync(continuationToken, hl = hl, gl = gl)
+            if (type == "podcast") {
+                Parsers.parsePodcastContinuation(responseBody, creator, creatorId, artworkUrl, creatorIsUserProfile)
+            } else {
+                Parsers.parsePlaylistContinuation(responseBody, creator.orEmpty(), creatorId, artworkUrl.orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExtractorException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e("Engine: getCollectionContinuation failed", e)
+            throw EngineException("Failed to fetch Collection Continuation", e)
+        }
+    }
+
     fun getArtistProfile(browseId: String, hl: String = "en", gl: String = "IN"): com.hypermusic.core.extractor.models.ArtistProfile {
         return try {
             Logger.d("Engine: Fetching Artist Profile for $browseId")
@@ -368,6 +356,24 @@ object YouTubeMusicEngine {
         } catch (e: Exception) {
             Logger.e("Engine: getWatchNext failed", e)
             throw EngineException("Failed to fetch Watch Next for video: $videoId", e)
+        }
+    }
+
+    suspend fun getRadioPage(
+        endpoint: com.hypermusic.core.model.RadioEndpoint, cursor: String?, hl: String, gl: String
+    ): WatchNextResult {
+        val url = "$BASE_URL/next".toHttpUrl().newBuilder()
+            .addQueryParameter("alt", "json").addQueryParameter("hl", hl).addQueryParameter("gl", gl)
+        if (cursor != null) {
+            url.addQueryParameter("continuation", cursor).addQueryParameter("ctoken", cursor)
+        }
+        val request = Request.Builder().url(url.build())
+            .header("Accept-Language", "$hl-$gl,$hl;q=0.9")
+            .post(PayloadBuilder.buildRadioPayload(endpoint, hl, gl).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return NetworkClient.executeAsync(request).use { response ->
+            val body = response.body?.string() ?: throw EngineException("Empty watch queue")
+            Parsers.parseWatchNext(body, "")
         }
     }
 

@@ -1,12 +1,13 @@
 package com.hypermusic.feature.shared.state
 
+import com.hypermusic.core.model.RadioEndpoint
+import com.hypermusic.core.model.canStartMusicMix
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
-import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
 import com.hypermusic.core.data.repository.DownloadEnqueueResult
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
@@ -14,6 +15,9 @@ import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
+import com.hypermusic.core.model.normalizedArtistCredits
+import com.hypermusic.core.player.PlaybackSource
+import com.hypermusic.core.player.QueuePlacement
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.navigation.NavigationEventBus
 import kotlinx.coroutines.flow.Flow
@@ -28,10 +32,46 @@ sealed class ActionContext {
     data class PlaylistTrackContext(val playlistId: String, val track: Track, val isLocalPlaylist: Boolean) : ActionContext()
     data class HistoryTrackContext(val track: Track) : ActionContext()
     data class DownloadTrackContext(val track: Track) : ActionContext()
-    data class PlaylistContext(val id: String, val title: String, val artworkUrl: String?, val isLocal: Boolean = false) : ActionContext()
-    data class AlbumContext(val id: String, val title: String, val artist: String, val artworkUrl: String?, val isLocal: Boolean = false) : ActionContext()
-    data class ArtistContext(val id: String, val name: String, val avatarUrl: String?) : ActionContext()
-    data class PodcastContext(val id: String, val title: String, val author: String, val artworkUrl: String?) : ActionContext()
+    data class PlaylistContext(
+        val id: String,
+        val title: String,
+        val artworkUrl: String?,
+        val isLocal: Boolean = false,
+        val radioEndpoint: RadioEndpoint? = null,
+        val loadedTracks: List<Track>? = null,
+        val isDetailsScreen: Boolean = false,
+        val creatorId: String? = null,
+        val creatorIsUserProfile: Boolean = false
+    ) : ActionContext()
+    data class AlbumContext(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val artworkUrl: String?,
+        val isLocal: Boolean = false,
+        val radioEndpoint: RadioEndpoint? = null,
+        val loadedTracks: List<Track>? = null,
+        val isDetailsScreen: Boolean = false,
+        val creatorId: String? = null,
+        val creatorIsUserProfile: Boolean = false
+    ) : ActionContext()
+    data class ArtistContext(
+        val id: String,
+        val name: String,
+        val avatarUrl: String?,
+        val radioEndpoint: RadioEndpoint? = null,
+        val isUserProfile: Boolean = false
+    ) : ActionContext()
+    data class PodcastContext(
+        val id: String,
+        val title: String,
+        val author: String,
+        val artworkUrl: String?,
+        val loadedTracks: List<Track>? = null,
+        val isDetailsScreen: Boolean = false,
+        val creatorId: String? = null,
+        val creatorIsUserProfile: Boolean = false
+    ) : ActionContext()
     data class PodcastEpisodeContext(
         val track: Track,
         val showId: String? = null,
@@ -78,7 +118,10 @@ class ActionSheetViewModel(
         _currentContext.value = null
     }
 
-    fun openPlaylistSelector(tracks: List<Track>) {
+    var preservePlaylistOccurrences = false
+        private set
+
+    fun openPlaylistSelector(tracks: List<Track>, preserveOccurrences: Boolean = false) {
         val eligibleTracks = tracks.filter { !it.isDeviceOrigin() }
         if (eligibleTracks.isEmpty()) {
             if (tracks.any { it.isDeviceOrigin() }) {
@@ -86,6 +129,7 @@ class ActionSheetViewModel(
             }
             return
         }
+        preservePlaylistOccurrences = preserveOccurrences
         _currentContext.value = null
         _playlistSelectorTracks.value = eligibleTracks
     }
@@ -95,8 +139,10 @@ class ActionSheetViewModel(
     }
 
     fun openArtistSelector(artists: List<ArtistInfo>) {
+        val normalized = artists.normalizedArtistCredits()
+        if (normalized.isEmpty()) return
         _currentContext.value = null
-        _artistSelectorArtists.value = artists
+        _artistSelectorArtists.value = normalized
     }
 
     fun closeArtistSelector() {
@@ -193,7 +239,7 @@ class ActionSheetViewModel(
     fun removeFromKeepListening(episodeId: String) {
         viewModelScope.launch {
             localMediaRepository.removeEpisodeProgress(episodeId)
-            toastViewModel.showToast("Removed from Keep listening", ToastType.INFO)
+            toastViewModel.showToast("Removed from resume list", ToastType.INFO)
             closeSheet()
         }
     }
@@ -225,80 +271,29 @@ class ActionSheetViewModel(
                 localMediaRepository.unsaveEpisodeForLater(track.id)
                 toastViewModel.showToast("Removed from Saved Episodes", ToastType.INFO)
             } else {
-                localMediaRepository.saveEpisodeForLater(
-                    SavedEpisodeEntity(
-                        episodeId = track.id,
-                        showId = showId ?: track.albumId,
-                        showTitle = showTitle ?: track.album,
-                        title = track.title,
-                        author = track.artist,
-                        artworkUrl = track.artwork,
-                        duration = track.duration ?: 0L,
-                        description = track.description,
-                        releaseDate = track.releaseDate
-                    )
-                )
+                localMediaRepository.saveEpisodeForLater(track, showId, showTitle)
                 toastViewModel.showToast("Saved for Later", ToastType.LIKED)
             }
             closeSheet()
         }
     }
 
-    fun playContainer(
-        id: String,
-        isAlbum: Boolean,
-        shuffle: Boolean = false,
-        appendToQueue: Boolean = false
-    ) {
-        val typeName = if (isAlbum) "album" else "playlist"
-        toastViewModel.showToast(
-            if (appendToQueue) "Adding to queue..." else "Fetching $typeName...",
-            ToastType.INFO
-        )
-        closeSheet()
-        viewModelScope.launch {
-            val localTracks = if (isAlbum) {
-                localMediaRepository.getAlbumWithTracks(id).firstOrNull()?.tracks
-            } else {
-                localMediaRepository.getPlaylistWithTracks(id).firstOrNull()?.tracks
-            }
-            if (!localTracks.isNullOrEmpty()) {
-                val tracks = localTracks.map { trackRef ->
-                    Track(
-                        id = trackRef.id,
-                        title = trackRef.title,
-                        artist = trackRef.artist,
-                        artwork = trackRef.artworkUrl,
-                        trackType = trackRef.trackType
-                    )
-                }
-                when {
-                    appendToQueue -> {
-                        tracks.forEach { playerRepository.appendToQueue(it) }
-                        toastViewModel.showToast("${tracks.size} tracks added", ToastType.INFO)
-                    }
-                    shuffle -> playerRepository.playTracksShuffled(tracks)
-                    else -> playerRepository.playTracks(tracks, 0)
-                }
-                return@launch
-            }
+    fun startMix(track: Track) {
+        if (track.canStartMusicMix()) startMix(track.title, RadioEndpoint.track(track.id), track)
+    }
 
-            val result = if (isAlbum) musicService.getAlbumDetails(id) else musicService.getPlaylistDetails(id)
-            result.onSuccess { details ->
-                if (details.tracks.isNotEmpty()) {
-                    when {
-                        appendToQueue -> {
-                            details.tracks.forEach { playerRepository.appendToQueue(it) }
-                            toastViewModel.showToast("${details.tracks.size} tracks added", ToastType.INFO)
-                        }
-                        shuffle -> playerRepository.playTracksShuffled(details.tracks)
-                        else -> playerRepository.playTracks(details.tracks, 0)
-                    }
-                } else {
-                    toastViewModel.showToast("$typeName has no tracks", ToastType.ERROR)
-                }
-            }.onFailure {
-                toastViewModel.showToast("Failed to load $typeName", ToastType.ERROR)
+    fun startMix(title: String, endpoint: RadioEndpoint, seed: Track? = null) {
+        closeSheet()
+        playerRepository.startMix(title, endpoint, seed)
+    }
+
+    fun playContainer(
+        source: PlaybackSource, placement: QueuePlacement, localOnly: Boolean = false, loadedTracks: List<Track>? = null
+    ) {
+        closeSheet()
+        playerRepository.queueCollection(source, placement, localOnly, loadedTracks) { count ->
+            if (placement == QueuePlacement.NEXT || placement == QueuePlacement.APPEND) {
+                toastViewModel.showToast("$count added to queue", ToastType.INFO)
             }
         }
     }
@@ -404,33 +399,8 @@ class ActionSheetViewModel(
         }
     }
 
-    fun playPodcastShow(id: String) {
-        toastViewModel.showToast("Loading podcast...", ToastType.INFO)
-        closeSheet()
-        viewModelScope.launch {
-            musicService.getPodcastDetails(id).onSuccess { details ->
-                if (details.tracks.isNotEmpty()) {
-                    playerRepository.playTracks(details.tracks, 0)
-                } else {
-                    toastViewModel.showToast("No episodes available", ToastType.INFO)
-                }
-            }.onFailure {
-                toastViewModel.showToast("Failed to load podcast", ToastType.ERROR)
-            }
-        }
-    }
-
-    fun queuePodcastShowNext(id: String) {
-        closeSheet()
-        viewModelScope.launch {
-            musicService.getPodcastDetails(id).onSuccess { details ->
-                if (details.tracks.isNotEmpty()) {
-                    details.tracks.reversed().forEach { playerRepository.insertNext(it) }
-                    toastViewModel.showToast("${details.tracks.size} episodes queued next", ToastType.INFO)
-                }
-            }
-        }
-    }
+    fun queuePodcastShow(id: String, title: String, placement: QueuePlacement, loadedTracks: List<Track>?) =
+        playContainer(PlaybackSource(PlaybackSource.Kind.SHOW, title, id), placement, loadedTracks = loadedTracks)
 
     fun toggleSavePodcastShow(
         id: String,
@@ -457,6 +427,17 @@ class ActionSheetViewModel(
                             episodeCount = details.tracks.size
                         )
                     )
+                    if (details.tracks.isNotEmpty()) {
+                        localMediaRepository.recordCollectionVisit(
+                            id = id,
+                            type = "podcast",
+                            title = details.title,
+                            subtitle = details.subtitle.ifBlank { null },
+                            artworkUrl = details.artworkUrl.ifBlank { null },
+                            previewTracks = details.tracks.take(3),
+                            incrementVisitCount = false
+                        )
+                    }
                     toastViewModel.showToast("Saved to Library", ToastType.LIKED)
                 }.onFailure {
                     if (id.startsWith("MPSP") || id.startsWith("MPP")) {

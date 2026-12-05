@@ -28,17 +28,40 @@ data class Track(
     val chartRank: String? = null,
     val chartTrend: String? = null,
     val subtitleOverride: String? = null,
-    val resumePositionMs: Long? = null
+    val resumePositionMs: Long? = null,
+    val radioEndpoint: RadioEndpoint? = null,
+    val creatorAvatarUrl: String? = null,
+    val isAudioTypeConfirmed: Boolean = false
 )
 
 @Immutable
 @kotlinx.serialization.Serializable
-data class ArtistInfo(val id: String, val name: String)
+data class ArtistInfo(val id: String, val name: String, val isUserProfile: Boolean = false)
+
+internal fun List<ArtistInfo>?.normalizedArtistCredits(): List<ArtistInfo> {
+    val credits = linkedMapOf<String, ArtistInfo>()
+    for (artist in orEmpty()) {
+        val id = artist.id.trim()
+        if (id.isEmpty()) continue
+        val name = artist.name.trim()
+        val existing = credits[id]
+        credits[id] = ArtistInfo(
+            id = id,
+            name = existing?.name?.takeIf { it.isNotEmpty() } ?: name,
+            isUserProfile = artist.isUserProfile || existing?.isUserProfile == true
+        )
+    }
+    return credits.values.toList()
+}
 
 fun isDeviceUri(id: String?): Boolean =
     !id.isNullOrBlank() && (id.startsWith("content://") || id.startsWith("file://"))
 
 fun Track.isDeviceOrigin(): Boolean = isDeviceLocal || isDeviceUri(id)
+
+private val VIDEO_CAPABLE_TRACK_TYPES = setOf("video", "podcast", "podcast_episode")
+
+fun Track.isVideoCapable(): Boolean = !isDeviceOrigin() && trackType in VIDEO_CAPABLE_TRACK_TYPES
 
 @Immutable
 @kotlinx.serialization.Serializable

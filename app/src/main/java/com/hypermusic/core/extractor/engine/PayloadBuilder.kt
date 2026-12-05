@@ -78,10 +78,17 @@ object PayloadBuilder {
     }
 
     fun buildRadioPayload(videoId: String, hl: String = "en", gl: String = "IN"): String {
+        return buildRadioPayload(com.hypermusic.core.model.RadioEndpoint.track(videoId), hl, gl)
+    }
+
+    fun buildRadioPayload(endpoint: com.hypermusic.core.model.RadioEndpoint, hl: String, gl: String): String {
         val payload = JSONObject()
         payload.put("context", buildContext(hl, gl))
-        payload.put("videoId", videoId)
-        payload.put("playlistId", "RDAMVM$videoId")
+        payload.put("videoId", endpoint.videoId)
+        payload.put("playlistId", endpoint.playlistId)
+        payload.put("params", endpoint.params)
+        payload.put("index", endpoint.index)
+        payload.put("playlistSetVideoId", endpoint.playlistSetVideoId)
         return payload.toString()
     }
 }

@@ -154,19 +154,18 @@ fun PlayerSheet(
         // Collapse the player when navigation changes so the destination is visible.
         if (navController != null) {
             val navBackStackEntry by navController.currentBackStackEntryAsState()
-            val currentRoute = navBackStackEntry?.destination?.route
-            var lastObservedRoute by remember { mutableStateOf(currentRoute) }
+            val entryId = navBackStackEntry?.id
+            var lastEntryId by remember(navController) { mutableStateOf(entryId) }
 
-            LaunchedEffect(currentRoute) {
-                if (currentRoute != null) {
-                    if (lastObservedRoute != null && currentRoute != lastObservedRoute) {
-                        playerRepository.closeOverlaySheet()
-                        if (state.currentValue != UnifiedPlayerState.Mini && 
-                            state.currentValue != UnifiedPlayerState.Hidden) {
-                            state.animateTo(UnifiedPlayerState.Mini)
-                        }
+            LaunchedEffect(entryId) {
+                if (entryId == null) return@LaunchedEffect
+                val previous = lastEntryId
+                lastEntryId = entryId
+                if (previous != null && previous != entryId) {
+                    playerRepository.closeOverlaySheet()
+                    if (state.currentValue != UnifiedPlayerState.Hidden) {
+                        state.animateTo(UnifiedPlayerState.Mini)
                     }
-                    lastObservedRoute = currentRoute
                 }
             }
         }
@@ -304,14 +303,7 @@ fun PlayerSheet(
                         onNavigateToEqualizer = onNavigateToEqualizer,
                         onOpenRingtoneEditor = onOpenRingtoneEditor,
                         onNavigateToCollection = { type, id, title, subtitle, artworkUrl ->
-                            if (navController != null) {
-                                val navigated = navController.navigateToCollection(type, id, title, subtitle, artworkUrl)
-                                if (navigated) {
-                                    scope.launch {
-                                        state.animateTo(UnifiedPlayerState.Mini)
-                                    }
-                                }
-                            }
+                            navController?.navigateToCollection(type, id, title, subtitle, artworkUrl)
                         }
                     )
                 }

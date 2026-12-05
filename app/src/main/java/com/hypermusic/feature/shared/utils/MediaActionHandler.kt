@@ -1,5 +1,6 @@
 package com.hypermusic.feature.shared.utils
 
+import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PlayerRepository
@@ -19,6 +20,8 @@ object MediaActionHandler {
 
     fun isArtist(track: Track): Boolean = track.trackType == "artist"
 
+    fun isUserProfile(track: Track): Boolean = track.trackType == "user_profile"
+
     fun isPlaylist(track: Track): Boolean = track.trackType == "playlist"
 
     fun isAlbum(track: Track): Boolean = track.trackType == "album"
@@ -29,7 +32,7 @@ object MediaActionHandler {
         track.id.startsWith("FEmusic_moods")
 
     fun isPlayable(track: Track): Boolean =
-        !isPodcastShow(track) && !isArtist(track) && !isPlaylist(track) && !isAlbum(track) && !isGenre(track)
+        !isPodcastShow(track) && !isArtist(track) && !isUserProfile(track) && !isPlaylist(track) && !isAlbum(track) && !isGenre(track)
 
     fun extractBrowseId(endpoint: String): String =
         if (endpoint.contains("|||")) endpoint.substringBefore("|||") else endpoint
@@ -53,6 +56,7 @@ object MediaActionHandler {
         onNavigateToCollection: (type: String, id: String, title: String?, subtitle: String?, artwork: String?) -> Unit,
         playerRepository: PlayerRepository,
         shelfItems: List<Track>? = null,
+        shelfSource: PlaybackSource? = null,
         onCloseOverlay: (() -> Unit)? = null,
         onNavigateToCatalog: ((endpoint: String, title: String?, subtitle: String?) -> Unit)? = null
     ) {
@@ -64,6 +68,10 @@ object MediaActionHandler {
             isArtist(track) -> {
                 onCloseOverlay?.invoke()
                 onNavigateToCollection("artist", track.id, track.title, null, track.artwork)
+            }
+            isUserProfile(track) -> {
+                onCloseOverlay?.invoke()
+                onNavigateToCollection("user_profile", track.id, track.title, null, track.artwork)
             }
             isPlaylist(track) -> {
                 onCloseOverlay?.invoke()
@@ -87,7 +95,7 @@ object MediaActionHandler {
                     val playableList = filterPlayableTracks(shelfItems)
                     val index = playableList.indexOfFirst { it.id == track.id }
                     if (index != -1) {
-                        playerRepository.playTracks(playableList, index)
+                        playerRepository.playTracks(playableList, index, shelfSource ?: PlaybackSource(PlaybackSource.Kind.SHELF, track.title))
                     } else {
                         playerRepository.playTrack(track)
                     }
@@ -107,9 +115,20 @@ object MediaActionHandler {
                 showId = track.albumId,
                 showTitle = track.album
             )
-            isArtist(track) -> ActionContext.ArtistContext(track.id, track.title, track.artwork)
-            isPlaylist(track) -> ActionContext.PlaylistContext(track.id, track.title, track.artwork)
-            isAlbum(track) -> ActionContext.AlbumContext(track.id, track.title, track.artist, track.artwork)
+            isArtist(track) -> ActionContext.ArtistContext(
+                id = track.id,
+                name = track.title,
+                avatarUrl = track.artwork,
+                radioEndpoint = track.radioEndpoint
+            )
+            isUserProfile(track) -> ActionContext.ArtistContext(
+                id = track.id,
+                name = track.title,
+                avatarUrl = track.artwork,
+                isUserProfile = true
+            )
+            isPlaylist(track) -> ActionContext.PlaylistContext(track.id, track.title, track.artwork, radioEndpoint = track.radioEndpoint)
+            isAlbum(track) -> ActionContext.AlbumContext(track.id, track.title, track.artist, track.artwork, radioEndpoint = track.radioEndpoint)
             else -> ActionContext.TrackContext(track)
         }
     }

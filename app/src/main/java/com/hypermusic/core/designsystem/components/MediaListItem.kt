@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,7 +33,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +69,7 @@ fun MediaListItem(
     downloadProgress: Float? = null,
     downloadStatus: String? = null,
     isCompact: Boolean = false,
+    isExplicit: Boolean = false,
     titleColor: Color = MaterialTheme.colorScheme.onBackground,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
@@ -142,15 +146,14 @@ fun MediaListItem(
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (!subtitle.isNullOrBlank()) {
+            if (!subtitle.isNullOrBlank() || isExplicit) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = (if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium).copy(
-                        color = subtitleColor
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                MediaSubtitleText(
+                    text = subtitle.orEmpty(),
+                    isExplicit = isExplicit,
+                    style = if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = subtitleColor,
+                    badgeSize = if (isCompact) 13.dp else 14.dp
                 )
             }
         }
@@ -165,6 +168,45 @@ fun MediaListItem(
                 downloadProgress = downloadProgress,
                 downloadStatus = downloadStatus,
                 modifier = if (isCompact) Modifier.size(32.dp) else Modifier
+            )
+        }
+    }
+}
+
+/** Keeps the explicit badge visible when the subtitle is empty. */
+@Composable
+fun MediaSubtitleText(
+    text: String,
+    modifier: Modifier = Modifier,
+    isExplicit: Boolean = false,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textAlign: TextAlign? = null,
+    maxLines: Int = 1,
+    badgeSize: Dp = 14.dp,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = horizontalArrangement
+    ) {
+        if (isExplicit) {
+            Icon(
+                imageVector = AppIcons.ExplicitBadge,
+                contentDescription = "Explicit",
+                tint = color,
+                modifier = Modifier
+                    .padding(end = if (text.isNotBlank()) 4.dp else 0.dp)
+                    .size(badgeSize)
+            )
+        }
+        if (text.isNotBlank()) {
+            Text(
+                text = text,
+                style = style.copy(color = color, textAlign = textAlign ?: style.textAlign),
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

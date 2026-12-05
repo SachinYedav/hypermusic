@@ -272,7 +272,7 @@ fun StorageManagementScreen(
     if (showClearHistoryDialog) {
         AppConfirmationModal(
             title = "Clear History",
-            message = "This will permanently remove your listening history and podcast Keep listening progress. It cannot be undone.",
+            message = "This will permanently remove your listening history and podcast playback progress. It cannot be undone.",
             onConfirm = {
                 viewModel.clearHistory()
                 showClearHistoryDialog = false

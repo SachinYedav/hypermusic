@@ -1,5 +1,6 @@
 package com.hypermusic.feature.shared.screens
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,9 +64,12 @@ fun ArtistScreen(
     val density = LocalDensity.current
     val topSafeArea = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val minHeaderHeight = topSafeArea + 56.dp
+    val isUserProfile = viewModel.isUserProfile
     val isCompactHeight = configuration.screenHeightDp < 500
     val heroHeight = if (isCompactHeight) minHeaderHeight + 160.dp else topSafeArea + 300.dp
-    val collapseThresholdPx = with(density) { (if (isCompactHeight) 160.dp else 240.dp).toPx().coerceAtLeast(1f) }
+    val collapseThresholdPx = with(density) {
+        (if (isUserProfile) 140.dp else if (isCompactHeight) 160.dp else 240.dp).toPx().coerceAtLeast(1f)
+    }
 
     val titleAlpha by remember(collapseThresholdPx) {
         derivedStateOf {
@@ -111,61 +115,112 @@ fun ArtistScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = LocalBottomContentPadding.current)
                     ) {
-                        item(key = "artist_header") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(heroHeight)
-                            ) {
-                                MediaArtwork(
-                                    imageUrl = highResUrl,
-                                    contentDescription = details.title,
-                                    trackType = "artist",
-                                    contentScale = ContentScale.Crop,
-                                    quality = ArtworkQuality.HERO,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-
-                                // Top status bar protection gradient
+                        if (isUserProfile) {
+                            item(key = "user_profile_header") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            top = minHeaderHeight + 16.dp,
+                                            start = 24.dp,
+                                            end = 24.dp,
+                                            bottom = 20.dp
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    MediaArtwork(
+                                        imageUrl = highResUrl,
+                                        contentDescription = details.title,
+                                        trackType = "user_profile",
+                                        contentScale = ContentScale.Crop,
+                                        quality = ArtworkQuality.CARD,
+                                        modifier = Modifier
+                                            .size(120.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = details.title,
+                                        fontSize = 24.sp,
+                                        lineHeight = 30.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    val profileSubtitle = details.subtitle.takeIf { it.isNotBlank() }?.let { sub ->
+                                        if (sub.all { it.isDigit() || it == ',' || it == '.' }) "Profile" else sub
+                                    } ?: "Profile"
+                                    Text(
+                                        text = profileSubtitle,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "artist_header") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(minHeaderHeight + 24.dp)
-                                        .background(
-                                            brush = Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color.Black.copy(alpha = 0.55f),
-                                                    Color.Black.copy(alpha = 0.20f),
-                                                    Color.Transparent
+                                        .height(heroHeight)
+                                ) {
+                                    MediaArtwork(
+                                        imageUrl = highResUrl,
+                                        contentDescription = details.title,
+                                        trackType = "artist",
+                                        contentScale = ContentScale.Crop,
+                                        quality = ArtworkQuality.HERO,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(minHeaderHeight + 24.dp)
+                                            .background(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Black.copy(alpha = 0.55f),
+                                                        Color.Black.copy(alpha = 0.20f),
+                                                        Color.Transparent
+                                                    )
                                                 )
                                             )
-                                        )
                                     )
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            brush = Brush.verticalGradient(
-                                                0.0f to Color.Transparent,
-                                                0.30f to Color.Transparent,
-                                                0.55f to dominantColor.copy(alpha = 0.35f),
-                                                0.80f to backgroundColor.copy(alpha = 0.85f),
-                                                1.0f to backgroundColor
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                brush = Brush.verticalGradient(
+                                                    0.0f to Color.Transparent,
+                                                    0.30f to Color.Transparent,
+                                                    0.55f to dominantColor.copy(alpha = 0.35f),
+                                                    0.80f to backgroundColor.copy(alpha = 0.85f),
+                                                    1.0f to backgroundColor
+                                                )
                                             )
-                                        )
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .align(Alignment.BottomCenter)
-                                ) {
-                                    ArtistInfoSection(
-                                        details = details,
-                                        isSaved = isSaved,
-                                        onToggleSave = { viewModel.toggleSave() }
                                     )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .align(Alignment.BottomCenter)
+                                    ) {
+                                        ArtistInfoSection(
+                                            details = details,
+                                            isSaved = isSaved,
+                                            onToggleSave = { viewModel.toggleSave() },
+                                            onMix = details.radioEndpoint?.let { endpoint ->
+                                                { playerRepository.startMix(details.title, endpoint) }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -173,9 +228,9 @@ fun ArtistScreen(
                         if (details.shelves.isEmpty()) {
                             item {
                                 EmptyStateView(
-                                    icon = AppIcons.Music,
-                                    title = "No releases available",
-                                    subtitle = "There are no tracks or albums listed for this artist.",
+                                    icon = if (isUserProfile) AppIcons.User else AppIcons.Music,
+                                    title = if (isUserProfile) "No public content" else "No releases available",
+                                    subtitle = if (isUserProfile) "This user doesn't have any public YouTube Music content." else "There are no tracks or albums listed for this artist.",
                                     modifier = Modifier.padding(top = 24.dp)
                                 )
                             }
@@ -209,7 +264,7 @@ fun ArtistScreen(
                                     onPlayAll = { tracks ->
                                         val playableTracks = com.hypermusic.feature.shared.utils.MediaActionHandler.filterPlayableTracks(tracks)
                                         if (playableTracks.isNotEmpty()) {
-                                            playerRepository.playTracks(playableTracks)
+                                            playerRepository.playTracks(playableTracks, source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id))
                                         }
                                     }
                                 )
@@ -229,9 +284,9 @@ fun ArtistScreen(
                 }
             }
             
-            val hasArtwork = (uiState as? ArtistUiState.Success)?.details?.artworkUrl?.isNotBlank() == true
+            val hasHeroBackdrop = !isUserProfile && (uiState as? ArtistUiState.Success)?.details?.artworkUrl?.isNotBlank() == true
             val targetOnBackground = MaterialTheme.colorScheme.onBackground
-            val topBarTint = if (hasArtwork) {
+            val topBarTint = if (hasHeroBackdrop) {
                 androidx.compose.ui.graphics.lerp(
                     start = Color.White,
                     stop = targetOnBackground,
@@ -241,7 +296,7 @@ fun ArtistScreen(
                 targetOnBackground
             }
 
-            if (hasArtwork) {
+            if (hasHeroBackdrop) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -324,7 +379,8 @@ fun ArtistScreen(
 fun ArtistInfoSection(
     details: ArtistDetails,
     isSaved: Boolean = false,
-    onToggleSave: () -> Unit = {}
+    onToggleSave: () -> Unit = {},
+    onMix: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -356,6 +412,18 @@ fun ArtistInfoSection(
 
         Spacer(modifier = Modifier.width(16.dp))
 
+        if (onMix != null) {
+            OutlinedButton(onClick = onMix, shape = ShapeFull, modifier = Modifier.height(40.dp)) {
+                Icon(
+                    imageVector = AppIcons.Radio,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Mix")
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         OutlinedButton(
             onClick = onToggleSave,
             modifier = Modifier.height(40.dp),

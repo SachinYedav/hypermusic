@@ -111,7 +111,8 @@ object ArtistParser {
                 artworkUrl = artworkUrl,
                 shelves = shelvesList.toTypedArray(),
                 description = artistBio,
-                descriptionRuns = artistBioRuns
+                descriptionRuns = artistBioRuns,
+                radioEndpoint = RadioQueueParser.findEndpoint(header?.optJSONObject("startRadioButton")) { true }
             )
         } catch (e: Exception) {
             Logger.e("ArtistParser: Failed to parse Artist Profile", e)

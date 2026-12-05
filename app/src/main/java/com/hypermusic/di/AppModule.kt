@@ -54,7 +54,7 @@ val appModule = module {
             AppDatabase::class.java,
             "hypermusic.db"
         )
-        .addMigrations(AppDatabase.MIGRATION_1_2)
+        .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
         .fallbackToDestructiveMigrationOnDowngrade()
         .build()
     }
@@ -75,7 +75,7 @@ val appModule = module {
     single { com.hypermusic.core.player.PlaybackRuntimeState() }
     single { com.hypermusic.core.lyrics.LyricsDiskCache(androidContext()) }
     single { com.hypermusic.core.lyrics.LyricsTranslationService() }
-    single { LocalMediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { LocalMediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.hypermusic.core.data.repository.DiscoveryRepository(get(), get(), get()) }
     single { DownloadRepository(androidContext(), get(), get(), get(), get()) }
     single { DeviceMediaRepository(androidContext()) }
@@ -99,7 +99,7 @@ val appModule = module {
     viewModel { SettingsViewModel(get(), get(), get(), get()) }
     viewModel { com.hypermusic.feature.settings.AppUpdateViewModel(get()) }
     viewModel { StorageManagementViewModel(get(), get()) }
-    viewModel { HomeViewModel(get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get()) }
     viewModel { SearchViewModel(get()) }
     viewModel { ExploreViewModel(get(), get()) }
     viewModel { CollectionViewModel(get(), get(), get()) }

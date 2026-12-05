@@ -1,9 +1,11 @@
 package com.hypermusic.core.extractor.common
 
+import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseItem
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.ExtractedEntity
 import com.hypermusic.core.extractor.models.ExtractedTrack
+import com.hypermusic.core.extractor.parsers.RadioQueueParser
 import com.hypermusic.core.utils.Logger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,17 +21,52 @@ object ItemParsers {
         }
     }
 
-    /**
-     * Checks show, artist, playlist, episode and album branches in that order using page type,
-     * ID prefixes or subtitle text, then falls back to a video ID or an album browse ID.
-     * Adds VL to PL/RD/OLAK5uy playlist IDs; episodes prefer videoId, otherwise strip MPED.
-     */
+    internal fun extractMusicVideoType(watchEndpoint: JSONObject?): String? =
+        watchEndpoint?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType")
+            ?.takeIf { it.isNotEmpty() }
+
+    internal fun extractTrackTypeHint(watchEndpoint: JSONObject?): String? =
+        classifyMusicVideoType(extractMusicVideoType(watchEndpoint))
+
+    private fun classifyMusicVideoType(musicVideoType: String?): String? =
+        when (musicVideoType?.removePrefix("MUSIC_VIDEO_TYPE_")) {
+            "OMV", "UGC", "OFFICIAL_SOURCE_MUSIC" -> "video"
+            "ATV", "PRIVATELY_OWNED_TRACK" -> "song"
+            "PODCAST_EPISODE" -> "podcast_episode"
+            else -> null
+        }
+
+    private fun JSONObject.watchVideoId(): String? =
+        (opt("videoId") as? String)?.takeIf { it.isNotBlank() }
+
+    private fun pickWatchEndpoint(vararg endpoints: JSONObject?, videoId: String? = null): JSONObject? =
+        endpoints.firstOrNull { endpoint ->
+            endpoint?.watchVideoId()?.let { videoId == null || it == videoId } == true
+        }
+
+    private fun JSONObject.overlayWatchEndpoint(): JSONObject? =
+        optJSONObject("overlay")
+            ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+
+    private fun extractUnlinkedSubtitleLabel(runs: JSONArray?): String? {
+        val firstRun = runs?.optJSONObject(0) ?: return null
+        if (firstRun.has("navigationEndpoint")) return null
+        return firstRun.optString("text").substringBefore(" • ").trim().takeIf { it.isNotEmpty() }
+    }
+
     fun resolveItemTypeAndId(
         rawBrowseId: String?,
         pageType: String?,
         videoId: String?,
         isVideoHint: Boolean = false,
-        firstSubtitleWord: String? = null
+        firstSubtitleWord: String? = null,
+        musicVideoType: String? = null
     ): Pair<String, String>? {
         val bId = rawBrowseId ?: ""
         val pType = pageType ?: ""
@@ -43,7 +80,11 @@ object ItemParsers {
             if (bId.isNotEmpty()) return Pair(bId, "podcast_show")
         }
 
-        if (pType == "MUSIC_PAGE_TYPE_ARTIST" || pType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
+        // User profiles also use UC IDs, so profile metadata takes precedence over the artist fallback.
+        if (pType == "MUSIC_PAGE_TYPE_USER_CHANNEL" || subHint.equals("Profile", ignoreCase = true)) {
+            if (bId.isNotEmpty()) return Pair(bId, "user_profile")
+        }
+        if (pType == "MUSIC_PAGE_TYPE_ARTIST" ||
             bId.startsWith("UC") || bId.startsWith("HC") || bId.startsWith("FEmusic_library_privately_owned_artist") ||
             subHint.equals("Artist", ignoreCase = true)
         ) {
@@ -64,9 +105,20 @@ object ItemParsers {
             }
         }
 
-        if (pType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE" ||
-            bId.startsWith("MPED") ||
-            subHint.equals("Episode", ignoreCase = true)
+        val confirmedType = classifyMusicVideoType(musicVideoType)
+        if (confirmedType == "podcast_episode") {
+            val finalId = if (vId.isNotEmpty()) vId else bId.removePrefix("MPED")
+            if (finalId.isNotEmpty()) return Pair(finalId, confirmedType)
+        }
+
+        if (vId.isNotEmpty() && confirmedType != null) return Pair(vId, confirmedType)
+
+        if (!subHint.equals("Video", ignoreCase = true) &&
+            !subHint.equals("Song", ignoreCase = true) &&
+            (pType == "MUSIC_PAGE_TYPE_PODCAST_EPISODE_DETAIL_PAGE" ||
+                (pType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE" && !isVideoHint) ||
+                bId.startsWith("MPED") ||
+                subHint.equals("Episode", ignoreCase = true))
         ) {
             val finalId = if (vId.isNotEmpty()) vId else bId.removePrefix("MPED")
             if (finalId.isNotEmpty()) return Pair(finalId, "podcast_episode")
@@ -125,13 +177,13 @@ object ItemParsers {
                     val runText = runObj.optString("text") ?: ""
                     subtitleBuilder.append(runText)
 
-                    val browseId = runObj.optJSONObject("navigationEndpoint")
+                    val browseEndpoint = runObj.optJSONObject("navigationEndpoint")
                         ?.optJSONObject("browseEndpoint")
-                        ?.optString("browseId")
+                    val browseId = browseEndpoint?.optString("browseId")
                     if (!browseId.isNullOrEmpty()) {
                         if (browseId.startsWith("UC")) {
                             if (extractedArtistId == null) extractedArtistId = browseId
-                            extractedArtists.add(ExtractedEntity(id = browseId, name = runText))
+                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
                         } else if (browseId.startsWith("MPREb")) {
                             if (extractedAlbumId == null) {
                                 extractedAlbumId = browseId
@@ -155,37 +207,29 @@ object ItemParsers {
             }
 
             val endpoint = renderer.optJSONObject("navigationEndpoint")
-            val browseEndpoint = endpoint?.optJSONObject("browseEndpoint")
-            val rawBrowseId = browseEndpoint?.optString("browseId")
-            val pageType = browseEndpoint?.optJSONObject("browseEndpointContextSupportedConfigs")
-                ?.optJSONObject("browseEndpointContextMusicConfig")
-                ?.optString("pageType")
+            val primaryBrowse = endpoint?.optJSONObject("browseEndpoint")
+            val watchEndpointObj = pickWatchEndpoint(
+                endpoint?.optJSONObject("watchEndpoint"),
+                renderer.overlayWatchEndpoint(),
+                titleCol?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
+            )
+            val videoId = watchEndpointObj?.watchVideoId()
+            val musicVideoType = extractMusicVideoType(watchEndpointObj)
 
-            var videoId = endpoint?.optJSONObject("watchEndpoint")?.optString("videoId")
-            if (videoId.isNullOrEmpty()) {
-                videoId = renderer.optJSONObject("overlay")
-                    ?.optJSONObject("musicItemThumbnailOverlayRenderer")
-                    ?.optJSONObject("content")
-                    ?.optJSONObject("musicPlayButtonRenderer")
-                    ?.optJSONObject("playNavigationEndpoint")
-                    ?.optJSONObject("watchEndpoint")
-                    ?.optString("videoId")
-            }
-
-            val fallbackBrowseId = if (rawBrowseId.isNullOrEmpty() && videoId.isNullOrEmpty()) {
-                val titleEndpoint = titleCol?.optJSONObject("navigationEndpoint")
-                titleEndpoint?.optJSONObject("browseEndpoint")?.optString("browseId")
-            } else null
-
-            val finalBrowseId = if (!rawBrowseId.isNullOrEmpty()) rawBrowseId else fallbackBrowseId
-            val firstSubWord = subtitleRuns?.optJSONObject(0)?.optString("text")?.trim()
+            val browseEndpoint = primaryBrowse?.takeIf { it.optString("browseId").isNotBlank() }
+                ?: if (videoId.isNullOrEmpty()) {
+                    titleCol?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                } else null
+            val pageType = JsonUtils.extractBrowsePageType(browseEndpoint)
+            val firstSubWord = extractUnlinkedSubtitleLabel(subtitleRuns)
 
             val resolved = resolveItemTypeAndId(
-                rawBrowseId = finalBrowseId,
+                rawBrowseId = browseEndpoint?.optString("browseId"),
                 pageType = pageType,
                 videoId = videoId,
                 isVideoHint = firstSubWord.equals("Video", ignoreCase = true),
-                firstSubtitleWord = firstSubWord
+                firstSubtitleWord = firstSubWord,
+                musicVideoType = musicVideoType
             ) ?: return null
 
             val id = resolved.first
@@ -204,6 +248,8 @@ object ItemParsers {
                 subtitle = subtitle,
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(renderer),
+                isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                radioEndpoint = collectionMix(renderer, type),
                 artistId = extractedArtistId,
                 album = extractedAlbumName,
                 albumId = extractedAlbumId,
@@ -223,14 +269,11 @@ object ItemParsers {
 
             val subtitleObj = cardShelf.optJSONObject("subtitle")?.optJSONArray("runs")
             val subtitleBuilder = StringBuilder()
-            var firstRunText: String? = null
+            val firstRunText = extractUnlinkedSubtitleLabel(subtitleObj)
             var extractedArtistId: String? = null
             val extractedArtists = mutableListOf<ExtractedEntity>()
 
             if (subtitleObj != null) {
-                if (subtitleObj.length() > 0) {
-                    firstRunText = subtitleObj.optJSONObject(0)?.optString("text")?.trim()
-                }
                 for (k in 0 until subtitleObj.length()) {
                     val run = subtitleObj.optJSONObject(k) ?: continue
                     val text = run.optString("text") ?: ""
@@ -240,7 +283,7 @@ object ItemParsers {
                     val bId = browseEndpoint?.optString("browseId")
                     if (!bId.isNullOrEmpty() && (bId.startsWith("UC") || bId.startsWith("HC"))) {
                         if (extractedArtistId == null) extractedArtistId = bId
-                        extractedArtists.add(ExtractedEntity(id = bId, name = text))
+                        extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, text))
                     }
                 }
             }
@@ -252,23 +295,26 @@ object ItemParsers {
                 ?.optJSONArray("thumbnails")
             val artworkUrl = JsonUtils.extractArtworkFromThumbnails(thumbnails)
 
-            val endpoint = titleObj?.optJSONObject("navigationEndpoint") ?: cardShelf.optJSONObject("onTap")
-            val browseEndpoint = endpoint?.optJSONObject("browseEndpoint")
-            var browseId = browseEndpoint?.optString("browseId") ?: ""
-            val pageType = browseEndpoint?.optJSONObject("browseEndpointContextSupportedConfigs")
-                ?.optJSONObject("browseEndpointContextMusicConfig")
-                ?.optString("pageType") ?: ""
+            val titleEndpoint = titleObj?.optJSONObject("navigationEndpoint")
+            val tapEndpoint = cardShelf.optJSONObject("onTap")
+            val browseEndpoint = titleEndpoint?.optJSONObject("browseEndpoint")
+                ?.takeIf { it.optString("browseId").isNotBlank() }
+                ?: tapEndpoint?.optJSONObject("browseEndpoint")
+            val browseId = browseEndpoint?.optString("browseId")
+            val pageType = JsonUtils.extractBrowsePageType(browseEndpoint)
 
-            var videoId = endpoint?.optJSONObject("watchEndpoint")?.optString("videoId") ?: ""
+            var watchEndpointObj = pickWatchEndpoint(
+                titleEndpoint?.optJSONObject("watchEndpoint"),
+                tapEndpoint?.optJSONObject("watchEndpoint")
+            )
 
             val buttons = cardShelf.optJSONArray("buttons")
             var buttonPlaylistId: String? = null
             if (buttons != null && buttons.length() > 0) {
                 for (b in 0 until buttons.length()) {
                     val cmd = buttons.optJSONObject(b)?.optJSONObject("buttonRenderer")?.optJSONObject("command") ?: continue
-                    val bWatch = cmd.optJSONObject("watchEndpoint")?.optString("videoId")
-                    if (videoId.isEmpty() && !bWatch.isNullOrEmpty()) {
-                        videoId = bWatch
+                    if (watchEndpointObj == null) {
+                        watchEndpointObj = pickWatchEndpoint(cmd.optJSONObject("watchEndpoint"))
                     }
                     val bPl = cmd.optJSONObject("watchPlaylistEndpoint")?.optString("playlistId")
                     if (buttonPlaylistId == null && !bPl.isNullOrEmpty()) {
@@ -276,17 +322,33 @@ object ItemParsers {
                     }
                 }
             }
+            val videoId = watchEndpointObj?.watchVideoId()
+            val musicVideoType = extractMusicVideoType(watchEndpointObj)
 
             val resolved = resolveItemTypeAndId(
-                rawBrowseId = if (browseId.isNotEmpty()) browseId else buttonPlaylistId,
+                rawBrowseId = browseId?.takeIf { it.isNotBlank() }
+                    ?: buttonPlaylistId?.takeIf { videoId == null || firstRunText.equals("Playlist", ignoreCase = true) },
                 pageType = pageType,
                 videoId = videoId,
                 isVideoHint = firstRunText.equals("Video", ignoreCase = true),
-                firstSubtitleWord = firstRunText
+                firstSubtitleWord = firstRunText,
+                musicVideoType = musicVideoType
             ) ?: return null
 
             val id = resolved.first
             val type = resolved.second
+
+            val previewTracks = mutableListOf<BrowseItem>()
+            val shelfContents = cardShelf.optJSONArray("contents")
+            if (shelfContents != null) {
+                for (i in 0 until shelfContents.length()) {
+                    if (previewTracks.size >= 3) break
+                    val child = shelfContents.optJSONObject(i) ?: continue
+                    if (child.has("musicResponsiveListItemRenderer")) {
+                        parseSearchItem(child)?.let { previewTracks.add(it) }
+                    }
+                }
+            }
 
             BrowseItem(
                 id = id,
@@ -295,10 +357,13 @@ object ItemParsers {
                 subtitle = subtitle,
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(cardShelf),
+                isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                radioEndpoint = collectionMix(cardShelf, type),
                 artistId = extractedArtistId,
                 album = null,
                 albumId = null,
-                artists = extractedArtists.toTypedArray()
+                artists = extractedArtists.toTypedArray(),
+                previewTracks = if (previewTracks.isNotEmpty()) previewTracks.toTypedArray() else null
             )
         } catch (e: Exception) {
             Logger.w("ItemParsers: Failed to parse musicCardShelf", e)
@@ -309,6 +374,7 @@ object ItemParsers {
     /** Reads a two-row card or responsive list item. */
     fun parseBrowseItem(itemContainer: JSONObject): BrowseItem? {
         return try {
+            val musicVideoType: String?
             var item = itemContainer.optJSONObject("musicTwoRowItemRenderer")
             var isResponsive = false
             if (item == null) {
@@ -362,11 +428,12 @@ object ItemParsers {
                         val runObj = subtitleRuns.optJSONObject(k)
                         val runText = runObj?.optString("text") ?: ""
                         subtitleBuilder.append(runText)
-                        val browseId = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")
+                        val browseEndpoint = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                        val browseId = browseEndpoint?.optString("browseId")
                         if (!browseId.isNullOrEmpty()) {
                             if (browseId.startsWith("UC")) {
                                 if (extractedArtistId == null) extractedArtistId = browseId
-                                extractedArtists.add(ExtractedEntity(id = browseId, name = runText))
+                                extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
                             } else if (extractedAlbumId == null && browseId.startsWith("MPREb")) {
                                 extractedAlbumId = browseId
                                 extractedAlbumName = runText
@@ -397,27 +464,23 @@ object ItemParsers {
                     ?.optJSONObject("browseEndpointContextMusicConfig")
                     ?.optString("pageType")
 
-                val watchEndpointObj = endpoint?.optJSONObject("watchEndpoint")
-                    ?: item.optJSONObject("overlay")
-                        ?.optJSONObject("musicItemThumbnailOverlayRenderer")
-                        ?.optJSONObject("content")
-                        ?.optJSONObject("musicPlayButtonRenderer")
-                        ?.optJSONObject("playNavigationEndpoint")
-                        ?.optJSONObject("watchEndpoint")
-                val videoId = watchEndpointObj?.optString("videoId")
-                val musicVideoType = watchEndpointObj?.optJSONObject("watchEndpointMusicSupportedConfigs")
-                    ?.optJSONObject("watchEndpointMusicConfig")
-                    ?.optString("musicVideoType") ?: ""
+                val watchEndpointObj = pickWatchEndpoint(
+                    endpoint?.optJSONObject("watchEndpoint"),
+                    item.overlayWatchEndpoint()
+                )
+                val videoId = watchEndpointObj?.watchVideoId()
+                musicVideoType = extractMusicVideoType(watchEndpointObj)
 
-                val isVideoHint = hasVideoSubtitle || musicVideoType.contains("OMV") || musicVideoType.contains("UGC") || musicVideoType.contains("OFFICIAL_SOURCE_MUSIC")
-                val firstSubWord = subtitleRuns?.optJSONObject(0)?.optString("text")?.trim()
+                val isVideoHint = hasVideoSubtitle
+                val firstSubWord = extractUnlinkedSubtitleLabel(subtitleRuns)
 
                 val resolved = resolveItemTypeAndId(
                     rawBrowseId = browseId,
                     pageType = pageType,
                     videoId = videoId,
                     isVideoHint = isVideoHint,
-                    firstSubtitleWord = firstSubWord
+                    firstSubtitleWord = firstSubWord,
+                    musicVideoType = musicVideoType
                 )
                 if (resolved != null) {
                     id = resolved.first
@@ -437,17 +500,12 @@ object ItemParsers {
                     ?.optJSONObject("browseEndpointContextMusicConfig")
                     ?.optString("pageType")
 
-                val watchEndpointObj = endpoint?.optJSONObject("watchEndpoint")
-                    ?: item.optJSONObject("overlay")
-                        ?.optJSONObject("musicItemThumbnailOverlayRenderer")
-                        ?.optJSONObject("content")
-                        ?.optJSONObject("musicPlayButtonRenderer")
-                        ?.optJSONObject("playNavigationEndpoint")
-                        ?.optJSONObject("watchEndpoint")
-                val videoId = watchEndpointObj?.optString("videoId")
-                val musicVideoType = watchEndpointObj?.optJSONObject("watchEndpointMusicSupportedConfigs")
-                    ?.optJSONObject("watchEndpointMusicConfig")
-                    ?.optString("musicVideoType") ?: ""
+                val watchEndpointObj = pickWatchEndpoint(
+                    endpoint?.optJSONObject("watchEndpoint"),
+                    item.overlayWatchEndpoint()
+                )
+                val videoId = watchEndpointObj?.watchVideoId()
+                musicVideoType = extractMusicVideoType(watchEndpointObj)
                 val aspectRatio = item.optString("aspectRatio")
 
                 itemTitle = item.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
@@ -459,11 +517,12 @@ object ItemParsers {
                         val runObj = subtitleRuns.optJSONObject(k)
                         val runText = runObj?.optString("text") ?: ""
                         subtitleBuilder.append(runText)
-                        val bId = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")
+                        val browseEndpoint = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                        val bId = browseEndpoint?.optString("browseId")
                         if (!bId.isNullOrEmpty()) {
                             if (bId.startsWith("UC")) {
                                 if (extractedArtistId == null) extractedArtistId = bId
-                                extractedArtists.add(ExtractedEntity(id = bId, name = runText))
+                                extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, runText))
                             } else if (extractedAlbumId == null && bId.startsWith("MPREb")) {
                                 extractedAlbumId = bId
                                 extractedAlbumName = runText
@@ -473,15 +532,16 @@ object ItemParsers {
                 }
                 subtitle = subtitleBuilder.toString()
 
-                val isVideoHint = aspectRatio.contains("16_BY_9") || musicVideoType.contains("OMV") || musicVideoType.contains("UGC") || musicVideoType.contains("OFFICIAL_SOURCE_MUSIC")
-                val firstSubWord = subtitleRuns?.optJSONObject(0)?.optString("text")?.trim()
+                val isVideoHint = aspectRatio.contains("16_BY_9")
+                val firstSubWord = extractUnlinkedSubtitleLabel(subtitleRuns)
 
                 val resolved = resolveItemTypeAndId(
                     rawBrowseId = browseId,
                     pageType = pageType,
                     videoId = videoId,
                     isVideoHint = isVideoHint,
-                    firstSubtitleWord = firstSubWord
+                    firstSubtitleWord = firstSubWord,
+                    musicVideoType = musicVideoType
                 )
                 if (resolved != null) {
                     id = resolved.first
@@ -497,6 +557,23 @@ object ItemParsers {
 
             if (id.isEmpty()) return null
 
+            val cornerThumbnail = item.optJSONObject("thumbnailCornerOverlay")
+                ?.optJSONObject("musicThumbnailRenderer")
+            val creatorAvatarUrl = cornerThumbnail
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+                ?.let { JsonUtils.extractArtworkFromThumbnails(it) }
+                ?.takeIf { it.isNotEmpty() }
+            if (extractedArtistId == null) {
+                val cornerBrowseId = cornerThumbnail
+                    ?.optJSONObject("onTap")
+                    ?.optJSONObject("browseEndpoint")
+                    ?.optString("browseId")
+                if (!cornerBrowseId.isNullOrEmpty() && cornerBrowseId.startsWith("UC")) {
+                    extractedArtistId = cornerBrowseId
+                }
+            }
+
             BrowseItem(
                 id = id,
                 type = type,
@@ -504,18 +581,27 @@ object ItemParsers {
                 subtitle = subtitle,
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(item),
+                isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                radioEndpoint = collectionMix(item, type),
                 artistId = extractedArtistId,
                 album = extractedAlbumName,
                 albumId = extractedAlbumId,
                 artists = extractedArtists.toTypedArray(),
                 chartRank = chartRank,
-                chartTrend = chartTrend
+                chartTrend = chartTrend,
+                creatorAvatarUrl = creatorAvatarUrl
             )
         } catch (e: Exception) {
             Logger.w("ItemParsers: Failed to parse browse item", e)
             null
         }
     }
+
+    private fun collectionMix(item: JSONObject, type: String) =
+        if (type == "album" || type == "playlist" || type == "artist") {
+            RadioQueueParser.findEndpoint(item.optJSONObject("menu"), RadioQueueParser::isCollectionMix)
+                ?: RadioQueueParser.findEndpoint(item.optJSONArray("buttons"), RadioQueueParser::isCollectionMix)
+        } else null
 
     /** Reads a responsive track row, with parent metadata as fallback. */
     fun parseTrackItem(
@@ -529,18 +615,6 @@ object ItemParsers {
         return try {
             val renderer = item.optJSONObject("musicResponsiveListItemRenderer") ?: return null
 
-            var videoId: String? = renderer.optJSONObject("playlistItemData")?.optString("videoId")
-            if (videoId.isNullOrEmpty()) {
-                videoId = renderer.optJSONObject("overlay")
-                    ?.optJSONObject("musicItemThumbnailOverlayRenderer")
-                    ?.optJSONObject("content")
-                    ?.optJSONObject("musicPlayButtonRenderer")
-                    ?.optJSONObject("playNavigationEndpoint")
-                    ?.optJSONObject("watchEndpoint")
-                    ?.optString("videoId")
-            }
-            if (videoId.isNullOrEmpty()) return null
-
             val flexColumns = renderer.optJSONArray("flexColumns") ?: return null
             if (flexColumns.length() < 2) return null
 
@@ -549,6 +623,15 @@ object ItemParsers {
                 ?.optJSONObject("text")
                 ?.optJSONArray("runs")
                 ?.optJSONObject(0)
+            val playlistVideoId = renderer.optJSONObject("playlistItemData")?.watchVideoId()
+            val watchEndpointObj = pickWatchEndpoint(
+                renderer.overlayWatchEndpoint(),
+                renderer.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint"),
+                titleCol?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint"),
+                videoId = playlistVideoId
+            )
+            val videoId = playlistVideoId ?: watchEndpointObj?.watchVideoId() ?: return null
+            val trackTypeHint = extractTrackTypeHint(watchEndpointObj)
             val title = titleCol?.optString("text") ?: "Unknown Title"
 
             var duration = 0.0
@@ -581,13 +664,13 @@ object ItemParsers {
                     val runObj = artistColRuns.optJSONObject(j) ?: continue
                     val runText = runObj.optString("text")
 
-                    val browseId = runObj.optJSONObject("navigationEndpoint")
+                    val browseEndpoint = runObj.optJSONObject("navigationEndpoint")
                         ?.optJSONObject("browseEndpoint")
-                        ?.optString("browseId")
+                    val browseId = browseEndpoint?.optString("browseId")
                     if (!browseId.isNullOrEmpty()) {
                         if (browseId.startsWith("UC")) {
                             if (artistId == null) artistId = browseId
-                            extractedArtists.add(ExtractedEntity(id = browseId, name = runText))
+                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
                         } else if (albumId == null && browseId.startsWith("MPREb")) {
                             albumId = browseId
                             albumName = runText
@@ -664,12 +747,86 @@ object ItemParsers {
                 duration = duration,
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(renderer),
-                artists = extractedArtists.toTypedArray()
+                artists = extractedArtists.toTypedArray(),
+                trackType = trackTypeHint
             )
         } catch (e: Exception) {
             Logger.w("ItemParsers: Failed to parse track item", e)
             null
         }
+    }
+
+    internal data class CollectionContinuationEnvelope(
+        val contents: JSONArray?,
+        val nextToken: String?,
+        val isSectionList: Boolean
+    )
+
+    /** A recognized empty page can end pagination. An unknown envelope is a retryable parse failure. */
+    internal fun collectionContinuationEnvelope(
+        jsonString: String,
+        vararg shelfRenderers: String
+    ): CollectionContinuationEnvelope {
+        val continuation = JSONObject(jsonString).optJSONObject("continuationContents")
+        val shelf = shelfRenderers.firstNotNullOfOrNull { continuation?.optJSONObject(it) }
+        val container = shelf ?: continuation?.optJSONObject("sectionListContinuation")
+            ?: throw ParsingException("Unrecognized collection continuation response")
+        return CollectionContinuationEnvelope(
+            contents = container.optJSONArray("contents"),
+            nextToken = extractContinuationToken(container),
+            isSectionList = shelf == null
+        )
+    }
+
+    fun extractContinuationToken(container: JSONObject?): String? {
+        if (container == null) return null
+        val contArrayToken = container.optJSONArray("continuations")
+            ?.optJSONObject(0)
+            ?.optJSONObject("nextContinuationData")
+            ?.optString("continuation")
+            ?.takeIf { it.isNotEmpty() }
+        if (contArrayToken != null) return contArrayToken
+
+        val contents = container.optJSONArray("contents") ?: return null
+        for (i in contents.length() - 1 downTo 0) {
+            val itemToken = contents.optJSONObject(i)
+                ?.optJSONObject("continuationItemRenderer")
+                ?.optJSONObject("continuationEndpoint")
+                ?.optJSONObject("continuationCommand")
+                ?.optString("token")
+                ?.takeIf { it.isNotEmpty() }
+            if (itemToken != null) return itemToken
+        }
+        return null
+    }
+
+    private data class ShelfHeaderData(
+        val title: String,
+        val moreEndpoint: String? = null
+    )
+
+    private fun parseCarouselShelfHeader(headerRenderer: JSONObject?): ShelfHeaderData {
+        val titleObj = headerRenderer?.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
+        val mainTitle = titleObj?.optString("text")?.takeIf { it.isNotEmpty() } ?: "Shelf"
+
+        val moreBtnEndpoint = headerRenderer?.optJSONObject("moreContentButton")
+            ?.optJSONObject("buttonRenderer")
+            ?.optJSONObject("navigationEndpoint")
+            ?.optJSONObject("browseEndpoint")
+            ?: titleObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+        var moreEndpoint: String? = null
+        if (moreBtnEndpoint != null) {
+            val bid = moreBtnEndpoint.optString("browseId")
+            val params = moreBtnEndpoint.optString("params")
+            val pageType = moreBtnEndpoint.optJSONObject("browseEndpointContextSupportedConfigs")
+                ?.optJSONObject("browseEndpointContextMusicConfig")
+                ?.optString("pageType")
+            if (bid.isNotEmpty() && pageType != "MUSIC_PAGE_TYPE_ARTIST" && pageType != "MUSIC_PAGE_TYPE_USER_CHANNEL" && !bid.startsWith("UC")) {
+                moreEndpoint = if (params.isNotEmpty()) "$bid|||$params" else bid
+            }
+        }
+
+        return ShelfHeaderData(title = mainTitle, moreEndpoint = moreEndpoint)
     }
 
     /** Adds supported carousel, grid and list shelves to the supplied list. */
@@ -683,10 +840,9 @@ object ItemParsers {
             }
 
             val grid = section.optJSONObject("gridRenderer")
-            var title = "Shelf"
+            var headerData = ShelfHeaderData(title = "Shelf")
             var shelfType = "carousel"
             var carouselContents: JSONArray? = null
-            var moreEndpoint: String? = null
             var numItemsPerColumn = 1
 
             if (grid != null) {
@@ -696,42 +852,19 @@ object ItemParsers {
                     ?.optJSONObject("title")
                     ?.optJSONArray("runs")
                     ?.optJSONObject(0)
-                title = gridTitleObj?.optString("text") ?: "Explore"
+                headerData = ShelfHeaderData(title = gridTitleObj?.optString("text") ?: "Explore")
                 carouselContents = grid.optJSONArray("items")
             } else if (carousel != null) {
                 val headerRenderer = carousel.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
                     ?: carousel.optJSONObject("header")?.optJSONObject("musicImmersiveCarouselShelfBasicHeaderRenderer")
-                val titleObj = headerRenderer?.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
-                val straplineObj = headerRenderer?.optJSONObject("straplinee")?.optJSONArray("runs")?.optJSONObject(0)
-                val mainTitle = titleObj?.optString("text") ?: "Shelf"
-                val straplineText = straplineObj?.optString("text") ?: ""
-                title = if (straplineText.isNotEmpty()) "$straplineText • $mainTitle" else mainTitle
-                val moreBtnEndpoint = headerRenderer?.optJSONObject("moreContentButton")
-                    ?.optJSONObject("buttonRenderer")
-                    ?.optJSONObject("navigationEndpoint")
-                    ?.optJSONObject("browseEndpoint")
-                    ?: headerRenderer?.optJSONObject("title")
-                        ?.optJSONArray("runs")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("navigationEndpoint")
-                        ?.optJSONObject("browseEndpoint")
-                if (moreBtnEndpoint != null) {
-                    val bid = moreBtnEndpoint.optString("browseId")
-                    val params = moreBtnEndpoint.optString("params")
-                    val pageType = moreBtnEndpoint.optJSONObject("browseEndpointContextSupportedConfigs")
-                        ?.optJSONObject("browseEndpointContextMusicConfig")
-                        ?.optString("pageType")
-                    if (bid.isNotEmpty() && pageType != "MUSIC_PAGE_TYPE_ARTIST" && !bid.startsWith("UC")) {
-                        moreEndpoint = if (params.isNotEmpty()) "$bid|||$params" else bid
-                    }
-                }
+                headerData = parseCarouselShelfHeader(headerRenderer)
                 numItemsPerColumn = carousel.optInt("numItemsPerColumn", 1)
                 carouselContents = carousel.optJSONArray("contents")
             } else {
                 val musicShelf = section.optJSONObject("musicShelfRenderer")
                 if (musicShelf != null) {
                     shelfType = "list"
-                    title = musicShelf.optJSONObject("title")
+                    val shelfTitle = musicShelf.optJSONObject("title")
                         ?.optJSONArray("runs")
                         ?.optJSONObject(0)
                         ?.optString("text") ?: "Top Songs"
@@ -741,16 +874,18 @@ object ItemParsers {
                             ?.optJSONObject("buttonRenderer")
                             ?.optJSONObject("navigationEndpoint")
                             ?.optJSONObject("browseEndpoint")
+                    var bottomMoreEndpoint: String? = null
                     if (bottomBrowse != null) {
                         val bid = bottomBrowse.optString("browseId")
                         val params = bottomBrowse.optString("params")
                         val pageType = bottomBrowse.optJSONObject("browseEndpointContextSupportedConfigs")
                             ?.optJSONObject("browseEndpointContextMusicConfig")
                             ?.optString("pageType")
-                        if (bid.isNotEmpty() && pageType != "MUSIC_PAGE_TYPE_ARTIST" && !bid.startsWith("UC")) {
-                            moreEndpoint = if (params.isNotEmpty()) "$bid|||$params" else bid
+                        if (bid.isNotEmpty() && pageType != "MUSIC_PAGE_TYPE_ARTIST" && pageType != "MUSIC_PAGE_TYPE_USER_CHANNEL" && !bid.startsWith("UC")) {
+                            bottomMoreEndpoint = if (params.isNotEmpty()) "$bid|||$params" else bid
                         }
                     }
+                    headerData = ShelfHeaderData(title = shelfTitle, moreEndpoint = bottomMoreEndpoint)
                     carouselContents = musicShelf.optJSONArray("contents")
                 } else {
                     val itemSection = section.optJSONObject("itemSectionRenderer")
@@ -761,11 +896,7 @@ object ItemParsers {
                             if (innerShelf != null) {
                                 shelfType = "carousel"
                                 val headerRenderer = innerShelf.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
-                                val titleObj = headerRenderer?.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
-                                val straplineObj = headerRenderer?.optJSONObject("straplinee")?.optJSONArray("runs")?.optJSONObject(0)
-                                val mainTitle = titleObj?.optString("text") ?: "Shelf"
-                                val straplineText = straplineObj?.optString("text") ?: ""
-                                title = if (straplineText.isNotEmpty()) "$straplineText • $mainTitle" else mainTitle
+                                headerData = parseCarouselShelfHeader(headerRenderer)
                                 carouselContents = innerShelf.optJSONArray("contents")
                             }
                         }
@@ -807,30 +938,72 @@ object ItemParsers {
 
                     val multiRow = itemContainer.optJSONObject("musicMultiRowListItemRenderer")
                     if (multiRow != null) {
-                        val titleObj = multiRow.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Unknown Title"
-                        var sub = multiRow.optJSONObject("secondTitle")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
-                        if (sub.isEmpty()) {
-                            val subtitleRuns = multiRow.optJSONObject("subtitle")?.optJSONArray("runs")
-                            sub = JsonUtils.runsToText(subtitleRuns)
+                        val titleRun = multiRow.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
+                        val titleObj = titleRun?.optString("text") ?: "Unknown Title"
+                        val secondTitleText = multiRow.optJSONObject("secondTitle")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
+                        val rawSub = secondTitleText.ifEmpty {
+                            JsonUtils.runsToText(multiRow.optJSONObject("subtitle")?.optJSONArray("runs"))
                         }
-                        if (sub.startsWith("Podcast • ")) sub = sub.substring(10)
-                        if (sub.startsWith("Episode • ")) sub = sub.substring(10)
-
-                        val targetEndpoint = multiRow.optJSONObject("onTap") ?: multiRow.optJSONObject("navigationEndpoint")
-                        val videoId = targetEndpoint?.optJSONObject("watchEndpoint")?.optString("videoId") ?: ""
-                        val browseId = targetEndpoint?.optJSONObject("browseEndpoint")?.optString("browseId") ?: ""
-
-                        val id = if (videoId.isNotEmpty()) videoId else browseId
-                        val itemType = if (browseId.startsWith("MPSP") || browseId.startsWith("MPP")) {
-                            "podcast_show"
-                        } else {
-                            "podcast_episode"
+                        val hasEpisodePrefix = rawSub.startsWith("Episode • ") || rawSub.equals("Episode", ignoreCase = true)
+                        val hasVideoPrefix = rawSub.startsWith("Video • ") || rawSub.equals("Video", ignoreCase = true)
+                        val hasSongPrefix = rawSub.startsWith("Song • ") || rawSub.equals("Song", ignoreCase = true)
+                        val sub = when {
+                            rawSub.startsWith("Podcast • ") -> rawSub.substring(10)
+                            rawSub.startsWith("Episode • ") -> rawSub.substring(10)
+                            rawSub.startsWith("Video • ") -> rawSub.substring(8)
+                            rawSub.startsWith("Song • ") -> rawSub.substring(7)
+                            else -> rawSub
                         }
+
+                        val targetEndpoint = multiRow.optJSONObject("onTap")
+                        val navigationEndpoint = multiRow.optJSONObject("navigationEndpoint")
+                        val watchEndpointObj = pickWatchEndpoint(
+                            targetEndpoint?.optJSONObject("watchEndpoint"),
+                            navigationEndpoint?.optJSONObject("watchEndpoint"),
+                            multiRow.overlayWatchEndpoint(),
+                            titleRun?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
+                        )
+                        val videoId = watchEndpointObj?.watchVideoId().orEmpty()
+                        val browseEndpointObj = targetEndpoint?.optJSONObject("browseEndpoint")
+                            ?: navigationEndpoint?.optJSONObject("browseEndpoint")
+                            ?: if (videoId.isEmpty()) {
+                                titleRun?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                            } else null
+                        val browseId = browseEndpointObj?.optString("browseId") ?: ""
+                        val pageType = JsonUtils.extractBrowsePageType(browseEndpointObj)
+                        val musicVideoType = extractMusicVideoType(watchEndpointObj)
+
+                        val subLabelHint = when {
+                            hasEpisodePrefix -> "Episode"
+                            hasVideoPrefix -> "Video"
+                            hasSongPrefix -> "Song"
+                            else -> null
+                        }
+                        val resolved = resolveItemTypeAndId(
+                            rawBrowseId = browseId,
+                            pageType = pageType,
+                            videoId = videoId,
+                            isVideoHint = hasVideoPrefix,
+                            firstSubtitleWord = subLabelHint,
+                            musicVideoType = musicVideoType
+                        )
 
                         val thumbnails = multiRow.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
                         val artworkUrl = JsonUtils.extractArtworkFromThumbnails(thumbnails)
 
-                        if (id.isNotEmpty()) {
+                        if (resolved != null) {
+                            val id = resolved.first
+                            val itemType = if (
+                                resolved.second == "song" &&
+                                musicVideoType == null &&
+                                !hasSongPrefix &&
+                                !hasVideoPrefix &&
+                                multiRow.optJSONObject("playbackProgress")?.optJSONObject("musicPlaybackProgressRenderer") != null
+                            ) {
+                                "podcast_episode"
+                            } else {
+                                resolved.second
+                            }
                             itemsList.add(
                                 BrowseItem(
                                     id = id,
@@ -838,6 +1011,8 @@ object ItemParsers {
                                     title = titleObj,
                                     subtitle = sub,
                                     artworkUrl = artworkUrl,
+                                    isExplicit = JsonUtils.isExplicit(multiRow),
+                                    isAudioTypeConfirmed = itemType == "song" && classifyMusicVideoType(musicVideoType) == "song",
                                     artistId = null,
                                     album = null,
                                     albumId = null,
@@ -860,7 +1035,14 @@ object ItemParsers {
                 } else {
                     shelfType
                 }
-                shelvesList.add(BrowseShelf(title = title, type = resolvedType, items = itemsList.toTypedArray(), moreEndpoint = moreEndpoint))
+                shelvesList.add(
+                    BrowseShelf(
+                        title = headerData.title,
+                        type = resolvedType,
+                        items = itemsList.toTypedArray(),
+                        moreEndpoint = headerData.moreEndpoint
+                    )
+                )
             }
         }
     }

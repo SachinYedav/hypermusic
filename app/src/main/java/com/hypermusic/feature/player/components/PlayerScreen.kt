@@ -68,12 +68,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.isVideoCapable
+import com.hypermusic.core.player.PlaybackMode
+import com.hypermusic.core.player.PlaybackModeState
+import com.hypermusic.core.player.VideoAvailability
 import com.hypermusic.feature.shared.state.GlobalToastViewModel
 import com.hypermusic.feature.shared.state.ToastAction
 import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.core.utils.DynamicColors
 import com.hypermusic.core.utils.rememberDynamicColors
 import com.hypermusic.feature.shared.state.ActionSheetViewModel
+import com.hypermusic.feature.shared.utils.MediaActionHandler
+import com.hypermusic.core.model.normalizedArtistCredits
+import com.hypermusic.navigation.artistRouteType
 import com.hypermusic.feature.player.PlayerViewModel
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.TextUnit
@@ -119,8 +126,33 @@ fun PlayerScreen(
     val totalDuration = uiState.totalDuration
     val shuffleModeEnabled = uiState.shuffleModeEnabled
     val repeatMode = uiState.repeatMode
-    val isVideoMode = uiState.isVideoMode
-    val isPodcastOrVideo = isVideoMode || currentTrack?.trackType == "podcast" || currentTrack?.trackType == "video"
+    val activeEntryId = currentTrack?.let { it.queueEntryId ?: it.id }
+    val isDeviceTrack = currentTrack?.isDeviceOrigin() == true
+    val syncedMode = uiState.playbackMode.takeIf { !isDeviceTrack && activeEntryId != null && it.entryId == activeEntryId }
+    val mode = when {
+        currentTrack == null -> null
+        isDeviceTrack -> PlaybackModeState(
+            entryId = activeEntryId,
+            effective = PlaybackMode.AUDIO,
+            video = VideoAvailability.NO_VIDEO
+        )
+        syncedMode != null -> syncedMode
+        else -> PlaybackModeState(
+            entryId = activeEntryId,
+            effective = if (currentTrack.isVideoCapable()) PlaybackMode.VIDEO else PlaybackMode.AUDIO,
+            video = if (currentTrack.trackType == "song" && currentTrack.isAudioTypeConfirmed) {
+                VideoAvailability.NO_VIDEO
+            } else {
+                VideoAvailability.UNKNOWN
+            }
+        )
+    }
+    LaunchedEffect(syncedMode?.entryId, syncedMode?.video) {
+        if (syncedMode?.video == VideoAvailability.FAILED) {
+            toastViewModel.showToast("Couldn't load video · Retry", ToastType.INFO)
+        }
+    }
+    val isVideoMode = mode?.effective == PlaybackMode.VIDEO
     val mediaController = uiState.mediaController
     val lyricsState = uiState.lyricsState
     val relatedState = uiState.relatedState
@@ -151,9 +183,9 @@ fun PlayerScreen(
         val topSafeArea = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
         val navBarBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
         val isLandscape = screenWidth > screenHeight
-        val isExpanded = progress > 0.8f || isLandscape
-        val isActivelyPlaying = isPlaying || playbackState == androidx.media3.common.Player.STATE_BUFFERING
-        val shouldKeepScreenOn = isVideoMode && isActivelyPlaying && isExpanded && userSettings.keepScreenAwakeInVideo
+        val isExpanded = progress > 0.8f && !isQueueOpen &&
+            uiState.activeOverlaySheet == com.hypermusic.core.player.PlayerOverlaySheet.NONE
+        val shouldKeepScreenOn = isVideoMode && isPlaying && isExpanded && userSettings.keepScreenAwakeInVideo
 
         val activity = context as? android.app.Activity
         androidx.compose.runtime.DisposableEffect(shouldKeepScreenOn) {
@@ -300,6 +332,10 @@ fun PlayerScreen(
                 highResUrl = highResUrl,
                 prevArtworkUrl = prevArtworkUrl,
                 nextArtworkUrl = nextArtworkUrl,
+                queueEntryId = currentTrack?.queueEntryId,
+                showArtworkSeek = isExpanded && mediaController?.isCurrentMediaItemSeekable == true,
+                onSeekBackward = { playerViewModel.seekBackward() },
+                onSeekForward = { playerViewModel.seekForward() },
                 trackId = currentTrackId,
                 canSwipePrev = hasPrev,
                 canSwipeNext = hasNext,
@@ -325,15 +361,30 @@ fun PlayerScreen(
             currentY = with(density) { geometry.topBarY.roundToPx() },
             width = geometry.topBarWidth,
             titleText = colors.titleText,
-            isVideoMode = isVideoMode,
+            playbackMode = mode,
             onCollapse = onCollapse,
             onEqualizerClick = onNavigateToEqualizer,
-            onModeToggleClick = {
-                val msg = if (isVideoMode) "Video playback active" else "Audio mode active • Video stream unavailable"
-                toastViewModel.showToast(
-                    message = msg,
-                    type = ToastType.INFO
-                )
+            onModeClick = { target ->
+                val activeMode = mode
+                if (activeMode != null) {
+                    if (target == PlaybackMode.VIDEO && isDeviceTrack) {
+                        toastViewModel.showToast("Unsupported for local files", ToastType.INFO)
+                    } else if (target == PlaybackMode.VIDEO && activeMode.video in setOf(
+                            VideoAvailability.NO_VIDEO,
+                            VideoAvailability.UNSUPPORTED,
+                            VideoAvailability.OFFLINE
+                        )
+                    ) {
+                        val message = when (activeMode.video) {
+                            VideoAvailability.OFFLINE -> "Video is unavailable offline"
+                            VideoAvailability.UNSUPPORTED -> "Video format is unsupported"
+                            else -> "Video is unavailable for this track"
+                        }
+                        toastViewModel.showToast(message, ToastType.INFO)
+                    } else if (syncedMode != null) {
+                        playerViewModel.setPlaybackMode(syncedMode, target)
+                    }
+                }
             },
             onMoreClick = { 
                 showPlayerMenu = true
@@ -352,18 +403,16 @@ fun PlayerScreen(
             artistColor = colors.bodyText,
             artistTopPadding = geometry.artistTopPadding,
             chevronAlpha = if (currentTrack?.isDeviceOrigin() == true) 0f else geometry.topBarAlpha,
+            isExplicit = currentTrack?.isExplicitContent == true,
             onClick = {
                 if (currentTrack?.isDeviceOrigin() != true) {
                     onOpenRelated()
                 }
             },
             onArtistClick = {
-                val primaryArtist = currentTrack?.artists?.firstOrNull { it.id.isNotBlank() }
-                if (primaryArtist != null && primaryArtist.id.isNotBlank()) {
-                    onNavigateToCollection?.invoke("artist", primaryArtist.id, primaryArtist.name, null, null)
-                } else {
-                    toastViewModel.showToast("Artist information not available", com.hypermusic.feature.shared.state.ToastType.INFO)
-                }
+                currentTrack?.let { tr ->
+                    openTrackArtistOrCreator(tr, actionSheetViewModel, toastViewModel, onNavigateToCollection)
+                } ?: toastViewModel.showToast("Artist information not available", ToastType.INFO)
             },
             onExpand = onExpand
         )
@@ -419,7 +468,7 @@ fun PlayerScreen(
         }
 
         if (progress > 0f && geometry.chipsAlpha > 0f) {
-            val isEpisode = currentTrack != null && com.hypermusic.feature.shared.utils.MediaActionHandler.isPodcastEpisode(currentTrack)
+            val isEpisode = currentTrack != null && MediaActionHandler.isPodcastEpisode(currentTrack)
 
             PlayerActionChips(
                 elementsAlpha = geometry.chipsAlpha,
@@ -508,13 +557,10 @@ fun PlayerScreen(
                 playbackState = playbackState,
                 shuffleModeEnabled = shuffleModeEnabled,
                 repeatMode = repeatMode,
-                isPodcastOrVideo = isPodcastOrVideo,
                 titleText = colors.titleText,
                 bodyText = colors.bodyText,
                 dominantColor = colors.dominant,
                 onSeek = { playerViewModel.seekTo(it) },
-                onSeekForward = { playerViewModel.seekForward() },
-                onSeekBackward = { playerViewModel.seekBackward() },
                 onTogglePlay = { playerViewModel.togglePlayPause() },
                 onSkipNext = { playerViewModel.skipNext() },
                 onSkipPrevious = { playerViewModel.skipPrevious() },
@@ -537,10 +583,15 @@ fun PlayerScreen(
                     (dragDistanceToFull - queueDragProgress).coerceAtLeast(0f).toDp() 
                 }
 
+                val queuePresentation by playerViewModel.queuePresentation.collectAsState()
                 QueueSheet(
+                    sourceTitle = queuePresentation.source?.title,
+                    radioChips = queuePresentation.radioChips,
+                    station = queuePresentation.station,
+                    onTuneRadio = playerViewModel::tuneRadio,
                     queue = queue,
                     colors = colors,
-                    onTrackClick = { track -> playerViewModel.playTrack(track) },
+                    onTrackClick = playerViewModel::playQueueEntry,
                     onCloseClick = onToggleQueue,
                     onSaveQueue = {
                         val explicitTracks = queue.filter { !it.isImplicit }
@@ -555,7 +606,7 @@ fun PlayerScreen(
                                 val label = if (excludedCount == 1) "1 device track excluded" else "$excludedCount device tracks excluded"
                                 toastViewModel.showToast(label, com.hypermusic.feature.shared.state.ToastType.INFO)
                             }
-                            actionSheetViewModel.openPlaylistSelector(eligibleTracks)
+                            actionSheetViewModel.openPlaylistSelector(eligibleTracks, preserveOccurrences = true)
                             onSaveQueue()
                         }
                     },
@@ -688,6 +739,10 @@ fun PlayerScreen(
             PlayerMenuSheet(
                 track = currentTrack,
                 onDismissRequest = { showPlayerMenu = false },
+                onStartMix = { track ->
+                    showPlayerMenu = false
+                    actionSheetViewModel.startMix(track)
+                },
                 onOpenRelated = {
                     showPlayerMenu = false
                     onOpenRelated()
@@ -708,15 +763,7 @@ fun PlayerScreen(
                 sleepTimerRemainingMs = sleepTimerRemainingMs,
                 onGoToArtist = { tr ->
                     showPlayerMenu = false
-                    if (tr.artists != null && tr.artists.isNotEmpty()) {
-                        if (tr.artists.size == 1) {
-                            onNavigateToCollection?.invoke("artist", tr.artists[0].id, tr.artists[0].name, null, null)
-                        } else {
-                            actionSheetViewModel.openArtistSelector(tr.artists)
-                        }
-                    } else {
-                        toastViewModel.showToast("Artist information not available", com.hypermusic.feature.shared.state.ToastType.INFO)
-                    }
+                    openTrackArtistOrCreator(tr, actionSheetViewModel, toastViewModel, onNavigateToCollection)
                 },
                 onGoToAlbum = { track ->
                     showPlayerMenu = false
@@ -731,7 +778,6 @@ fun PlayerScreen(
                     showPlayerMenu = false
                     val showId = tr.albumId
                     if (!showId.isNullOrEmpty()) {
-                        onCollapse()
                         val showTitle = tr.album ?: "Podcast"
                         onNavigateToCollection?.invoke("podcast", showId, showTitle, tr.artist, tr.artwork)
                     } else {
@@ -760,6 +806,34 @@ fun PlayerScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+private fun openTrackArtistOrCreator(
+    track: Track,
+    actionSheetViewModel: ActionSheetViewModel,
+    toastViewModel: GlobalToastViewModel,
+    onNavigateToCollection: ((String, String, String?, String?, String?) -> Unit)?
+) {
+    val validArtists = track.artists.normalizedArtistCredits()
+    when {
+        validArtists.size > 1 -> actionSheetViewModel.openArtistSelector(validArtists)
+        validArtists.size == 1 -> {
+            val target = validArtists[0]
+            onNavigateToCollection?.invoke(artistRouteType(target.isUserProfile), target.id, target.name, null, null)
+        }
+        MediaActionHandler.isPodcastEpisode(track) && !track.albumId.isNullOrBlank() -> {
+            onNavigateToCollection?.invoke(
+                "podcast",
+                track.albumId,
+                track.album ?: "Podcast",
+                track.artist,
+                track.artwork
+            )
+        }
+        else -> {
+            toastViewModel.showToast("Artist information not available", ToastType.INFO)
         }
     }
 }

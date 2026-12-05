@@ -8,6 +8,7 @@ import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.ArtistDetails
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.UserSettings
 import com.hypermusic.core.utils.Logger
@@ -34,7 +35,8 @@ class DiscoveryRepository private constructor(
     private val musicService: MusicService,
     private val cacheDao: DiscoveryCacheDao,
     private val localeSnapshotProvider: suspend () -> LocaleSnapshot,
-    private val logWarning: (String, Throwable) -> Unit = { message, error -> Logger.w(message, error) }
+    private val logWarning: (String, Throwable) -> Unit = { message, error -> Logger.w(message, error) },
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     constructor(
         musicService: MusicService,
@@ -50,6 +52,7 @@ class DiscoveryRepository private constructor(
     private val cacheWriteMutex = Mutex()
     private val keyLocks = ConcurrentHashMap<String, Mutex>()
     private val _generationFlow = MutableStateFlow(0L)
+    private val refreshRotationOffset = AtomicInteger(0)
     val generationFlow: StateFlow<Long> = _generationFlow.asStateFlow()
 
     val generation: Long get() = _generationFlow.value
@@ -60,6 +63,13 @@ class DiscoveryRepository private constructor(
         val subtitle: String,
         val artworkUrl: String,
         val shelves: List<BrowseShelf>
+    )
+
+    @Serializable
+    private data class CachedMixPayload(
+        val seedTitle: String,
+        val endpoint: RadioEndpoint,
+        val tracks: List<Track>
     )
 
     data class LocaleSnapshot(
@@ -78,7 +88,7 @@ class DiscoveryRepository private constructor(
             val locale = currentLocaleSnapshot()
             val key = trackCacheKey(trackId, locale)
             keyMutex(key).withLock {
-                val now = System.currentTimeMillis()
+                val now = clockMs()
                 if (!force) {
                     val cached = readValidEntry(key, locale.key, now)
                     if (cached != null) {
@@ -118,7 +128,7 @@ class DiscoveryRepository private constructor(
         val locale = currentLocaleSnapshot()
         val key = artistCacheKey(artistId, locale)
         keyMutex(key).withLock {
-            val now = System.currentTimeMillis()
+            val now = clockMs()
             if (!force) {
                 val cached = readValidEntry(key, locale.key, now)
                 if (cached != null) {
@@ -186,7 +196,7 @@ class DiscoveryRepository private constructor(
         precomputedArtistSeeds: List<ScoredArtistSeed>? = null
     ): List<BrowseShelf> = withContext(Dispatchers.IO) {
         val requestGeneration = _generationFlow.value
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val locale = currentLocaleSnapshot()
         val trackSeeds = precomputedTrackSeeds
             ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
@@ -199,22 +209,32 @@ class DiscoveryRepository private constructor(
                 limit = 8
             )
 
+        val knownItemIds = buildKnownDiscoveryItemIds(recentCollections, likedTracks, playAgainIds)
+        val artistRotation = currentArtistRotationSeed(now)
+        val primaryPreferPlaylists = (artistRotation and 1) != 0
+        val primarySubSeed = artistRotation ushr 1
+
         val trackShelf = pickCachedTrackShelf(trackSeeds, locale, now, playAgainIds)
         val primaryArtistShelf = pickCachedArtistShelf(
             seeds = artistSeeds,
             locale = locale,
             now = now,
-            preferPlaylists = false,
-            shelfIdPrefix = "home_seed_artist_primary"
+            preferPlaylists = primaryPreferPlaylists,
+            shelfIdPrefix = "home_seed_artist_primary",
+            rotationSeed = primarySubSeed,
+            excludedItemIds = knownItemIds
         )
         val usedPrimaryId = primaryArtistShelf?.id?.substringAfter(":")?.takeIf { it.isNotBlank() }
+        val primaryItemIds = primaryArtistShelf?.items?.map { it.id }.orEmpty()
         val secondaryArtistShelf = pickCachedArtistShelf(
             seeds = artistSeeds,
             locale = locale,
             now = now,
             excludedArtistIds = setOfNotNull(usedPrimaryId),
-            preferPlaylists = !isMostlyPlaylists(primaryArtistShelf),
-            shelfIdPrefix = "home_seed_artist_secondary"
+            preferPlaylists = if (primaryArtistShelf != null) !isMostlyPlaylists(primaryArtistShelf) else !primaryPreferPlaylists,
+            shelfIdPrefix = "home_seed_artist_secondary",
+            rotationSeed = (primarySubSeed + 1) and 0x7fffffff,
+            excludedItemIds = knownItemIds + primaryItemIds
         )
         if (_generationFlow.value != requestGeneration) emptyList()
         else listOfNotNull(trackShelf, primaryArtistShelf, secondaryArtistShelf)
@@ -231,7 +251,7 @@ class DiscoveryRepository private constructor(
         precomputedArtistSeeds: List<ScoredArtistSeed>? = null
     ): List<BrowseShelf> = withContext(Dispatchers.IO) {
         val requestGeneration = _generationFlow.value
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val locale = currentLocaleSnapshot()
         val trackSeeds = precomputedTrackSeeds
             ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
@@ -244,6 +264,13 @@ class DiscoveryRepository private constructor(
                 limit = 8
             )
         val sharedNetworkBudget = AtomicInteger(MAX_DISCOVERY_NETWORK_FETCHES_PER_REFRESH)
+        if (force) {
+            refreshRotationOffset.incrementAndGet()
+        }
+        val knownItemIds = buildKnownDiscoveryItemIds(recentCollections, likedTracks, playAgainIds)
+        val artistRotation = currentArtistRotationSeed(now)
+        val primaryPreferPlaylists = (artistRotation and 1) != 0
+        val primarySubSeed = artistRotation ushr 1
 
         coroutineScope {
             val trackDeferred = async {
@@ -262,32 +289,232 @@ class DiscoveryRepository private constructor(
                     locale = locale,
                     now = now,
                     force = force,
-                    preferPlaylists = false,
+                    preferPlaylists = primaryPreferPlaylists,
                     shelfIdPrefix = "home_seed_artist_primary",
-                    sharedBudget = sharedNetworkBudget
+                    sharedBudget = sharedNetworkBudget,
+                    rotationSeed = primarySubSeed,
+                    excludedItemIds = knownItemIds
                 )
             }
             val trackShelf = trackDeferred.await()
             val primaryArtistShelf = primaryArtistDeferred.await()
             val usedPrimaryId = primaryArtistShelf?.id?.substringAfter(":")?.takeIf { it.isNotBlank() }
+            val primaryItemIds = primaryArtistShelf?.items?.map { it.id }.orEmpty()
             val secondaryArtistShelf = resolveFirstEligibleArtistShelf(
                 seeds = artistSeeds,
                 locale = locale,
                 now = now,
                 force = force,
                 excludedArtistIds = setOfNotNull(usedPrimaryId),
-                preferPlaylists = !isMostlyPlaylists(primaryArtistShelf),
+                preferPlaylists = if (primaryArtistShelf != null) !isMostlyPlaylists(primaryArtistShelf) else !primaryPreferPlaylists,
                 shelfIdPrefix = "home_seed_artist_secondary",
-                sharedBudget = sharedNetworkBudget
+                sharedBudget = sharedNetworkBudget,
+                rotationSeed = (primarySubSeed + 1) and 0x7fffffff,
+                excludedItemIds = knownItemIds + primaryItemIds
             )
             if (_generationFlow.value != requestGeneration) emptyList()
             else listOfNotNull(trackShelf, primaryArtistShelf, secondaryArtistShelf)
         }
     }
 
+    suspend fun getTrackMixCached(
+        seedTrackId: String,
+        seedTitle: String = "",
+        force: Boolean = false
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val requestGeneration = _generationFlow.value
+        val locale = currentLocaleSnapshot()
+        val key = mixCacheKey(seedTrackId, locale)
+        keyMutex(key).withLock {
+            val now = clockMs()
+            if (!force) {
+                val cached = readValidEntry(key, locale.key, now)
+                if (cached != null) {
+                    if (cached.isFailure) return@withLock emptyList()
+                    decodeMixPayload(cached.payloadJson)?.let { payload ->
+                        return@withLock filterTracksByExplicit(payload.tracks, locale.allowExplicit)
+                    }
+                }
+            }
+            try {
+                val endpoint = RadioEndpoint.track(seedTrackId)
+                val page = musicService.getRadioPage(endpoint).getOrThrow()
+                val filtered = filterTracksByExplicit(page.tracks, locale.allowExplicit).asSequence()
+                    .filter { it.id != seedTrackId && TasteProfileScorer.isMusicSeedCandidate(it) }
+                    .distinctBy { it.id }
+                    .take(25)
+                    .toList()
+                val tooShort = filtered.size < 3
+                val previous = if (tooShort) {
+                    readValidEntry(key, locale.key, now)
+                        ?.takeUnless { it.isFailure }
+                        ?.let { decodeCachedMixTracks(it, locale) }
+                } else null
+                val payload = CachedMixPayload(
+                    seedTitle = seedTitle,
+                    endpoint = endpoint,
+                    tracks = filtered
+                )
+                persistEntrySafely(
+                    cacheKey = key,
+                    seedId = seedTrackId,
+                    seedType = SEED_MIX,
+                    seedTitle = seedTitle,
+                    localeKey = locale.key,
+                    payloadJson = json.encodeToString(payload),
+                    isFailure = tooShort,
+                    expectedGeneration = requestGeneration
+                )
+                previous ?: filtered
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                writeFailureCooldown(key, seedTrackId, SEED_MIX, locale.key, requestGeneration)
+                throw e
+            }
+        }
+    }
+
+    suspend fun loadCachedHomeMixShelves(
+        trackSignals: List<TrackSignal>,
+        likedTracks: List<Track>,
+        playAgainIds: Set<String>,
+        precomputedTrackSeeds: List<ScoredTrackSeed>? = null
+    ): List<BrowseShelf> = withContext(Dispatchers.IO) {
+        val requestGeneration = _generationFlow.value
+        val now = clockMs()
+        val locale = currentLocaleSnapshot()
+        val trackSeeds = precomputedTrackSeeds
+            ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
+        val mixSeeds = TasteProfileScorer.pickMixSeeds(trackSeeds, limit = MAX_MIX_CANDIDATE_SEEDS)
+
+        val mixCards = mutableListOf<Track>()
+        val pool = mutableListOf<Track>()
+        for (seed in mixSeeds) {
+            val cached = readValidEntry(mixCacheKey(seed.track.id, locale), locale.key, now) ?: continue
+            if (cached.isFailure) continue
+            val tracks = decodeMixPayload(cached.payloadJson)
+                ?.let { filterTracksByExplicit(it.tracks, locale.allowExplicit) }
+                .orEmpty()
+            pool.addAll(tracks)
+            if (mixCards.size < MAX_MIX_CARDS) {
+                TasteProfileScorer.buildMixCardTrack(seed.track, tracks, locale.allowExplicit)?.let(mixCards::add)
+            }
+        }
+        collectCachedTrackDiscoveryPool(trackSeeds, locale, now, pool)
+
+        if (_generationFlow.value != requestGeneration) return@withContext emptyList()
+        buildMixAndDiscoverShelves(mixCards, pool, trackSignals, likedTracks, playAgainIds, locale.allowExplicit)
+    }
+
+    suspend fun refreshHomeMixShelves(
+        trackSignals: List<TrackSignal>,
+        likedTracks: List<Track>,
+        playAgainIds: Set<String>,
+        force: Boolean = false,
+        precomputedTrackSeeds: List<ScoredTrackSeed>? = null
+    ): List<BrowseShelf> = withContext(Dispatchers.IO) {
+        val requestGeneration = _generationFlow.value
+        val now = clockMs()
+        val locale = currentLocaleSnapshot()
+        val trackSeeds = precomputedTrackSeeds
+            ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
+        val mixSeeds = TasteProfileScorer.pickMixSeeds(trackSeeds, limit = MAX_MIX_CANDIDATE_SEEDS)
+
+        val mixCards = mutableListOf<Track>()
+        val pool = mutableListOf<Track>()
+        var networkAttempts = 0
+        for (seed in mixSeeds) {
+            if (mixCards.size >= MAX_MIX_CARDS) break
+            var tracks: List<Track>? = null
+            if (!force) {
+                val cached = readValidEntry(mixCacheKey(seed.track.id, locale), locale.key, now)
+                if (cached != null) {
+                    if (cached.isFailure) continue
+                    tracks = decodeCachedMixTracks(cached, locale)
+                }
+            }
+            if (tracks == null && networkAttempts < MAX_MIX_NETWORK_FETCHES_PER_REFRESH) {
+                networkAttempts++
+                val fetched = runCatching { getTrackMixCached(seed.track.id, seed.track.title, force = force) }
+                val error = fetched.exceptionOrNull()
+                if (error is CancellationException) throw error
+                if (error != null) {
+                    logWarning("DiscoveryRepository: Mix seed failed (${seed.track.id})", error)
+                } else {
+                    tracks = fetched.getOrNull()
+                }
+            }
+            if (tracks == null && force) {
+                val fallback = readValidEntry(mixCacheKey(seed.track.id, locale), locale.key, now)
+                if (fallback != null && !fallback.isFailure) {
+                    tracks = decodeCachedMixTracks(fallback, locale)
+                }
+            }
+            if (!tracks.isNullOrEmpty()) {
+                pool.addAll(tracks)
+                TasteProfileScorer.buildMixCardTrack(seed.track, tracks, locale.allowExplicit)?.let(mixCards::add)
+            }
+        }
+        collectCachedTrackDiscoveryPool(trackSeeds, locale, now, pool)
+
+        if (_generationFlow.value != requestGeneration) return@withContext emptyList()
+        buildMixAndDiscoverShelves(mixCards, pool, trackSignals, likedTracks, playAgainIds, locale.allowExplicit)
+    }
+
+    private suspend fun collectCachedTrackDiscoveryPool(
+        trackSeeds: List<ScoredTrackSeed>,
+        locale: LocaleSnapshot,
+        now: Long,
+        out: MutableList<Track>
+    ) {
+        for (seed in trackSeeds) {
+            val cached = readValidEntry(trackCacheKey(seed.track.id, locale), locale.key, now) ?: continue
+            if (cached.isFailure) continue
+            val shelves = decodeShelves(cached.payloadJson) ?: continue
+            for (shelf in shelves) {
+                if (shelf.type == "artist_bio") continue
+                out.addAll(filterTracksByExplicit(shelf.items, locale.allowExplicit))
+            }
+        }
+    }
+
+    private fun buildMixAndDiscoverShelves(
+        mixCards: List<Track>,
+        pool: List<Track>,
+        trackSignals: List<TrackSignal>,
+        likedTracks: List<Track>,
+        playAgainIds: Set<String>,
+        allowExplicit: Boolean
+    ): List<BrowseShelf> {
+        val mixShelf = mixCards.takeIf { it.isNotEmpty() }?.let { cards ->
+            BrowseShelf(
+                id = "home_mixed_for_you",
+                title = "Mixed for you",
+                type = "collection_cards",
+                items = cards
+            )
+        }
+        val excludedIds = buildSet {
+            trackSignals.forEach { add(it.track.id) }
+            likedTracks.forEach { add(it.id) }
+            addAll(playAgainIds)
+        }
+        val discoverShelf = TasteProfileScorer.buildDailyDiscoverShelf(
+            candidateTracks = pool,
+            excludedTrackIds = excludedIds,
+            allowExplicit = allowExplicit
+        )
+        return listOfNotNull(mixShelf, discoverShelf)
+    }
+
+    private fun filterTracksByExplicit(tracks: List<Track>, allowExplicit: Boolean): List<Track> =
+        if (allowExplicit) tracks else tracks.filterNot { it.isExplicitContent }
+
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         cacheWriteMutex.withLock {
             _generationFlow.value = _generationFlow.value + 1L
+            refreshRotationOffset.set(0)
             cacheDao.clearAll()
         }
     }
@@ -326,6 +553,21 @@ class DiscoveryRepository private constructor(
         return null
     }
 
+    private fun currentArtistRotationSeed(now: Long): Int {
+        val bucket = (now / ARTIST_ROTATION_BUCKET_MS).toInt()
+        return (bucket + refreshRotationOffset.get()) and 0x7fffffff
+    }
+
+    private fun buildKnownDiscoveryItemIds(
+        recentCollections: List<RecentCollectionEntity>,
+        likedTracks: List<Track>,
+        playAgainIds: Set<String>
+    ): Set<String> = buildSet {
+        recentCollections.forEach { if (it.type == "album" || it.type == "playlist") add(it.id) }
+        likedTracks.forEach { add(it.id) }
+        addAll(playAgainIds)
+    }
+
     private fun isMostlyPlaylists(shelf: BrowseShelf?): Boolean {
         val items = shelf?.items ?: return false
         return items.isNotEmpty() && items.count { it.trackType == "playlist" } >= (items.size + 1) / 2
@@ -336,7 +578,9 @@ class DiscoveryRepository private constructor(
         locale: LocaleSnapshot,
         now: Long,
         preferPlaylists: Boolean,
-        shelfIdPrefix: String
+        shelfIdPrefix: String,
+        rotationSeed: Int,
+        excludedItemIds: Set<String>
     ): CachedLookup {
         val cached = readValidEntry(artistCacheKey(seed.id, locale), locale.key, now)
             ?: return CachedLookup.Miss
@@ -354,7 +598,9 @@ class DiscoveryRepository private constructor(
             allowExplicit = locale.allowExplicit,
             preferPlaylists = preferPlaylists,
             shelfIdPrefix = shelfIdPrefix,
-            fallbackAvatarUrl = seed.avatarUrl
+            fallbackAvatarUrl = seed.avatarUrl,
+            rotationSeed = rotationSeed,
+            excludedItemIds = excludedItemIds
         )
         return if (built != null) CachedLookup.Hit(built) else CachedLookup.Skip
     }
@@ -365,11 +611,13 @@ class DiscoveryRepository private constructor(
         now: Long,
         excludedArtistIds: Set<String> = emptySet(),
         preferPlaylists: Boolean = false,
-        shelfIdPrefix: String = "home_seed_artist"
+        shelfIdPrefix: String = "home_seed_artist",
+        rotationSeed: Int = 0,
+        excludedItemIds: Set<String> = emptySet()
     ): BrowseShelf? {
         for (seed in seeds) {
             if (seed.id in excludedArtistIds) continue
-            when (val result = lookupCachedArtistShelf(seed, locale, now, preferPlaylists, shelfIdPrefix)) {
+            when (val result = lookupCachedArtistShelf(seed, locale, now, preferPlaylists, shelfIdPrefix, rotationSeed, excludedItemIds)) {
                 is CachedLookup.Hit -> return result.shelf
                 else -> Unit
             }
@@ -482,13 +730,15 @@ class DiscoveryRepository private constructor(
         excludedArtistIds: Set<String> = emptySet(),
         preferPlaylists: Boolean = false,
         shelfIdPrefix: String = "home_seed_artist",
-        sharedBudget: AtomicInteger
+        sharedBudget: AtomicInteger,
+        rotationSeed: Int = 0,
+        excludedItemIds: Set<String> = emptySet()
     ): BrowseShelf? = resolveSeedWithFallback(
         seeds = seeds.filterNot { it.id in excludedArtistIds },
         force = force,
         slotNetworkLimit = MAX_NETWORK_ATTEMPTS_PER_SLOT,
         sharedBudget = sharedBudget,
-        lookupCache = { seed -> lookupCachedArtistShelf(seed, locale, now, preferPlaylists, shelfIdPrefix) },
+        lookupCache = { seed -> lookupCachedArtistShelf(seed, locale, now, preferPlaylists, shelfIdPrefix, rotationSeed, excludedItemIds) },
         fetchAndSelect = { seed ->
             val profileResult = runCatching { getArtistProfileCached(seed.id, seed.name, force = force) }
             val error = profileResult.exceptionOrNull()
@@ -506,7 +756,9 @@ class DiscoveryRepository private constructor(
                         allowExplicit = locale.allowExplicit,
                         preferPlaylists = preferPlaylists,
                         shelfIdPrefix = shelfIdPrefix,
-                        fallbackAvatarUrl = seed.avatarUrl
+                        fallbackAvatarUrl = seed.avatarUrl,
+                        rotationSeed = rotationSeed,
+                        excludedItemIds = excludedItemIds
                     )
                 }
                 if (shelf != null) FetchOutcome.Ready(shelf) else FetchOutcome.Empty
@@ -548,7 +800,7 @@ class DiscoveryRepository private constructor(
     ) {
         cacheWriteMutex.withLock {
             if (_generationFlow.value != expectedGeneration) return
-            val now = System.currentTimeMillis()
+            val now = clockMs()
             cacheDao.upsert(
                 DiscoveryCacheEntity(
                     cacheKey = cacheKey,
@@ -586,7 +838,7 @@ class DiscoveryRepository private constructor(
         expectedGeneration: Long
     ) {
         try {
-            if (isFailure && hasValidPayload(cacheKey, localeKey, System.currentTimeMillis())) return
+            if (isFailure && hasValidPayload(cacheKey, localeKey, clockMs())) return
             writeEntry(
                 cacheKey = cacheKey,
                 seedId = seedId,
@@ -612,7 +864,7 @@ class DiscoveryRepository private constructor(
         expectedGeneration: Long
     ) {
         runCatching {
-            if (hasValidPayload(cacheKey, localeKey, System.currentTimeMillis())) return
+            if (hasValidPayload(cacheKey, localeKey, clockMs())) return
             writeEntry(
                 cacheKey = cacheKey,
                 seedId = seedId,
@@ -646,31 +898,49 @@ class DiscoveryRepository private constructor(
         return runCatching { json.decodeFromString<CachedArtistPayload>(payloadJson) }.getOrNull()
     }
 
+    private fun decodeCachedMixTracks(entry: DiscoveryCacheEntity, locale: LocaleSnapshot): List<Track>? =
+        decodeMixPayload(entry.payloadJson)?.let { filterTracksByExplicit(it.tracks, locale.allowExplicit) }
+
+    private fun decodeMixPayload(payloadJson: String): CachedMixPayload? {
+        if (payloadJson.isBlank()) return null
+        return runCatching { json.decodeFromString<CachedMixPayload>(payloadJson) }.getOrNull()
+    }
+
     private fun trackCacheKey(trackId: String, locale: LocaleSnapshot): String =
         "$SEED_TRACK|$trackId|${locale.key}"
 
     private fun artistCacheKey(artistId: String, locale: LocaleSnapshot): String =
         "$SEED_ARTIST|$artistId|${locale.key}"
 
+    private fun mixCacheKey(trackId: String, locale: LocaleSnapshot): String =
+        "$SEED_MIX|$trackId|${locale.key}"
+
     companion object {
         private const val SEED_TRACK = "track"
         private const val SEED_ARTIST = "artist"
+        private const val SEED_MIX = "mix"
         const val CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+        const val ARTIST_ROTATION_BUCKET_MS = 6L * 60L * 60L * 1000L
         const val FAILURE_COOLDOWN_MS = 60L * 60L * 1000L
         const val TOUCH_THROTTLE_MS = 15L * 60L * 1000L
         const val MAX_NETWORK_ATTEMPTS_PER_SLOT = 2
         const val MAX_DISCOVERY_NETWORK_FETCHES_PER_REFRESH = 4
+        const val MAX_MIX_NETWORK_FETCHES_PER_REFRESH = 2
+        const val MAX_MIX_CARDS = 3
+        private const val MAX_MIX_CANDIDATE_SEEDS = 6
         const val MAX_CACHE_ENTRIES = 60
 
         internal fun forTesting(
             musicService: MusicService,
             cacheDao: DiscoveryCacheDao,
+            clockMs: () -> Long = { System.currentTimeMillis() },
             localeSnapshotProvider: suspend () -> LocaleSnapshot
         ): DiscoveryRepository = DiscoveryRepository(
             musicService = musicService,
             cacheDao = cacheDao,
             localeSnapshotProvider = localeSnapshotProvider,
-            logWarning = { _, _ -> }
+            logWarning = { _, _ -> },
+            clockMs = clockMs
         )
 
         private suspend fun resolveLocaleSnapshot(preferencesManager: PreferencesManager): LocaleSnapshot {

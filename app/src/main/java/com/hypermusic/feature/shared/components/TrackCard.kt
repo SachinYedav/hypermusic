@@ -32,8 +32,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hypermusic.core.designsystem.components.AnimatedEQ
+import com.hypermusic.core.designsystem.components.CreatorCornerAvatarBadge
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.components.MediaMoreButton
+import com.hypermusic.core.designsystem.components.MediaSubtitleText
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.utils.ArtworkQuality
 import com.hypermusic.feature.shared.utils.MediaActionHandler
@@ -56,7 +58,7 @@ fun TrackCard(
 
     val isPodcastEpisode = MediaActionHandler.isPodcastEpisode(track)
     val isVideo = track.trackType == "video" || isPodcastEpisode
-    val isArtist = MediaActionHandler.isArtist(track)
+    val isCircularProfile = MediaActionHandler.isArtist(track) || MediaActionHandler.isUserProfile(track)
 
     val cardWidth = if (isVideo) minOf(screenWidth * 0.88f, 340.dp) else 160.dp
     val cardAspectRatio = if (isVideo) 16f / 9f else 1f
@@ -87,7 +89,7 @@ fun TrackCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(cardAspectRatio)
-                .clip(if (isArtist) CircleShape else ShapeXs)
+                .clip(if (isCircularProfile) CircleShape else ShapeXs)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             MediaArtwork(
@@ -99,6 +101,14 @@ fun TrackCard(
                 quality = if (isVideo) ArtworkQuality.VIDEO_CARD else ArtworkQuality.CARD,
                 modifier = Modifier.fillMaxSize()
             )
+            if (!isCircularProfile && !track.creatorAvatarUrl.isNullOrBlank()) {
+                CreatorCornerAvatarBadge(
+                    imageUrl = track.creatorAvatarUrl,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                )
+            }
             if (isCurrentTrack) {
                 AnimatedEQ(
                     isPlaying = isPlaying,
@@ -118,28 +128,30 @@ fun TrackCard(
                 modifier = Modifier
                     .weight(1f)
                     .height(56.dp),
-                horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start
+                horizontalAlignment = if (isCircularProfile) Alignment.CenterHorizontally else Alignment.Start
             ) {
                 Text(
                     text = track.title,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
+                        textAlign = if (isCircularProfile) TextAlign.Center else TextAlign.Start
                     ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = track.subtitleOverride?.takeIf { it.isNotBlank() } ?: track.artist,
-                    style = MaterialTheme.typography.bodySmall.copy(
+                val subtitle = track.subtitleOverride?.takeIf { it.isNotBlank() } ?: track.artist
+                val showExplicitBadge = track.isExplicitContent && !isCircularProfile
+                if (subtitle.isNotBlank() || showExplicitBadge) {
+                    MediaSubtitleText(
+                        text = subtitle,
+                        isExplicit = showExplicitBadge,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
+                        textAlign = if (isCircularProfile) TextAlign.Center else TextAlign.Start,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
             }
             if (onMoreClick != null) {
                 MediaMoreButton(

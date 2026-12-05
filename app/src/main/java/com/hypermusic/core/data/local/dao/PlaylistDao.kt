@@ -3,7 +3,7 @@ package com.hypermusic.core.data.local.dao
 import androidx.room.*
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef
-import com.hypermusic.core.data.local.entity.PlaylistWithTracks
+import com.hypermusic.core.data.local.entity.TrackEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -32,13 +32,34 @@ interface PlaylistDao {
     @Query("SELECT COALESCE(MAX(position), -1) FROM PlaylistTracks WHERE playlistId = :playlistId")
     suspend fun getMaxPosition(playlistId: String): Int
 
-    @Delete
-    suspend fun deletePlaylistTrackCrossRef(crossRef: PlaylistTrackCrossRef)
+    @Query("DELETE FROM PlaylistTracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun deleteTrack(playlistId: String, trackId: String)
+
+    @Transaction
+    suspend fun replaceTrack(crossRef: PlaylistTrackCrossRef) {
+        deleteTrack(crossRef.playlistId, crossRef.trackId)
+        insertPlaylistTrackCrossRef(crossRef)
+    }
+
+    @Transaction
+    suspend fun appendTracks(playlistId: String, trackIds: List<String>, preserveOccurrences: Boolean) {
+        val start = getMaxPosition(playlistId) + 1
+        val ids = if (preserveOccurrences) trackIds else trackIds.distinct()
+        if (!preserveOccurrences) ids.forEach { deleteTrack(playlistId, it) }
+        insertPlaylistTrackCrossRefs(ids.mapIndexed { index, id -> PlaylistTrackCrossRef(playlistId, id, start + index) })
+    }
 
     @Query("DELETE FROM PlaylistTracks WHERE playlistId = :playlistId")
     suspend fun deleteAllPlaylistTracks(playlistId: String)
 
-    @Transaction
     @Query("SELECT * FROM Playlists WHERE playlistId = :playlistId")
-    fun getPlaylistWithTracks(playlistId: String): Flow<PlaylistWithTracks?>
+    fun observePlaylist(playlistId: String): Flow<PlaylistEntity?>
+
+    @Query("""
+        SELECT Tracks.* FROM PlaylistTracks
+        INNER JOIN Tracks ON Tracks.id = PlaylistTracks.trackId
+        WHERE PlaylistTracks.playlistId = :playlistId
+        ORDER BY PlaylistTracks.position, PlaylistTracks.occurrenceId
+    """)
+    fun observeTracks(playlistId: String): Flow<List<TrackEntity>>
 }

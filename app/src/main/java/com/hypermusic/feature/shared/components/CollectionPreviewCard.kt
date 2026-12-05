@@ -1,12 +1,14 @@
 package com.hypermusic.feature.shared.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +31,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +55,7 @@ data class PreviewTrackUiState(
     val downloadStatus: String? = null
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CollectionPreviewCard(
     collection: Track,
@@ -62,12 +64,13 @@ fun CollectionPreviewCard(
     onTrackClick: (Track, List<Track>) -> Unit,
     onTrackMoreClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    onCardLongClick: (() -> Unit)? = null,
+    reservedPreviewSlots: Int = 0,
     resolveTrackState: @Composable (Track) -> PreviewTrackUiState = { PreviewTrackUiState() }
 ) {
-    val configuration = LocalConfiguration.current
     val context = LocalContext.current
-    val cardWidth = minOf(configuration.screenWidthDp.dp * 0.82f, 320.dp)
     val previewTracks = (collection.previewTracks ?: emptyList()).take(3)
+    val totalPreviewSlots = maxOf(previewTracks.size, reservedPreviewSlots.coerceIn(0, 3))
 
     val hasArtwork = !collection.artwork.isNullOrBlank()
     val fallbackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -98,9 +101,7 @@ fun CollectionPreviewCard(
     val secondaryTextColor = primaryTextColor.copy(alpha = 0.72f)
 
     Card(
-        modifier = modifier
-            .width(cardWidth)
-            .clip(ShapeLg),
+        modifier = modifier.clip(ShapeLg),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = ShapeLg
     ) {
@@ -112,7 +113,7 @@ fun CollectionPreviewCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onCardClick)
+                    .combinedClickable(onClick = onCardClick, onLongClick = onCardLongClick)
                     .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -149,12 +150,11 @@ fun CollectionPreviewCard(
                         val subtitleText = collection.artist.ifBlank {
                             collection.trackType?.replaceFirstChar { it.uppercase() } ?: "Collection"
                         }
-                        Text(
+                        com.hypermusic.core.designsystem.components.MediaSubtitleText(
                             text = subtitleText,
+                            isExplicit = collection.isExplicitContent,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             color = secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
@@ -171,14 +171,14 @@ fun CollectionPreviewCard(
                     ) {
                         Icon(
                             imageVector = AppIcons.Play,
-                            contentDescription = "Play preview",
+                            contentDescription = "Play ${collection.title}",
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             }
 
-            if (previewTracks.isNotEmpty()) {
+            if (totalPreviewSlots > 0) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -195,11 +195,20 @@ fun CollectionPreviewCard(
                             onMoreClick = { onTrackMoreClick(track) }
                         )
                     }
+                    repeat(totalPreviewSlots - previewTracks.size) {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(PREVIEW_TRACK_ROW_HEIGHT)
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private val PREVIEW_TRACK_ROW_HEIGHT = 56.dp
 
 @Composable
 private fun CollectionPreviewTrackRow(
@@ -217,6 +226,7 @@ private fun CollectionPreviewTrackRow(
         subtitle = track.artist.takeIf { it.isNotBlank() },
         imageUrl = track.artwork?.takeIf { it.isNotBlank() } ?: fallbackArtwork,
         onClick = onClick,
+        modifier = Modifier.defaultMinSize(minHeight = PREVIEW_TRACK_ROW_HEIGHT),
         onLongClick = onMoreClick,
         onMoreClick = onMoreClick,
         trackId = track.id,
@@ -229,6 +239,7 @@ private fun CollectionPreviewTrackRow(
         downloadProgress = trackState.downloadProgress,
         downloadStatus = trackState.downloadStatus,
         isCompact = true,
+        isExplicit = track.isExplicitContent,
         titleColor = titleColor,
         subtitleColor = subtitleColor
     )

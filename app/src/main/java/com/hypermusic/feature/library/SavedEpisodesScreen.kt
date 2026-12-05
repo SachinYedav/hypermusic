@@ -1,5 +1,6 @@
 package com.hypermusic.feature.library
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -53,8 +54,8 @@ fun SavedEpisodesScreen(
     navigationEventBus: NavigationEventBus = koinInject(),
     toastViewModel: GlobalToastViewModel = koinInject()
 ) {
-    val savedEpisodesFlow = remember(localMediaRepository) { localMediaRepository.getAllSavedEpisodes() }
-    val savedEpisodes by savedEpisodesFlow.collectAsState(initial = emptyList())
+    val episodeTracksFlow = remember(localMediaRepository) { localMediaRepository.getSavedEpisodeTracks() }
+    val episodeTracks by episodeTracksFlow.collectAsState(initial = emptyList())
     val downloadedFlow = remember(downloadRepository) { downloadRepository.getAllDownloadedTracks() }
     val downloadedTracks by downloadedFlow.collectAsState(initial = emptyList())
     val downloadedTrackIds = remember(downloadedTracks) { downloadedTracks.map { it.id }.toSet() }
@@ -84,30 +85,13 @@ fun SavedEpisodesScreen(
     val topSafeArea = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val minHeaderHeight = topSafeArea + 56.dp
 
-    val episodeTracks = remember(savedEpisodes) {
-        savedEpisodes.map { ep ->
-            Track(
-                id = ep.episodeId,
-                title = ep.title,
-                artist = ep.author,
-                artwork = ep.artworkUrl,
-                duration = ep.duration,
-                trackType = "podcast_episode",
-                description = ep.description,
-                releaseDate = ep.releaseDate,
-                album = ep.showTitle,
-                albumId = ep.showId
-            )
-        }
-    }
-
     val downloadedCount = remember(episodeTracks, downloadedTrackIds) { episodeTracks.count { it.id in downloadedTrackIds } }
     val isAllDownloaded = episodeTracks.isNotEmpty() && downloadedCount == episodeTracks.size
     val hasActiveDownload = remember(episodeTracks, queueMap) { episodeTracks.any { queueMap[it.id]?.status == "DOWNLOADING" } }
     val hasPendingDownload = remember(episodeTracks, queueMap) { episodeTracks.any { queueMap[it.id]?.status == "PENDING" } }
     val isDownloadingOrQueued = hasActiveDownload || hasPendingDownload
 
-    val totalDurationSec = remember(savedEpisodes) { savedEpisodes.sumOf { it.duration } }
+    val totalDurationSec = remember(episodeTracks) { episodeTracks.sumOf { it.duration ?: 0L } }
     val durationText = remember(totalDurationSec) {
         if (totalDurationSec <= 0L) ""
         else {
@@ -116,13 +100,13 @@ fun SavedEpisodesScreen(
             if (hrs > 0) "$hrs hr $mins min" else "$mins min"
         }
     }
-    val subtitleText = remember(savedEpisodes.size, durationText) {
-        val count = "${savedEpisodes.size} ${if (savedEpisodes.size == 1) "episode" else "episodes"}"
+    val subtitleText = remember(episodeTracks.size, durationText) {
+        val count = "${episodeTracks.size} ${if (episodeTracks.size == 1) "episode" else "episodes"}"
         if (durationText.isNotBlank()) "$count • $durationText" else count
     }
 
     val context = LocalContext.current
-    val firstEpisodeArtwork = savedEpisodes.firstOrNull()?.artworkUrl
+    val firstEpisodeArtwork = episodeTracks.firstOrNull()?.artwork
     val dominantColor = rememberDominantColor(context, firstEpisodeArtwork, Color(0xFF8B5CF6))
 
     val collapseThresholdPx = with(density) { 110.dp.toPx() }
@@ -308,8 +292,7 @@ fun SavedEpisodesScreen(
                             IconButton(
                                 onClick = {
                                     if (episodeTracks.isNotEmpty()) {
-                                        playerRepository.toggleShuffle()
-                                        playerRepository.playTracks(episodeTracks, 0)
+                                        playerRepository.playTracksShuffled(episodeTracks, source = PlaybackSource(PlaybackSource.Kind.SHOW, "Saved Episodes"))
                                     }
                                 },
                                 enabled = episodeTracks.isNotEmpty(),
@@ -334,7 +317,7 @@ fun SavedEpisodesScreen(
                                     .clip(CircleShape)
                                     .background(if (episodeTracks.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.38f))
                                     .clickable(enabled = episodeTracks.isNotEmpty()) {
-                                        playerRepository.playTracks(episodeTracks, 0)
+                                        playerRepository.playTracks(episodeTracks, source = PlaybackSource(PlaybackSource.Kind.SHOW, "Saved Episodes"))
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -351,7 +334,7 @@ fun SavedEpisodesScreen(
                     }
                 }
 
-                if (savedEpisodes.isEmpty()) {
+                if (episodeTracks.isEmpty()) {
                     item(key = "empty_content") {
                         Box(
                             modifier = Modifier
@@ -385,7 +368,7 @@ fun SavedEpisodesScreen(
                             isDownloading = isDownloading,
                             downloadProgress = downloadProgress,
                             onPlayClick = {
-                                playerRepository.playTracks(episodeTracks, index)
+                                playerRepository.playTracks(episodeTracks, index, PlaybackSource(PlaybackSource.Kind.SHOW, "Saved Episodes"))
                             },
                             onSaveClick = {
                                 scope.launch {
@@ -393,12 +376,11 @@ fun SavedEpisodesScreen(
                                 }
                             },
                             onMoreClick = {
-                                val ep = savedEpisodes.getOrNull(index)
                                 actionSheetViewModel.openSheet(
                                     ActionContext.PodcastEpisodeContext(
                                         track = epTrack,
-                                        showId = ep?.showId,
-                                        showTitle = ep?.showTitle
+                                        showId = epTrack.albumId,
+                                        showTitle = epTrack.album
                                     )
                                 )
                             },

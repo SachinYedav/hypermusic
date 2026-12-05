@@ -1,5 +1,8 @@
 package com.hypermusic.core.extractor
 
+import com.hypermusic.core.model.RadioEndpoint
+import com.hypermusic.core.model.RadioPage
+import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.extractor.engine.YouTubeMusicEngine
 import com.hypermusic.core.model.BrowseShelf
@@ -38,27 +41,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val uiShelves = feed.shelves.map { shelf ->
                 val stableId = shelf.moreEndpoint?.takeIf { it.isNotBlank() }?.let { "home_endpoint:$it" }
                     ?: fallbackShelfId(shelf.title, shelf.type, fallbackOccurrences)
-                BrowseShelf(
-                    id = stableId,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed, stableId = stableId)
             }.filter { it.items.isNotEmpty() }
             
             val uiChips = feed.chips?.map { chip ->
@@ -96,27 +79,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val uiShelves = shelves.map { shelf ->
                 val stableId = shelf.moreEndpoint?.takeIf { it.isNotBlank() }?.let { "home_endpoint:$it" }
                     ?: fallbackShelfId(shelf.title, shelf.type, fallbackOccurrences)
-                BrowseShelf(
-                    id = stableId,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed, stableId = stableId)
             }.filter { it.items.isNotEmpty() }
 
             Result.success(com.hypermusic.core.model.HomeContinuationData(uiShelves, nextToken))
@@ -144,6 +107,14 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
         catch (e: Exception) { Result.failure(e) }
     }
 
+    override suspend fun getStreamRepresentations(videoId: String): Result<com.hypermusic.core.domain.StreamRepresentations> =
+        try {
+            Result.success(com.hypermusic.core.extractor.engine.ExtractionRequest.execute {
+                YouTubeMusicEngine.getStreamRepresentations(videoId)
+            })
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+
     override suspend fun search(query: String): Result<List<Track>> = withContext(Dispatchers.IO) {
         try {
             val hl = getLanguage()
@@ -151,17 +122,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val items = YouTubeMusicEngine.search(query, hl, gl)
             val explicitAllowed = isExplicitAllowed()
             
-            val uiTracks = items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                Track(
-                    id = item.id,
-                    title = item.title,
-                    artist = item.subtitle,
-                    artwork = item.artworkUrl,
-                    trackType = item.type,
-                    isExplicitContent = item.isExplicit,
-                    artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) }
-                )
-            }
+            val uiTracks = items.filter { explicitAllowed || !it.isExplicit }.map { it.toUiTrack(explicitAllowed) }
             Result.success(uiTracks)
         } catch (e: Exception) {
             Result.failure(e)
@@ -176,17 +137,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val explicitAllowed = isExplicitAllowed()
             val richTracks = extracted.richItems
                 .filter { explicitAllowed || !it.isExplicit }
-                .map { item ->
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = item.subtitle,
-                        artwork = item.artworkUrl,
-                        trackType = item.type,
-                        isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) }
-                    )
-                }
+                .map { it.toUiTrack(explicitAllowed) }
             Result.success(
                 com.hypermusic.core.model.SearchSuggestions(
                     queries = extracted.queries.toList(),
@@ -209,27 +160,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             
             val uiShelves = shelves.mapIndexed { index, shelf ->
                 val stableId = shelf.moreEndpoint ?: "${shelf.title.ifBlank { "shelf" }}_${index}_${java.util.UUID.randomUUID().toString().take(6)}"
-                BrowseShelf(
-                    id = stableId,
-                    title = shelf.title,
-                    type = shelf.type ?: "grid",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed, stableId = stableId, defaultType = "grid")
             }.filter { it.items.isNotEmpty() }
             Result.success(uiShelves)
         } catch (e: Exception) {
@@ -245,27 +176,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val explicitAllowed = isExplicitAllowed()
             
             val bottomShelves = album.shelves?.map { shelf ->
-                BrowseShelf(
-                    id = shelf.title,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed)
             }?.filter { it.items.isNotEmpty() } ?: emptyList()
 
             val uiCollection = com.hypermusic.core.model.CollectionDetails(
@@ -275,22 +186,24 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 artworkUrl = album.artworkUrl,
                 year = album.year,
                 artistId = album.artistId,
-                artists = album.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) }
-                    ?: if (!album.artistId.isNullOrBlank()) listOf(com.hypermusic.core.model.ArtistInfo(album.artistId, album.artist)) else null,
+                artists = album.artists?.map { it.toDomain() }
+                    ?: if (!album.artistId.isNullOrBlank()) listOf(ArtistInfo(album.artistId, album.artist)) else null,
                 tracks = album.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
                     Track(
                         id = item.id,
                         title = item.title,
                         artist = item.artist,
                         artwork = item.artworkUrl,
-                        trackType = "song",
+                        trackType = item.trackType ?: "song",
+                        isAudioTypeConfirmed = item.trackType == "song",
                         isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
+                        artists = item.artists?.map { it.toDomain() },
                         album = item.album ?: album.title,
                         albumId = item.albumId ?: browseId
                     )
                 },
-                shelves = bottomShelves
+                shelves = bottomShelves,
+                radioEndpoint = album.radioEndpoint
             )
             Result.success(uiCollection)
         } catch (e: Exception) {
@@ -306,27 +219,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val explicitAllowed = isExplicitAllowed()
             
             val bottomShelves = playlist.shelves?.map { shelf ->
-                BrowseShelf(
-                    id = shelf.title,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed)
             }?.filter { it.items.isNotEmpty() } ?: emptyList()
 
             val uiCollection = com.hypermusic.core.model.CollectionDetails(
@@ -336,21 +229,26 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 artworkUrl = playlist.artworkUrl,
                 year = playlist.trackCount,
                 artistId = playlist.creatorId,
-                artists = if (!playlist.creatorId.isNullOrBlank()) listOf(com.hypermusic.core.model.ArtistInfo(playlist.creatorId, playlist.creator)) else null,
+                artists = if (!playlist.creatorId.isNullOrBlank()) listOf(ArtistInfo(playlist.creatorId, playlist.creator, playlist.creatorIsUserProfile)) else null,
                 tracks = playlist.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
                     Track(
                         id = item.id,
                         title = item.title,
                         artist = item.artist,
                         artwork = item.artworkUrl,
-                        trackType = "song",
+                        trackType = item.trackType ?: "song",
+                        isAudioTypeConfirmed = item.trackType == "song",
                         isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
+                        artists = item.artists?.map { it.toDomain() },
                         album = item.album,
                         albumId = item.albumId
                     )
                 },
-                shelves = bottomShelves
+                shelves = bottomShelves,
+                radioEndpoint = playlist.radioEndpoint,
+                creatorAvatarUrl = playlist.creatorAvatarUrl,
+                creatorIsUserProfile = playlist.creatorIsUserProfile,
+                continuationToken = playlist.continuationToken
             )
             Result.success(uiCollection)
         } catch (e: Exception) {
@@ -372,7 +270,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 artworkUrl = podcast.artworkUrl,
                 year = null,
                 artistId = podcast.creatorId,
-                artists = if (!podcast.creatorId.isNullOrBlank()) listOf(com.hypermusic.core.model.ArtistInfo(podcast.creatorId, podcast.creator)) else null,
+                artists = if (!podcast.creatorId.isNullOrBlank()) listOf(ArtistInfo(podcast.creatorId, podcast.creator, podcast.creatorIsUserProfile)) else null,
                 tracks = podcast.episodes.filter { explicitAllowed || !it.isExplicit }.map { item ->
                     Track(
                         id = item.id,
@@ -382,15 +280,75 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                         duration = item.duration.toLong(),
                         trackType = "podcast_episode",
                         isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
+                        artists = item.artists?.map { it.toDomain() },
                         description = item.description,
                         releaseDate = item.releaseDate,
                         album = podcast.title,
                         albumId = browseId
                     )
-                }
+                },
+                creatorIsUserProfile = podcast.creatorIsUserProfile,
+                continuationToken = podcast.continuationToken
             )
             Result.success(uiCollection)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getCollectionContinuation(
+        type: String,
+        continuationToken: String,
+        title: String?,
+        subtitle: String?,
+        artistId: String?,
+        artworkUrl: String?,
+        collectionId: String?,
+        creatorIsUserProfile: Boolean
+    ): Result<com.hypermusic.core.model.CollectionContinuationData> = withContext(Dispatchers.IO) {
+        try {
+            val hl = getLanguage()
+            val gl = getRegion()
+            val page = YouTubeMusicEngine.getCollectionContinuation(
+                type = type,
+                continuationToken = continuationToken,
+                creator = subtitle,
+                creatorId = artistId,
+                artworkUrl = artworkUrl,
+                creatorIsUserProfile = creatorIsUserProfile,
+                hl = hl,
+                gl = gl
+            )
+            val explicitAllowed = isExplicitAllowed()
+            val tracks = page.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
+                Track(
+                    id = item.id,
+                    title = item.title,
+                    artist = item.artist,
+                    artwork = item.artworkUrl,
+                    duration = if (type == "podcast") item.duration.toLong() else null,
+                    trackType = if (type == "podcast") "podcast_episode" else (item.trackType ?: "song"),
+                    isAudioTypeConfirmed = type != "podcast" && item.trackType == "song",
+                    isExplicitContent = item.isExplicit,
+                    artists = item.artists?.map { it.toDomain() },
+                    description = item.description,
+                    releaseDate = item.releaseDate,
+                    album = if (type == "podcast") title ?: item.album else item.album,
+                    albumId = if (type == "podcast") collectionId ?: item.albumId else item.albumId
+                )
+            }
+            val shelves = page.shelves.map { shelf ->
+                shelf.toUiShelf(explicitAllowed)
+            }.filter { it.items.isNotEmpty() }
+            Result.success(
+                com.hypermusic.core.model.CollectionContinuationData(
+                    tracks = tracks,
+                    shelves = shelves,
+                    continuationToken = page.continuationToken
+                )
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -404,27 +362,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val explicitAllowed = isExplicitAllowed()
             
             val uiShelves = artist.shelves.map { shelf ->
-                BrowseShelf(
-                    id = shelf.title,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    moreEndpoint = shelf.moreEndpoint
-                )
+                shelf.toUiShelf(explicitAllowed)
             }.filter { it.items.isNotEmpty() }
             
             val uiCollection = com.hypermusic.core.model.ArtistDetails(
@@ -433,7 +371,8 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 artworkUrl = artist.artworkUrl,
                 shelves = uiShelves,
                 description = artist.description,
-                descriptionRuns = artist.descriptionRuns?.map { com.hypermusic.core.model.TextRun(it.text, it.url) }
+                descriptionRuns = artist.descriptionRuns?.map { com.hypermusic.core.model.TextRun(it.text, it.url) },
+                radioEndpoint = artist.radioEndpoint
             )
             Result.success(uiCollection)
         } catch (e: Exception) {
@@ -448,21 +387,20 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val radioTracks = YouTubeMusicEngine.getRadioQueue(videoId, hl, gl)
             val explicitAllowed = isExplicitAllowed()
             
-            val uiTracks = radioTracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                Track(
-                    id = item.id,
-                    title = item.title,
-                    artist = item.artist,
-                    artwork = item.artworkUrl,
-                    trackType = "song",
-                    isImplicit = true,
-                    isExplicitContent = item.isExplicit,
-                    artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                    album = item.album,
-                    albumId = item.albumId
-                )
-            }
+            val uiTracks = radioTracks.filter { explicitAllowed || !it.isExplicit }
+                .map { it.toRadioTrack(isImplicit = true) }
             Result.success(uiTracks)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getRadioPage(endpoint: RadioEndpoint, cursor: String?): Result<RadioPage> = withContext(Dispatchers.IO) {
+        try {
+            val page = YouTubeMusicEngine.getRadioPage(endpoint, cursor, getLanguage(), getRegion())
+            Result.success(RadioPage(page.tracks.map { it.toRadioTrack() }, page.queueTitle, page.cursor, page.chips))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -498,29 +436,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 val count = fallbackOccurrences.getOrDefault(baseId, 0) + 1
                 fallbackOccurrences[baseId] = count
                 val shelfId = if (count == 1) baseId else "$baseId:$count"
-                BrowseShelf(
-                    id = shelfId,
-                    title = shelf.title,
-                    type = shelf.type ?: "carousel",
-                    items = shelf.items.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                        Track(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.subtitle,
-                            artwork = item.artworkUrl,
-                            trackType = item.type,
-                            isExplicitContent = item.isExplicit,
-                            artists = item.artists?.map { com.hypermusic.core.model.ArtistInfo(it.id, it.name) },
-                            album = item.album,
-                            albumId = item.albumId,
-                            chartRank = item.chartRank,
-                            chartTrend = item.chartTrend
-                        )
-                    },
-                    description = shelf.description,
-                    descriptionRuns = shelf.descriptionRuns?.map { com.hypermusic.core.model.TextRun(it.text, it.url) },
-                    footer = shelf.footer
-                )
+                shelf.toUiShelf(explicitAllowed, stableId = shelfId)
             }.filter { it.items.isNotEmpty() || !it.description.isNullOrBlank() }
 
             Result.success(uiShelves)
@@ -530,5 +446,55 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             Result.failure(e)
         }
     }
+
+    private fun com.hypermusic.core.extractor.models.BrowseShelf.toUiShelf(
+        explicitAllowed: Boolean,
+        stableId: String = title,
+        defaultType: String = "carousel"
+    ): BrowseShelf = BrowseShelf(
+        id = stableId,
+        title = title,
+        type = type ?: defaultType,
+        items = items.filter { explicitAllowed || !it.isExplicit }.map { it.toUiTrack(explicitAllowed) },
+        description = description,
+        descriptionRuns = descriptionRuns?.map { com.hypermusic.core.model.TextRun(it.text, it.url) },
+        footer = footer,
+        moreEndpoint = moreEndpoint
+    )
 }
 
+internal fun com.hypermusic.core.extractor.models.BrowseItem.toUiTrack(explicitAllowed: Boolean): Track = Track(
+    id = id,
+    title = title,
+    artist = subtitle,
+    artwork = artworkUrl,
+    trackType = type,
+    isAudioTypeConfirmed = isAudioTypeConfirmed,
+    radioEndpoint = radioEndpoint,
+    isExplicitContent = isExplicit,
+    artists = artists?.map { it.toDomain() },
+    album = album,
+    albumId = albumId,
+    chartRank = chartRank,
+    chartTrend = chartTrend,
+    creatorAvatarUrl = creatorAvatarUrl,
+    previewTracks = previewTracks?.filter { explicitAllowed || !it.isExplicit }?.map { it.toUiTrack(explicitAllowed) }
+)
+
+private fun com.hypermusic.core.extractor.models.ExtractedEntity.toDomain(): ArtistInfo =
+    ArtistInfo(id = id, name = name, isUserProfile = isUserProfile)
+
+private fun com.hypermusic.core.extractor.models.ExtractedTrack.toRadioTrack(isImplicit: Boolean = false): Track = Track(
+    id = id,
+    title = title,
+    artist = artist,
+    artwork = artworkUrl,
+    duration = duration.toLong(),
+    trackType = trackType ?: "song",
+    isAudioTypeConfirmed = trackType == "song",
+    isImplicit = isImplicit,
+    isExplicitContent = isExplicit,
+    artists = artists?.map { it.toDomain() },
+    album = album,
+    albumId = albumId
+)

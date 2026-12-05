@@ -252,6 +252,7 @@ fun CatalogScreen(
                                 title = track.title,
                                 subtitle = track.artist,
                                 imageUrl = track.artwork,
+                                isExplicit = track.isExplicitContent,
                                 onClick = {
                                     val trackIndex = playableTracks.indexOfFirst { it.id == track.id }
                                     if (trackIndex != -1) {
@@ -308,17 +309,21 @@ fun CatalogScreen(
                             contentType = { "catalog_card" }
                         ) { track ->
                             val isArtist = remember(track.trackType) { MediaActionHandler.isArtist(track) }
+                            val isUserProfile = remember(track.trackType) { MediaActionHandler.isUserProfile(track) }
+                            val isCircularProfile = isArtist || isUserProfile
                             MediaGridCard(
                                 downloadProgress = downloadQueue[track.id]?.progress?.div(100f),
                                 downloadStatus = downloadQueue[track.id]?.status,
                                 title = track.title,
-                                subtitle = if (!track.artist.isNullOrBlank()) track.artist else if (isArtist) "Artist" else null,
+                                subtitle = if (!track.artist.isNullOrBlank()) track.artist else if (isArtist) "Artist" else if (isUserProfile) "Profile" else null,
                                 imageUrl = track.artwork,
                                 trackType = track.trackType,
-                                isCircular = isArtist,
+                                creatorAvatarUrl = track.creatorAvatarUrl,
+                                isCircular = isCircularProfile,
                                 isDeviceLocal = track.isDeviceLocal,
                                 isCurrentTrack = track.id == currentTrack?.id,
                                 isPlaying = isPlaying,
+                                isExplicit = track.isExplicitContent,
                                 onClick = {
                                     MediaActionHandler.handleTrackClick(
                                         track = track,

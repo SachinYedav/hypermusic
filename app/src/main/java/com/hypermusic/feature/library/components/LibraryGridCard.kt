@@ -18,7 +18,8 @@ fun LibraryGridCard(
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
     downloadProgress: Float? = null,
-    downloadStatus: String? = null
+    downloadStatus: String? = null,
+    isExplicit: Boolean = false
 ) {
     MediaGridCard(
         title = title,
@@ -33,6 +34,7 @@ fun LibraryGridCard(
         isPlaying = isPlaying,
         downloadProgress = downloadProgress,
         downloadStatus = downloadStatus,
+        isExplicit = isExplicit,
         modifier = modifier
     )
 }

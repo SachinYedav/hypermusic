@@ -1,5 +1,6 @@
 package com.hypermusic.feature.player.components
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -196,6 +197,7 @@ fun RelatedSheet(
                                             },
                                             playerRepository = playerRepository,
                                             shelfItems = shelf.items,
+                                            shelfSource = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id),
                                             onCloseOverlay = onCloseClick
                                         )
                                     },
@@ -208,7 +210,7 @@ fun RelatedSheet(
                                     onPlayAll = { tracks ->
                                         val playableTracks = MediaActionHandler.filterPlayableTracks(tracks)
                                         if (playableTracks.isNotEmpty()) {
-                                            playerRepository.playTracks(playableTracks)
+                                            playerRepository.playTracks(playableTracks, source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id))
                                         }
                                     }
                                 )

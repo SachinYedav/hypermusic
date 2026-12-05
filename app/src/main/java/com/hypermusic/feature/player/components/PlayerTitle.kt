@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.ChevronRight
+import com.hypermusic.core.designsystem.icon.ExplicitBadge
 
 @Composable
 fun PlayerTitleSection(
@@ -43,6 +44,7 @@ fun PlayerTitleSection(
     artistColor: Color,
     artistTopPadding: Dp,
     chevronAlpha: Float = 0f,
+    isExplicit: Boolean = false,
     onClick: () -> Unit = {},
     onArtistClick: () -> Unit = {},
     onExpand: () -> Unit = {}
@@ -108,12 +110,8 @@ fun PlayerTitleSection(
                 )
             }
         }
-        Text(
-            text = artist,
-            style = artistStyle,
-            color = artistColor,
-            maxLines = 1,
-            overflow = TextOverflow.Clip,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .padding(top = artistTopPadding)
                 .clip(ShapeXs)
@@ -127,12 +125,32 @@ fun PlayerTitleSection(
                         onExpand()
                     }
                 }
-                .basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    repeatDelayMillis = 2000,
-                    initialDelayMillis = 2500,
-                    velocity = 25.dp
+        ) {
+            if (isExplicit) {
+                Icon(
+                    imageVector = AppIcons.ExplicitBadge,
+                    contentDescription = "Explicit",
+                    tint = artistColor,
+                    modifier = Modifier
+                        .padding(end = 5.dp)
+                        .size(14.dp)
                 )
-        )
+            }
+            Text(
+                text = artist,
+                style = artistStyle,
+                color = artistColor,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 2000,
+                        initialDelayMillis = 2500,
+                        velocity = 25.dp
+                    )
+            )
+        }
     }
 }

@@ -71,16 +71,16 @@ object AlbumParser {
                 if (straplineRuns != null && straplineRuns.length() > 0) {
                     for (i in 0 until straplineRuns.length()) {
                         val run = straplineRuns.optJSONObject(i) ?: continue
-                        val bId = run.optJSONObject("navigationEndpoint")
+                        val browseEndpoint = run.optJSONObject("navigationEndpoint")
                             ?.optJSONObject("browseEndpoint")
-                            ?.optString("browseId")
+                        val bId = browseEndpoint?.optString("browseId")
                         val runText = run.optString("text") ?: ""
                         if (!bId.isNullOrEmpty() && (bId.startsWith("UC") || bId.startsWith("UCI"))) {
                             if (artistId == null) {
                                 artistId = bId
                                 albumArtist = runText
                             }
-                            extractedArtists.add(ExtractedEntity(id = bId, name = runText))
+                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, runText))
                         } else if (runText.isNotEmpty() && runText != " • " && runText != " & ") {
                             if (albumArtist == "Unknown Artist" || albumArtist == "Album") {
                                 albumArtist = runText
@@ -94,15 +94,15 @@ object AlbumParser {
                     for (i in 0 until subtitleRuns.length()) {
                         val run = subtitleRuns.optJSONObject(i) ?: continue
                         val text = run.optString("text") ?: ""
-                        val browseId = run.optJSONObject("navigationEndpoint")
+                        val browseEndpoint = run.optJSONObject("navigationEndpoint")
                             ?.optJSONObject("browseEndpoint")
-                            ?.optString("browseId")
+                        val browseId = browseEndpoint?.optString("browseId")
                         if (!browseId.isNullOrEmpty() && (browseId.startsWith("UC") || browseId.startsWith("UCI"))) {
                             if (artistId == null) {
                                 artistId = browseId
                                 albumArtist = text
                             }
-                            extractedArtists.add(ExtractedEntity(id = browseId, name = text))
+                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, text))
                         }
                         if (text.matches(Regex("\\d{4}"))) {
                             year = text
@@ -181,7 +181,8 @@ object AlbumParser {
                 artworkUrl = artworkUrl,
                 tracks = tracks.toTypedArray(),
                 artists = extractedArtists.toTypedArray(),
-                shelves = if (bottomShelves.isNotEmpty()) bottomShelves.toTypedArray() else null
+                shelves = if (bottomShelves.isNotEmpty()) bottomShelves.toTypedArray() else null,
+                radioEndpoint = RadioQueueParser.findCollectionMix(root)
             )
         } catch (e: Exception) {
             Logger.e("AlbumParser: Failed to parse Album Details", e)

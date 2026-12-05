@@ -1,8 +1,30 @@
 package com.hypermusic.feature.player.components
 
+import com.hypermusic.core.model.RadioChip
+import com.hypermusic.core.model.RadioEndpoint
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.icon.AddToPlaylist
+import com.hypermusic.core.designsystem.theme.DarkText
+import com.hypermusic.core.designsystem.theme.LightText
 import androidx.compose.material3.*
 import com.hypermusic.core.designsystem.components.AnimatedEQ
 import com.hypermusic.core.model.isDeviceOrigin
@@ -16,6 +38,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,14 +85,18 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.theme.RadiusLg
+import com.hypermusic.core.designsystem.theme.RadiusSm
 import com.hypermusic.core.designsystem.theme.ShapeHandle
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeXs
 import com.hypermusic.core.player.AutoplayStatus
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.isVideoCapable
+import com.hypermusic.core.utils.ArtworkQuality
 import com.hypermusic.core.utils.DynamicColors
 import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.detectReorder
@@ -93,6 +120,10 @@ sealed class QueueItem {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(
+    sourceTitle: String? = null,
+    radioChips: List<RadioChip> = emptyList(),
+    station: Boolean = false,
+    onTuneRadio: (RadioEndpoint) -> Unit = {},
     queue: List<Track>,
     colors: DynamicColors,
     onTrackClick: (Track) -> Unit,
@@ -123,6 +154,8 @@ fun QueueSheet(
     val headerAlpha = (queueDragProgress / (dragDistanceToHalf * 0.35f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     val listAlpha = (queueDragProgress / (dragDistanceToHalf * 0.25f).coerceAtLeast(1f)).coerceIn(0f, 1f)
 
+    val queueTitle = sourceTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Your Queue"
+    val hasPendingSuggestions = queue.any { it.isImplicit }
     val uiQueue = remember { mutableStateOf<List<QueueItem>>(emptyList()) }
     val draggedEntry = remember { mutableStateOf<String?>(null) }
     val effectiveCurrentEntryId = currentEntryId ?: currentTrack?.queueEntryId
@@ -213,7 +246,7 @@ fun QueueSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .defaultMinSize(minHeight = 64.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -236,8 +269,10 @@ fun QueueSheet(
 
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 14.dp)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 64.dp)
+                        .padding(top = 14.dp, start = 24.dp, end = 24.dp)
                         .graphicsLayer { alpha = 1f - headerAlpha }
                         .clickable(
                             enabled = headerAlpha < 0.5f,
@@ -247,7 +282,9 @@ fun QueueSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Your Queue",
+                        text = queueTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = colors.titleText
@@ -259,7 +296,7 @@ fun QueueSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 24.dp, vertical = 2.dp)
+                        .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 8.dp)
                         .graphicsLayer { alpha = headerAlpha },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -271,7 +308,9 @@ fun QueueSheet(
                             )
                         )
                         Text(
-                            text = "Your Queue",
+                            text = queueTitle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = colors.titleText
@@ -447,21 +486,21 @@ fun QueueSheet(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Autoplay",
+                                                text = if (station) "Mix" else "Autoplay",
                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     color = colors.titleText
                                                 )
                                             )
                                             Text(
-                                                text = "Similar music will play",
+                                                text = if (station) "Tune recommendations" else "Similar music will play",
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     color = colors.bodyText
                                                 )
                                             )
                                         }
                                         val switchThumbChecked = if (colors.titleText.luminance() > 0.5f) Color(0xFF111111) else Color.White
-                                        Switch(
+                                        if (!station) Switch(
                                             checked = queueItem.isAutoplayEnabled,
                                             onCheckedChange = { onAutoplayToggle(it) },
                                             colors = SwitchDefaults.colors(
@@ -473,20 +512,40 @@ fun QueueSheet(
                                             )
                                         )
                                     }
-                                    if (queueItem.isAutoplayEnabled) {
+                                    if (radioChips.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val tuning = (queueItem.autoplayStatus as? AutoplayStatus.Tuning)?.endpoint
+                                            radioChips.forEach { chip ->
+                                                QueueRadioChip(
+                                                    chip = chip,
+                                                    tuning = tuning != null && chip.endpoint == tuning,
+                                                    onClick = { chip.endpoint?.let(onTuneRadio) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (queueItem.isAutoplayEnabled || station) {
                                         when (val status = queueItem.autoplayStatus) {
-                                            is AutoplayStatus.Loading -> {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(vertical = 16.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    CircularProgressIndicator(
-                                                        color = colors.titleText,
-                                                        strokeWidth = 2.5.dp,
-                                                        modifier = Modifier.size(24.dp)
-                                                    )
+                                            AutoplayStatus.Loading -> {
+                                                if (!hasPendingSuggestions) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 16.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            color = colors.titleText,
+                                                            strokeWidth = 2.5.dp,
+                                                            modifier = Modifier.size(24.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                             is AutoplayStatus.LocalOnly -> {
@@ -562,8 +621,7 @@ fun QueueSheet(
                                                     }
                                                 }
                                             }
-                                            is AutoplayStatus.Idle -> {
-                                            }
+                                            AutoplayStatus.Idle, is AutoplayStatus.Tuning -> Unit
                                         }
                                     }
                                 }
@@ -618,21 +676,36 @@ fun TrackItemUI(
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(48.dp).clip(ShapeXs)) {
-            MediaArtwork(
-                imageUrl = track.artwork,
-                contentDescription = "Artwork",
-                trackType = track.trackType,
-                isDeviceLocal = track.isDeviceLocal,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            AnimatedEQ(
-                isActive = isCurrent,
-                isPlaying = isPlaying,
-                color = Color.White,
-                modifier = Modifier.matchParentSize()
-            )
+        val isVideoThumbnail = track.isVideoCapable()
+        Box(
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = (if (isVideoThumbnail) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                } else {
+                    Modifier.fillMaxSize()
+                }).clip(ShapeXs)
+            ) {
+                MediaArtwork(
+                    imageUrl = track.artwork,
+                    contentDescription = "Artwork",
+                    trackType = track.trackType,
+                    isDeviceLocal = track.isDeviceLocal,
+                    contentScale = ContentScale.Crop,
+                    quality = if (isVideoThumbnail) ArtworkQuality.VIDEO_THUMBNAIL else ArtworkQuality.THUMBNAIL,
+                    modifier = Modifier.fillMaxSize()
+                )
+                AnimatedEQ(
+                    isActive = isCurrent,
+                    isPlaying = isPlaying,
+                    color = Color.White,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
         }
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -647,13 +720,11 @@ fun TrackItemUI(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
+            com.hypermusic.core.designsystem.components.MediaSubtitleText(
                 text = track.artist,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    color = colors.bodyText
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                isExplicit = track.isExplicitContent,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.bodyText
             )
         }
         Icon(
@@ -662,5 +733,61 @@ fun TrackItemUI(
             tint = colors.titleText.copy(alpha = 0.75f),
             modifier = dragHandleModifier.size(24.dp)
         )
+    }
+}
+
+
+@Composable
+private fun QueueRadioChip(chip: RadioChip, tuning: Boolean, onClick: () -> Unit) {
+    val enabled = chip.endpoint != null
+    Box(
+        modifier = Modifier
+            .clip(ShapeSm)
+            .background(if (chip.selected) DarkText else Color.Black.copy(alpha = 0.28f))
+            .selectable(selected = chip.selected, enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (tuning) Modifier.radioTuningBorder().semantics { stateDescription = "Tuning" } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = chip.title,
+            color = if (chip.selected) LightText else Color.White.copy(alpha = if (enabled) 1f else 0.65f),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (chip.selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 14.sp
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun Modifier.radioTuningBorder(): Modifier {
+    val transition = rememberInfiniteTransition(label = "Radio tuning")
+    val phase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1400, easing = LinearEasing)),
+        label = "Radio chip outline sweep"
+    )
+    return drawWithCache {
+        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        val inset = stroke.width
+        val radius = (RadiusSm.toPx() - inset).coerceAtLeast(0f)
+        val outline = Path().apply {
+            addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), CornerRadius(radius)))
+        }
+        val measure = PathMeasure().apply { setPath(outline, forceClosed = true) }
+        val segment = Path()
+        onDrawWithContent {
+            drawContent()
+            segment.reset()
+            val end = phase.value
+            val from = (end - 0.35f).coerceIn(0f, 1f) * measure.length
+            val to = end.coerceAtMost(1f) * measure.length
+            if (measure.getSegment(from, to, segment, startWithMoveTo = true)) {
+                drawPath(segment, Color.White, style = stroke)
+            }
+        }
     }
 }

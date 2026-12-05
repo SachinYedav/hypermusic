@@ -6,6 +6,7 @@ package com.hypermusic.core.utils
  */
 enum class ArtworkQuality(val sizeParam: String) {
     THUMBNAIL("w240-h240-c-l90-rj"),
+    VIDEO_THUMBNAIL("w320-h180-c-l90-rj"),
     CARD("w544-h544-c-l90-rj"),
     VIDEO_CARD("w1200-h675-c-l90-rj"),
     HERO("w1200-h1200-c-l90-rj"),
@@ -21,9 +22,11 @@ object ArtworkUrlResolver {
 
     fun fallbackUrls(url: String): List<String> {
         if (!url.startsWith("https://i.ytimg.com/vi/") && !url.startsWith("http://i.ytimg.com/vi/")) return emptyList()
-        val base = url.substringBeforeLast('/')
-        val names = listOf("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg", "mqdefault.jpg")
-        val index = names.indexOf(url.substringAfterLast('/'))
+        val clean = if (url.contains("?")) url.substringBefore("?") else url
+        val base = clean.substringBeforeLast('/')
+        // Prefer 16:9 endpoints (maxresdefault, mqdefault) ahead of 4:3 letterboxed ones to avoid baked black bars.
+        val names = listOf("maxresdefault.jpg", "mqdefault.jpg", "sddefault.jpg", "hqdefault.jpg")
+        val index = names.indexOf(clean.substringAfterLast('/'))
         return if (index < 0) emptyList() else names.drop(index + 1).map { "$base/$it" }
     }
 
@@ -48,9 +51,8 @@ object ArtworkUrlResolver {
             val clean = if (url.contains("?")) url.substringBefore("?") else url
             val base = clean.substringBeforeLast("/")
             return when (quality) {
-                ArtworkQuality.HERO, ArtworkQuality.VIDEO_CARD, ArtworkQuality.BACKDROP -> "$base/maxresdefault.jpg"
-                ArtworkQuality.CARD -> "$base/sddefault.jpg"
-                ArtworkQuality.THUMBNAIL -> "$base/mqdefault.jpg"
+                ArtworkQuality.HERO, ArtworkQuality.CARD, ArtworkQuality.VIDEO_CARD, ArtworkQuality.BACKDROP -> "$base/maxresdefault.jpg"
+                ArtworkQuality.THUMBNAIL, ArtworkQuality.VIDEO_THUMBNAIL -> "$base/mqdefault.jpg"
             }
         }
 

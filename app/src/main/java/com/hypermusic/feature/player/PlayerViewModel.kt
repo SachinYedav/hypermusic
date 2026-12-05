@@ -5,13 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
-import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.model.UserSettings
+import com.hypermusic.core.player.PlaybackMode
+import com.hypermusic.core.player.PlaybackModeState
 import com.hypermusic.core.player.AutoplayStatus
 import com.hypermusic.core.player.LyricsUiState
 import com.hypermusic.core.player.PlayerOverlaySheet
@@ -39,7 +40,7 @@ data class PlayerUiState(
     val totalDuration: Long = 0L,
     val shuffleModeEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
-    val isVideoMode: Boolean = false,
+    val playbackMode: PlaybackModeState = PlaybackModeState(),
     val mediaController: MediaController? = null,
     val activeOverlaySheet: PlayerOverlaySheet = PlayerOverlaySheet.NONE,
     val lyricsState: LyricsUiState = LyricsUiState.Idle,
@@ -119,7 +120,7 @@ class PlayerViewModel(
     }
 
     private data class DisplayState(
-        val isVideoMode: Boolean,
+        val playbackMode: PlaybackModeState,
         val mediaController: MediaController?,
         val activeOverlaySheet: PlayerOverlaySheet,
         val lyricsState: LyricsUiState,
@@ -138,7 +139,7 @@ class PlayerViewModel(
     }
 
     private val displayFlow: Flow<DisplayState> = combine(
-        playerRepository.isVideoMode,
+        playerRepository.playbackMode,
         playerRepository.mediaController,
         playerRepository.activeOverlaySheet,
         combine(playerRepository.lyricsState, playerRepository.relatedState, translationFlow) { lyrics, related, trans ->
@@ -206,7 +207,7 @@ class PlayerViewModel(
             totalDuration = core.totalDuration,
             shuffleModeEnabled = core.shuffleModeEnabled,
             repeatMode = core.repeatMode,
-            isVideoMode = display.isVideoMode,
+            playbackMode = display.playbackMode,
             mediaController = display.mediaController,
             activeOverlaySheet = display.activeOverlaySheet,
             lyricsState = display.lyricsState,
@@ -236,7 +237,7 @@ class PlayerViewModel(
             totalDuration = playerRepository.totalDuration.value,
             shuffleModeEnabled = playerRepository.shuffleModeEnabled.value,
             repeatMode = playerRepository.repeatMode.value,
-            isVideoMode = playerRepository.isVideoMode.value,
+            playbackMode = playerRepository.playbackMode.value,
             mediaController = playerRepository.mediaController.value,
             activeOverlaySheet = playerRepository.activeOverlaySheet.value,
             lyricsState = playerRepository.lyricsState.value,
@@ -271,10 +272,17 @@ class PlayerViewModel(
     fun skipNext() = playerRepository.skipNext()
     fun skipPrevious() = playerRepository.skipPrevious()
     fun seekTo(position: Long) = playerRepository.seekTo(position)
+    fun setPlaybackMode(state: PlaybackModeState, target: PlaybackMode) =
+        playerRepository.setPlaybackMode(state, target)
+
     fun seekForward(offsetMs: Long = 10_000L) = playerRepository.seekForward(offsetMs)
     fun seekBackward(offsetMs: Long = 10_000L) = playerRepository.seekBackward(offsetMs)
     fun toggleShuffle() = playerRepository.toggleShuffle()
     fun toggleRepeat() = playerRepository.toggleRepeat()
+    fun tuneRadio(endpoint: com.hypermusic.core.model.RadioEndpoint) = playerRepository.tuneRadio(endpoint)
+    val queuePresentation = playerRepository.queuePresentation
+    fun playQueueEntry(track: Track) = playerRepository.playQueueEntry(track)
+
     fun playTrack(track: Track) = playerRepository.playTrack(track)
 
     fun moveQueueItem(entryId: String, beforeEntryId: String?) = playerRepository.moveQueueEntry(entryId, beforeEntryId)
@@ -319,19 +327,7 @@ class PlayerViewModel(
                 localMediaRepository.unsaveEpisodeForLater(track.id)
                 onToast("Removed from Saved Episodes", ToastType.INFO)
             } else {
-                localMediaRepository.saveEpisodeForLater(
-                    SavedEpisodeEntity(
-                        episodeId = track.id,
-                        showId = track.albumId,
-                        showTitle = track.album,
-                        title = track.title,
-                        author = track.artist,
-                        artworkUrl = track.artwork,
-                        duration = track.duration ?: 0L,
-                        description = track.description,
-                        releaseDate = track.releaseDate
-                    )
-                )
+                localMediaRepository.saveEpisodeForLater(track)
                 onToast("Saved for Later", ToastType.LIKED)
             }
         }

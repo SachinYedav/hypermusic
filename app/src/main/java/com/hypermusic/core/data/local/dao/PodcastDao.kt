@@ -3,6 +3,7 @@ package com.hypermusic.core.data.local.dao
 import androidx.room.*
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
+import com.hypermusic.core.data.local.entity.SavedEpisodeWithTrack
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -36,6 +37,14 @@ interface PodcastDao {
 
     @Query("SELECT * FROM SavedEpisodes ORDER BY savedAt DESC")
     fun getAllSavedEpisodes(): Flow<List<SavedEpisodeEntity>>
+
+    @Transaction
+    @Query("""
+        SELECT SavedEpisodes.*, COALESCE(EpisodeProgress.isExplicit, 0) AS progressExplicit
+        FROM SavedEpisodes LEFT JOIN EpisodeProgress USING (episodeId)
+        ORDER BY savedAt DESC
+    """)
+    fun getSavedEpisodesWithTracks(): Flow<List<SavedEpisodeWithTrack>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM SavedEpisodes WHERE episodeId = :episodeId)")
     fun isEpisodeSaved(episodeId: String): Flow<Boolean>

@@ -41,6 +41,9 @@ fun AppNavGraph(
         navTarget?.let { target ->
             try {
                 navigateSafely(navController, target)
+                if (target == "library" && navigationEventBus.libraryFilterTrigger.value != null) {
+                    navController.popBackStack("library", inclusive = false)
+                }
             } catch (e: Exception) {
                 Logger.e("AppNavGraph", "Navigation failed for $target", e)
             }
@@ -130,7 +133,12 @@ fun AppNavGraph(
                         onNavigateToCategory = { id, title ->
                             navController.navigateToCategory(id, title)
                         },
-                        onNavigateToLikedSongs = { navigateSafely(navController, "liked_songs") }
+                        onNavigateToLikedSongs = { navigateSafely(navController, "liked_songs") },
+                        onNavigateToDownloads = {
+                            navigationEventBus.setLibraryFilter("Downloads")
+                            navigationEventBus.navigateTo("library")
+                        },
+                        onNavigateToSavedEpisodes = { navigateSafely(navController, "saved_episodes") }
                     )
                 }
                 composable("search") { SearchScreen(
@@ -189,6 +197,23 @@ fun AppNavGraph(
                     route = "artist/{id}",
                     arguments = listOf(
                         androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType }
+                    )
+                ) {
+                    com.hypermusic.feature.shared.screens.ArtistScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateToCollection = navigateToCollection,
+                        onNavigateToCatalog = navigateToCatalog
+                    )
+                }
+
+                composable(
+                    route = "user_profile/{id}",
+                    arguments = listOf(
+                        androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType },
+                        androidx.navigation.navArgument("isUserProfile") {
+                            type = androidx.navigation.NavType.BoolType
+                            defaultValue = true
+                        }
                     )
                 ) {
                     com.hypermusic.feature.shared.screens.ArtistScreen(

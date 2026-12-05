@@ -32,12 +32,31 @@ object Parsers {
         PlaylistParser.parsePlaylistDetails(jsonString)
 
     @Throws(ParsingException::class)
+    fun parsePlaylistContinuation(
+        jsonString: String,
+        creator: String = "",
+        creatorId: String? = null,
+        artworkUrl: String = ""
+    ): CollectionContinuation =
+        PlaylistParser.parsePlaylistContinuation(jsonString, creator, creatorId, artworkUrl)
+
+    @Throws(ParsingException::class)
     fun parseArtistProfile(jsonString: String): ArtistProfile =
         ArtistParser.parseArtistProfile(jsonString)
 
     @Throws(ParsingException::class)
     fun parsePodcastDetails(jsonString: String): PodcastShowDetails =
         PodcastParser.parsePodcastDetails(jsonString)
+
+    @Throws(ParsingException::class)
+    fun parsePodcastContinuation(
+        jsonString: String,
+        creator: String? = null,
+        creatorId: String? = null,
+        artworkUrl: String? = null,
+        creatorIsUserProfile: Boolean = false
+    ): CollectionContinuation =
+        PodcastParser.parsePodcastContinuation(jsonString, creator, creatorId, artworkUrl, creatorIsUserProfile)
 
     @Throws(ParsingException::class)
     fun parseWatchNext(jsonString: String, parentVideoId: String): WatchNextResult =

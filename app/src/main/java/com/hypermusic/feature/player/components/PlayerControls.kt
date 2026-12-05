@@ -69,13 +69,10 @@ fun PlayerControls(
     playbackState: Int,
     shuffleModeEnabled: Boolean,
     repeatMode: Int,
-    isPodcastOrVideo: Boolean = false,
     titleText: Color,
     bodyText: Color,
     dominantColor: Color,
     onSeek: (Long) -> Unit,
-    onSeekForward: () -> Unit = {},
-    onSeekBackward: () -> Unit = {},
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -190,33 +187,22 @@ fun PlayerControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            if (isPodcastOrVideo) {
-                IconButton(onClick = onSeekBackward) {
+            IconButton(onClick = onToggleShuffle) {
+                val shuffleBg = if (shuffleModeEnabled) titleText.copy(alpha = 0.15f) else Color.Transparent
+                val shuffleTint = if (shuffleModeEnabled) titleText else titleText.copy(alpha = 0.4f)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(shuffleBg),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
-                        imageVector = AppIcons.SeekToBackward,
-                        contentDescription = "Rewind 10 seconds",
-                        modifier = Modifier.size(26.dp),
-                        tint = titleText
+                        imageVector = AppIcons.Shuffle,
+                        contentDescription = "Shuffle",
+                        modifier = Modifier.size(24.dp),
+                        tint = shuffleTint
                     )
-                }
-            } else {
-                IconButton(onClick = onToggleShuffle) {
-                    val shuffleBg = if (shuffleModeEnabled) titleText.copy(alpha = 0.15f) else Color.Transparent
-                    val shuffleTint = if (shuffleModeEnabled) titleText else titleText.copy(alpha = 0.4f)
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(shuffleBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Shuffle,
-                            contentDescription = "Shuffle",
-                            modifier = Modifier.size(24.dp),
-                            tint = shuffleTint
-                        )
-                    }
                 }
             }
 
@@ -268,39 +254,28 @@ fun PlayerControls(
                 )
             }
 
-            if (isPodcastOrVideo) {
-                IconButton(onClick = onSeekForward) {
-                    Icon(
-                        imageVector = AppIcons.SeekToForward,
-                        contentDescription = "Forward 10 seconds",
-                        modifier = Modifier.size(26.dp),
-                        tint = titleText
-                    )
+            IconButton(onClick = onToggleRepeat) {
+                val repeatVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    AppIcons.Repeat1
+                } else {
+                    AppIcons.Repeat
                 }
-            } else {
-                IconButton(onClick = onToggleRepeat) {
-                    val repeatVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                        AppIcons.Repeat1
-                    } else {
-                        AppIcons.Repeat
-                    }
-                    val isActive = repeatMode != Player.REPEAT_MODE_OFF
-                    val repeatBg = if (isActive) titleText.copy(alpha = 0.15f) else Color.Transparent
-                    val repeatTint = if (isActive) titleText else titleText.copy(alpha = 0.4f)
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(repeatBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = repeatVector,
-                            contentDescription = "Repeat",
-                            modifier = Modifier.size(24.dp),
-                            tint = repeatTint
-                        )
-                    }
+                val isActive = repeatMode != Player.REPEAT_MODE_OFF
+                val repeatBg = if (isActive) titleText.copy(alpha = 0.15f) else Color.Transparent
+                val repeatTint = if (isActive) titleText else titleText.copy(alpha = 0.4f)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(repeatBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = repeatVector,
+                        contentDescription = "Repeat",
+                        modifier = Modifier.size(24.dp),
+                        tint = repeatTint
+                    )
                 }
             }
         }

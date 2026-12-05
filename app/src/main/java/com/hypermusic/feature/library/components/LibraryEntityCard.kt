@@ -21,7 +21,8 @@ fun LibraryEntityCard(
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
     downloadProgress: Float? = null,
-    downloadStatus: String? = null
+    downloadStatus: String? = null,
+    isExplicit: Boolean = false
 ) {
     MediaListItem(
         title = title,
@@ -38,6 +39,7 @@ fun LibraryEntityCard(
         isPlaying = isPlaying,
         downloadProgress = downloadProgress,
         downloadStatus = downloadStatus,
+        isExplicit = isExplicit,
         imageSize = 56.dp,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         modifier = modifier

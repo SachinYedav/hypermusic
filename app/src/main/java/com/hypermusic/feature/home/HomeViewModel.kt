@@ -5,8 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
+import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
 import com.hypermusic.core.data.repository.DiscoveryRepository
+import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.data.repository.ScoredArtistSeed
 import com.hypermusic.core.data.repository.ScoredTrackSeed
@@ -18,6 +20,8 @@ import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.FilterChip
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.player.PlaybackSource
+import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.core.utils.ErrorClassifier
 import com.hypermusic.core.utils.FriendlyError
 import com.hypermusic.core.utils.Logger
@@ -25,14 +29,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -53,7 +61,8 @@ sealed interface HomeUiState {
         val continuationError: Boolean = false,
         val isExhausted: Boolean = continuationToken == null,
         val consecutiveEmptyPages: Int = 0,
-        val shelves: List<BrowseShelf> = remoteShelves
+        val shelves: List<BrowseShelf> = remoteShelves,
+        val continuationFailedAfter: Int? = null
     ) : HomeUiState
 
     @Immutable
@@ -64,12 +73,15 @@ class HomeViewModel(
     private val musicService: MusicService,
     private val localMediaRepository: LocalMediaRepository,
     private val discoveryRepository: DiscoveryRepository,
-    preferencesManager: PreferencesManager
+    preferencesManager: PreferencesManager,
+    private val downloadRepository: DownloadRepository? = null
 ) : ViewModel() {
 
     private data class SignalSnapshot(
         val trackSignals: List<TrackSignal> = emptyList(),
         val likedTracks: List<Track> = emptyList(),
+        val downloadedTracks: List<Track> = emptyList(),
+        val savedEpisodes: List<Track> = emptyList(),
         val followedArtists: List<ArtistEntity> = emptyList(),
         val recentCollections: List<RecentCollectionEntity> = emptyList(),
         val playAgainIds: Set<String> = emptySet(),
@@ -78,10 +90,34 @@ class HomeViewModel(
         val scoredArtistSeeds: List<ScoredArtistSeed> = emptyList()
     )
 
+    private data class ActivityInputs(
+        val signalRows: List<com.hypermusic.core.data.local.dao.TrackSignalRow>,
+        val collections: List<RecentCollectionEntity>,
+        val artists: List<ArtistEntity>,
+        val keepListeningEpisodes: List<EpisodeProgressEntity>,
+        val podcasts: List<PodcastEntity>
+    )
+
+    private data class LibraryInputs(
+        val liked: List<Track>,
+        val downloaded: List<Track>,
+        val savedEpisodes: List<Track>
+    )
+
+    private data class DiscoverySelection(
+        val listenedIds: Set<String>,
+        val playAgainIds: Set<String>,
+        val likedIds: Set<String>,
+        val recentCollectionIds: Set<String>,
+        val trackSeedIds: List<String>,
+        val artistSeedIds: List<String>
+    )
+
     private data class LocalComputation(
         val localShelves: List<BrowseShelf>,
         val snapshot: SignalSnapshot,
-        val seedSignature: String
+        val seedSignature: String,
+        val selection: DiscoverySelection
     )
 
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
@@ -91,17 +127,17 @@ class HomeViewModel(
 
     private var fetchJob: Job? = null
     private var continuationJob: Job? = null
-    private var discoveryJob: Job? = null
+    private val discoveryWork = HomeDiscoveryWork(viewModelScope)
     private var requestedChip: FilterChip? = null
     private var localShelves: List<BrowseShelf> = emptyList()
     private var discoveryShelves: List<BrowseShelf> = emptyList()
     private var latestSnapshot: SignalSnapshot? = null
     private val firstLocalSnapshotReady = CompletableDeferred<Unit>()
     private var lastSeedSignature: String? = null
+    private var lastDiscoverySelection: DiscoverySelection? = null
     private var lastLocaleKey: String? = null
     private val localShelfRefresh = MutableStateFlow(0L)
     private var feedRevision = 0L
-    private var discoveryRevision = 0L
 
     init {
         val localeFlow = preferencesManager.userSettingsFlow
@@ -113,35 +149,52 @@ class HomeViewModel(
             var previousHistoryTracks: List<Track>? = null
             var previousCollections: List<RecentCollectionEntity>? = null
             var previousLikes: List<Track>? = null
+            var previousDownloads: List<Track>? = null
+            var previousSavedEpisodes: List<Track>? = null
             var previousArtists: List<ArtistEntity>? = null
             var previousKeepListening: List<EpisodeProgressEntity>? = null
+            var previousPodcasts: List<PodcastEntity>? = null
             var previousAllowExplicit: Boolean? = null
-            var collectionCards: List<Track> = emptyList()
             var playAgain: BrowseShelf? = null
             var jumpBackIn: BrowseShelf? = null
+            var libraryBanners: BrowseShelf? = null
             var favoriteArtists: BrowseShelf? = null
             var keepListening: BrowseShelf? = null
+            var podcastShows: BrowseShelf? = null
             var artistScoresValidUntil = 0L
             val previewCache = mutableMapOf<String, List<Track>>()
 
-            @Suppress("UNCHECKED_CAST")
-            combine(
+            val activityFlow = combine(
                 localMediaRepository.getTrackSignals(limit = 150).distinctUntilChanged(),
                 localMediaRepository.getRecentCollections(limit = 20).distinctUntilChanged(),
-                localMediaRepository.getLikedTracks().distinctUntilChanged(),
                 localMediaRepository.getAllArtists().distinctUntilChanged(),
                 localMediaRepository.getKeepListeningEpisodes(limit = 10).distinctUntilChanged(),
+                localMediaRepository.getAllPodcasts().distinctUntilChanged(),
+                ::ActivityInputs
+            )
+            val libraryFlow = combine(
+                localMediaRepository.getLikedTracks().distinctUntilChanged(),
+                (downloadRepository?.getAllDownloadedTracks()?.onStart { emit(emptyList()) } ?: flowOf(emptyList()))
+                    .distinctUntilChanged(),
+                localMediaRepository.getSavedEpisodeTracks().distinctUntilChanged(),
+                ::LibraryInputs
+            )
+
+            combine(
+                activityFlow,
+                libraryFlow,
                 localeFlow,
                 discoveryRepository.generationFlow,
                 localShelfRefresh
-            ) { values ->
-                val signalRows = values[0] as List<com.hypermusic.core.data.local.dao.TrackSignalRow>
-                val collections = values[1] as List<RecentCollectionEntity>
-                val liked = values[2] as List<Track>
-                val artists = values[3] as List<ArtistEntity>
-                val keepListeningEpisodes = values[4] as List<EpisodeProgressEntity>
-                val localeKey = values[5] as String
-                val cacheEpoch = values[6] as Long
+            ) { activity, library, localeKey, cacheEpoch, _ ->
+                val signalRows = activity.signalRows
+                val collections = activity.collections
+                val artists = activity.artists
+                val keepListeningEpisodes = activity.keepListeningEpisodes
+                val podcasts = activity.podcasts
+                val liked = library.liked
+                val downloaded = library.downloaded
+                val savedEpisodes = library.savedEpisodes
                 val allowExplicit = localeKey.substringAfterLast('|').toBooleanStrictOrNull() ?: true
                 val explicitChanged = previousAllowExplicit != allowExplicit
 
@@ -168,12 +221,24 @@ class HomeViewModel(
                         val activePreviews = collections.mapNotNull { it.previewTracksJson }.toSet()
                         previewCache.keys.retainAll(activePreviews)
                     }
-                    collectionCards = buildRecentCollectionCards(collections, previewCache, allowExplicit)
+                    jumpBackIn = TasteProfileScorer.buildJumpBackInShelf(
+                        collections = collections,
+                        decodePreviewTracks = { json ->
+                            previewCache.getOrPut(json) { LocalMediaRepository.deserializePreviewTracks(json) }
+                        },
+                        allowExplicit = allowExplicit
+                    )
                 }
                 val permittedLiked = if (allowExplicit) liked else liked.filterNot { it.isExplicitContent }
-                if (collectionsChanged || previousLikes != liked || explicitChanged) {
-                    jumpBackIn = buildLocalCollectionCards(permittedLiked, collectionCards)
-                        .takeIf { it.isNotEmpty() }?.let(::createJumpBackInShelf)
+                val permittedDownloads = if (allowExplicit) downloaded else downloaded.filterNot { it.isExplicitContent }
+                val permittedSavedEpisodes = if (allowExplicit) savedEpisodes else savedEpisodes.filterNot { it.isExplicitContent }
+                if (previousLikes != liked || previousDownloads != downloaded || previousSavedEpisodes != savedEpisodes || explicitChanged) {
+                    libraryBanners = TasteProfileScorer.buildLibraryBannerShelf(
+                        likedTracks = permittedLiked,
+                        downloadedTracks = permittedDownloads,
+                        savedEpisodes = permittedSavedEpisodes,
+                        allowExplicit = true
+                    )
                 }
 
                 val now = System.currentTimeMillis()
@@ -182,13 +247,26 @@ class HomeViewModel(
                     favoriteArtists = buildFavoriteArtistsShelf(collections, artists, permittedSignals, now)
                     artistScoresValidUntil = nextArtistScoreChange(collections, artists, now)
                 }
+                if (collectionsChanged || previousPodcasts != podcasts || explicitChanged) {
+                    podcastShows = TasteProfileScorer.buildPodcastShowsShelf(
+                        savedPodcasts = podcasts,
+                        recentCollections = collections,
+                        decodePreviewTracks = { json ->
+                            previewCache.getOrPut(json) { LocalMediaRepository.deserializePreviewTracks(json) }
+                        },
+                        allowExplicit = allowExplicit
+                    )
+                }
 
                 previousHistoryIds = historyStamp
                 previousHistoryTracks = recentTracks
                 previousCollections = collections
                 previousLikes = liked
+                previousDownloads = downloaded
+                previousSavedEpisodes = savedEpisodes
                 previousArtists = artists
                 previousKeepListening = keepListeningEpisodes
+                previousPodcasts = podcasts
                 previousAllowExplicit = allowExplicit
 
                 val playAgainIds = playAgain?.items?.map { it.id }?.toSet() ?: emptySet()
@@ -203,12 +281,32 @@ class HomeViewModel(
                 val topTrack = trackSeeds.firstOrNull()?.track?.id.orEmpty()
                 val topArtists = artistSeeds.take(2).joinToString(",") { it.id }
                 val signature = "$topTrack|$topArtists|$localeKey|$cacheEpoch"
+                val selection = DiscoverySelection(
+                    listenedIds = permittedSignals.mapTo(mutableSetOf()) { it.track.id },
+                    playAgainIds = playAgainIds,
+                    likedIds = permittedLiked.mapTo(mutableSetOf()) { it.id },
+                    recentCollectionIds = collections.asSequence()
+                        .filter { it.type == "album" || it.type == "playlist" }
+                        .map { it.id }
+                        .toSet(),
+                    trackSeedIds = trackSeeds.map { it.track.id },
+                    artistSeedIds = artistSeeds.map { it.id }
+                )
 
                 LocalComputation(
-                    localShelves = listOfNotNull(playAgain, jumpBackIn, favoriteArtists, keepListening),
+                    localShelves = listOfNotNull(
+                        playAgain,
+                        jumpBackIn,
+                        libraryBanners,
+                        favoriteArtists,
+                        keepListening,
+                        podcastShows
+                    ),
                     snapshot = SignalSnapshot(
                         trackSignals = permittedSignals,
                         likedTracks = permittedLiked,
+                        downloadedTracks = permittedDownloads,
+                        savedEpisodes = permittedSavedEpisodes,
                         followedArtists = artists,
                         recentCollections = collections,
                         playAgainIds = playAgainIds,
@@ -216,7 +314,8 @@ class HomeViewModel(
                         scoredTrackSeeds = trackSeeds,
                         scoredArtistSeeds = artistSeeds
                     ),
-                    seedSignature = signature
+                    seedSignature = signature,
+                    selection = selection
                 )
             }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { error ->
                 if (error !is Exception || error is CancellationException) throw error
@@ -233,15 +332,18 @@ class HomeViewModel(
                     feedCache.clear()
                     discoveryShelves = emptyList()
                     lastSeedSignature = computed.seedSignature
-                    invalidateDiscoveryWork()
+                    lastDiscoverySelection = computed.selection
                     scheduleDiscoveryRefresh(computed.snapshot, force = true)
                     refreshPersonalizedShelves()
                     loadHomeFeed(requestedChip, forceRefresh = true, refreshDiscovery = false)
                 } else {
                     refreshPersonalizedShelves()
-                    if (computed.seedSignature != lastSeedSignature) {
+                    val seedChanged = computed.seedSignature != lastSeedSignature
+                    val reselectChanged = computed.selection != lastDiscoverySelection
+                    if (seedChanged || reselectChanged) {
                         lastSeedSignature = computed.seedSignature
-                        scheduleDiscoveryRefresh(computed.snapshot, force = false)
+                        lastDiscoverySelection = computed.selection
+                        scheduleDiscoveryRefresh(computed.snapshot, force = false, cacheOnly = !seedChanged)
                     }
                 }
             }
@@ -249,49 +351,122 @@ class HomeViewModel(
         loadHomeFeed(null)
     }
 
-    private fun invalidateDiscoveryWork() {
-        discoveryRevision++
-        discoveryJob?.cancel()
-        discoveryJob = null
+    private suspend fun <T> safeCall(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
-    private fun scheduleDiscoveryRefresh(snapshot: SignalSnapshot, force: Boolean) {
-        val rev = ++discoveryRevision
-        discoveryJob?.cancel()
-        discoveryJob = viewModelScope.launch {
+    private fun scheduleDiscoveryRefresh(snapshot: SignalSnapshot, force: Boolean, cacheOnly: Boolean = false) {
+        discoveryWork.submit(cacheOnly) { isCurrent ->
             try {
-                val cached = discoveryRepository.loadCachedHomeDiscoveryShelves(
-                    trackSignals = snapshot.trackSignals,
-                    likedTracks = snapshot.likedTracks,
-                    followedArtists = snapshot.followedArtists,
-                    recentCollections = snapshot.recentCollections,
-                    playAgainIds = snapshot.playAgainIds,
-                    precomputedTrackSeeds = snapshot.scoredTrackSeeds,
-                    precomputedArtistSeeds = snapshot.scoredArtistSeeds
-                )
-                if (rev == discoveryRevision) {
-                    discoveryShelves = cached
-                    refreshPersonalizedShelves()
+                val previousDiscovery = discoveryShelves.filter { it.id.startsWith("home_seed_") }
+                val previousMixes = discoveryShelves.filter {
+                    it.id == "home_mixed_for_you" || it.id == "home_daily_discover"
                 }
 
-                val refreshed = discoveryRepository.refreshHomeDiscoveryShelves(
-                    trackSignals = snapshot.trackSignals,
-                    likedTracks = snapshot.likedTracks,
-                    followedArtists = snapshot.followedArtists,
-                    recentCollections = snapshot.recentCollections,
-                    playAgainIds = snapshot.playAgainIds,
-                    force = force,
-                    precomputedTrackSeeds = snapshot.scoredTrackSeeds,
-                    precomputedArtistSeeds = snapshot.scoredArtistSeeds
-                )
-                if (rev == discoveryRevision && (refreshed.isNotEmpty() || cached.isEmpty())) {
-                    discoveryShelves = refreshed
+                val (cachedDiscovery, cachedMixes) = coroutineScope {
+                    val discovery = async {
+                        safeCall {
+                            discoveryRepository.loadCachedHomeDiscoveryShelves(
+                                trackSignals = snapshot.trackSignals,
+                                likedTracks = snapshot.likedTracks,
+                                followedArtists = snapshot.followedArtists,
+                                recentCollections = snapshot.recentCollections,
+                                playAgainIds = snapshot.playAgainIds,
+                                precomputedTrackSeeds = snapshot.scoredTrackSeeds,
+                                precomputedArtistSeeds = snapshot.scoredArtistSeeds
+                            )
+                        }
+                    }
+                    val mixes = async {
+                        safeCall {
+                            discoveryRepository.loadCachedHomeMixShelves(
+                                trackSignals = snapshot.trackSignals,
+                                likedTracks = snapshot.likedTracks,
+                                playAgainIds = snapshot.playAgainIds,
+                                precomputedTrackSeeds = snapshot.scoredTrackSeeds
+                            )
+                        }
+                    }
+                    discovery.await() to mixes.await()
+                }
+                val resolvedCachedDiscovery = cachedDiscovery ?: previousDiscovery
+                val resolvedCachedMixes = cachedMixes ?: previousMixes
+                val combinedCached = resolvedCachedDiscovery + resolvedCachedMixes
+                if (isCurrent() && (combinedCached.isNotEmpty() || cacheOnly)) {
+                    discoveryShelves = combinedCached
+                    refreshPersonalizedShelves()
+                }
+                if (cacheOnly) return@submit
+
+                val (refreshedDiscovery, refreshedMixes) = coroutineScope {
+                    val discovery = async {
+                        safeCall {
+                            discoveryRepository.refreshHomeDiscoveryShelves(
+                                trackSignals = snapshot.trackSignals,
+                                likedTracks = snapshot.likedTracks,
+                                followedArtists = snapshot.followedArtists,
+                                recentCollections = snapshot.recentCollections,
+                                playAgainIds = snapshot.playAgainIds,
+                                force = force,
+                                precomputedTrackSeeds = snapshot.scoredTrackSeeds,
+                                precomputedArtistSeeds = snapshot.scoredArtistSeeds
+                            )
+                        }
+                    }
+                    val mixes = async {
+                        safeCall {
+                            discoveryRepository.refreshHomeMixShelves(
+                                trackSignals = snapshot.trackSignals,
+                                likedTracks = snapshot.likedTracks,
+                                playAgainIds = snapshot.playAgainIds,
+                                force = force,
+                                precomputedTrackSeeds = snapshot.scoredTrackSeeds
+                            )
+                        }
+                    }
+                    discovery.await() to mixes.await()
+                }
+                val finalDiscovery = refreshedDiscovery?.takeIf { it.isNotEmpty() }
+                    ?: resolvedCachedDiscovery.ifEmpty { if (force) previousDiscovery else emptyList() }
+                val finalMixes = refreshedMixes?.takeIf { it.isNotEmpty() }
+                    ?: resolvedCachedMixes.ifEmpty { if (force) previousMixes else emptyList() }
+                val combinedRefreshed = finalDiscovery + finalMixes
+                if (isCurrent() && (combinedRefreshed.isNotEmpty() || combinedCached.isEmpty())) {
+                    discoveryShelves = combinedRefreshed
                     refreshPersonalizedShelves()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // Keep the shelves already on screen if discovery fails.
+            }
+        }
+    }
+
+    fun playLibraryCollection(id: String, playerRepository: PlayerRepository) {
+        val snapshot = latestSnapshot ?: return
+        when (id) {
+            "local_liked_songs" -> if (snapshot.likedTracks.isNotEmpty()) {
+                playerRepository.playTracks(
+                    snapshot.likedTracks,
+                    source = PlaybackSource(PlaybackSource.Kind.LIBRARY, "Liked Songs", id)
+                )
+            }
+            "local_downloads" -> if (snapshot.downloadedTracks.isNotEmpty()) {
+                playerRepository.playTracks(
+                    snapshot.downloadedTracks,
+                    source = PlaybackSource(PlaybackSource.Kind.LIBRARY, "Downloads", id)
+                )
+            }
+            "local_saved_episodes" -> if (snapshot.savedEpisodes.isNotEmpty()) {
+                playerRepository.playTracks(
+                    snapshot.savedEpisodes,
+                    source = PlaybackSource(PlaybackSource.Kind.SHOW, "Episodes for later", id)
+                )
             }
         }
     }
@@ -380,7 +555,8 @@ class HomeViewModel(
                     HomeUiState.Success(
                         remoteShelves = cachedDefault?.remoteShelves.orEmpty(),
                         chips = cachedDefault?.chips.orEmpty().ifEmpty { currentChips },
-                        headerBackdropUrl = cachedDefault?.headerBackdropUrl
+                        headerBackdropUrl = cachedDefault?.headerBackdropUrl,
+                        continuationFailedAfter = cachedDefault?.continuationFailedAfter
                     ).withPersonalization(localShelves, discoveryShelves)
                 } else null
                 if (fallback != null && fallback.shelves.isNotEmpty()) {
@@ -412,8 +588,11 @@ class HomeViewModel(
             if (revision != feedRevision || active.activeChip != current.activeChip || active.continuationToken != token) return@launch
 
             if (result.isFailure) {
-                _uiState.value = active.copy(isLoadingMore = false, continuationError = true)
-                    .withPersonalization(localShelves, discoveryShelves)
+                _uiState.value = active.copy(
+                    isLoadingMore = false,
+                    continuationError = true,
+                    continuationFailedAfter = active.continuationFailedAfter ?: active.remoteShelves.size
+                ).withPersonalization(localShelves, discoveryShelves)
                 return@launch
             }
 
@@ -428,65 +607,12 @@ class HomeViewModel(
                 activeChip = active.activeChip,
                 visitorData = active.visitorData,
                 continuationToken = nextToken,
-                consecutiveEmptyPages = emptyPages
+                consecutiveEmptyPages = emptyPages,
+                continuationFailedAfter = active.continuationFailedAfter
             )
             feedCache[active.activeChip?.params] = next
             _uiState.value = next.withPersonalization(localShelves, discoveryShelves)
         }
-    }
-
-    private fun buildLocalCollectionCards(localLikedTracks: List<Track>, recentCards: List<Track>): List<Track> {
-        val cards = mutableListOf<Track>()
-
-        if (localLikedTracks.size >= 3) {
-            val firstArtwork = localLikedTracks.firstOrNull()?.artwork
-            cards.add(
-                Track(
-                    id = "local_liked_songs",
-                    title = "Liked Songs",
-                    artist = "Favorites • ${localLikedTracks.size} songs",
-                    artwork = firstArtwork,
-                    trackType = "playlist",
-                    previewTracks = localLikedTracks.take(3)
-                )
-            )
-        }
-
-        cards.addAll(recentCards)
-        return cards.distinctBy { it.id }.take(4)
-    }
-
-    private fun buildRecentCollectionCards(
-        collections: List<RecentCollectionEntity>,
-        previewCache: MutableMap<String, List<Track>>,
-        allowExplicit: Boolean = true
-    ): List<Track> {
-        val cards = mutableListOf<Track>()
-        for (item in collections) {
-            val rawPreviewList = item.previewTracksJson?.let { json ->
-                previewCache.getOrPut(json) { LocalMediaRepository.deserializePreviewTracks(json) }
-            }.orEmpty()
-            val previewList = if (allowExplicit) rawPreviewList else rawPreviewList.filterNot { it.isExplicitContent }
-            if (previewList.size >= 3) {
-                val subtitle = item.subtitle ?: when (item.type) {
-                    "album" -> "Album"
-                    "podcast" -> "Podcast"
-                    else -> "Playlist"
-                }
-                cards.add(
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = subtitle,
-                        artwork = item.artworkUrl ?: previewList.firstOrNull()?.artwork,
-                        trackType = item.type,
-                        previewTracks = previewList.take(3)
-                    )
-                )
-            }
-        }
-
-        return cards
     }
 
     private fun buildFavoriteArtistsShelf(
@@ -527,7 +653,7 @@ class HomeViewModel(
             val avatar = followed?.avatarUrl ?: visited?.artworkUrl
 
             val isFollowed = followed != null
-            val visitCount = visited?.visitCount ?: 0
+            val visitBoost = minOf(visited?.visitCount ?: 0, 15) * 2
             val listenBoost = minOf(listenCountsByArtist.getOrDefault(artistId, 0), 10)
             val lastVisitedAt = visited?.lastVisitedAt ?: followed?.savedAt ?: 0L
 
@@ -537,7 +663,7 @@ class HomeViewModel(
                 else -> 0
             }
 
-            val score = (if (isFollowed) 10 else 0) + (visitCount * 2) + listenBoost + recencyBonus
+            val score = (if (isFollowed) 10 else 0) + visitBoost + listenBoost + recencyBonus
             ScoredArtist(artistId, name, avatar, score)
         }.sortedByDescending { it.score }
 
@@ -555,7 +681,7 @@ class HomeViewModel(
 
         return BrowseShelf(
             id = "local_favorite_artists",
-            title = "Artists you love",
+            title = "Familiar artists",
             type = "carousel",
             items = topArtists
         )
@@ -574,15 +700,6 @@ class HomeViewModel(
         }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
     }
 
-    private fun createJumpBackInShelf(cards: List<Track>): BrowseShelf {
-        return BrowseShelf(
-            id = "local_jump_back_in",
-            title = "Jump back in",
-            type = "collection_cards",
-            items = cards
-        )
-    }
-
     private fun createPlayAgainShelf(tracks: List<Track>): BrowseShelf {
         return BrowseShelf(
             id = "local_play_again",
@@ -593,7 +710,6 @@ class HomeViewModel(
     }
 
     companion object {
-        private const val REMOTE_SHELVES_PER_PERSONALIZED = 2
         private const val PREFETCH_SHELF_THRESHOLD = 4
 
         internal fun appendShelves(existing: List<BrowseShelf>, incoming: List<BrowseShelf>): List<BrowseShelf> {
@@ -626,25 +742,28 @@ class HomeViewModel(
 
             val local = localShelves.associateBy { it.id }
             val personalized = listOfNotNull(
-                local["local_jump_back_in"],
+                local["local_play_again"],
+                discoveryShelves.firstOrNull { it.id == "home_daily_discover" },
                 discoveryShelves.firstOrNull { it.id.startsWith("home_seed_track:") },
+                discoveryShelves.firstOrNull {
+                    it.id.startsWith("home_seed_artist_primary:") || it.id.startsWith("home_seed_artist:")
+                },
+                discoveryShelves.firstOrNull { it.id == "home_mixed_for_you" },
+                discoveryShelves.firstOrNull { it.id.startsWith("home_seed_artist_secondary:") },
+                local["local_library_banners"],
+                local["local_jump_back_in"],
                 local["local_favorite_artists"],
-                discoveryShelves.firstOrNull { it.id.startsWith("home_seed_artist_primary:") || it.id.startsWith("home_seed_artist:") },
                 local["local_keep_listening"],
-                discoveryShelves.firstOrNull { it.id.startsWith("home_seed_artist_secondary:") }
-            ).iterator()
-
+                local["local_podcast_shows"]
+            )
+            // A successful retry appends new remote shelves after those already revealed on failure.
+            val pairedCount = minOf(personalized.size, continuationFailedAfter ?: remoteShelves.size)
             val visible = buildList {
-                local["local_play_again"]?.let { add(it) }
-                remoteShelves.forEachIndexed { index, shelf ->
+                personalized.forEachIndexed { index, shelf ->
                     add(shelf)
-                    if ((index + 1) % REMOTE_SHELVES_PER_PERSONALIZED == 0 && personalized.hasNext()) {
-                        add(personalized.next())
-                    }
+                    if (index < pairedCount) add(remoteShelves[index])
                 }
-                if (isExhausted || (continuationError && remoteShelves.isEmpty())) {
-                    for (shelf in personalized) add(shelf)
-                }
+                addAll(remoteShelves.subList(pairedCount, remoteShelves.size))
             }
             return if (shelves == visible) this else copy(shelves = visible)
         }

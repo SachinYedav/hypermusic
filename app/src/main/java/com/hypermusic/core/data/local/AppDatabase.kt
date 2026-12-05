@@ -25,7 +25,7 @@ import com.hypermusic.core.data.local.entity.*
         DiscoveryCacheEntity::class,
         EpisodeProgressEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +41,30 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun episodeProgressDao(): EpisodeProgressDao
 
     companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE PlaylistTracks_new (
+                        occurrenceId INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        playlistId TEXT NOT NULL,
+                        trackId TEXT NOT NULL,
+                        position INTEGER NOT NULL,
+                        addedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO PlaylistTracks_new (playlistId, trackId, position, addedAt)
+                    SELECT playlistId, trackId, position, addedAt FROM PlaylistTracks
+                    ORDER BY playlistId, position, addedAt, trackId
+                """.trimIndent())
+                db.execSQL("DROP TABLE PlaylistTracks")
+                db.execSQL("ALTER TABLE PlaylistTracks_new RENAME TO PlaylistTracks")
+                db.execSQL("CREATE INDEX index_PlaylistTracks_playlistId ON PlaylistTracks (playlistId)")
+                db.execSQL("CREATE INDEX index_PlaylistTracks_trackId ON PlaylistTracks (trackId)")
+            }
+        }
+
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

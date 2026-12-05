@@ -38,6 +38,7 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistSelectorSheet(
+    preserveOccurrences: Boolean = false,
     tracks: List<Track>,
     onDismiss: () -> Unit,
     localMediaRepository: LocalMediaRepository = koinInject(),
@@ -124,7 +125,7 @@ fun PlaylistSelectorSheet(
                                         onDismiss()
                                         return@launch
                                     }
-                                    localMediaRepository.addTracksToPlaylist(playlist.playlistId, eligibleTracks)
+                                    localMediaRepository.addTracksToPlaylist(playlist.playlistId, eligibleTracks, preserveOccurrences)
                                     toastViewModel.showToast(
                                         message = if (eligibleTracks.size > 1) "Added ${eligibleTracks.size} tracks to ${playlist.name}" else "Added to ${playlist.name}",
                                         type = ToastType.LIKED,
@@ -193,7 +194,7 @@ fun PlaylistSelectorSheet(
                         return@launch
                     }
                     val newId = localMediaRepository.createPlaylist(name, null)
-                    localMediaRepository.addTracksToPlaylist(newId, eligibleTracks)
+                    localMediaRepository.addTracksToPlaylist(newId, eligibleTracks, preserveOccurrences)
                     toastViewModel.showToast(
                         message = if (eligibleTracks.size > 1) "Created $name with ${eligibleTracks.size} tracks" else "Created $name",
                         type = ToastType.LIKED,

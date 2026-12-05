@@ -32,4 +32,5 @@ sealed interface AutoplayStatus {
     data object Loading : AutoplayStatus
     data object LocalOnly : AutoplayStatus
     data class Error(val message: String) : AutoplayStatus
+    data class Tuning(val endpoint: com.hypermusic.core.model.RadioEndpoint) : AutoplayStatus
 }

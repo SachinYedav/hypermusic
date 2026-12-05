@@ -1,5 +1,6 @@
 package com.hypermusic.feature.shared.screens
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hypermusic.core.model.normalizedArtistCredits
+import com.hypermusic.navigation.artistRouteType
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.feature.search.components.TrackResultCard
@@ -52,6 +55,15 @@ fun CollectionScreen(
     val isPlaying by playerRepository.isPlaying.collectAsState()
     
     val collectionDetails = uiState.details
+    val playbackSource = PlaybackSource(
+        when (type) {
+            "album" -> PlaybackSource.Kind.ALBUM
+            "podcast" -> PlaybackSource.Kind.SHOW
+            else -> PlaybackSource.Kind.PLAYLIST
+        },
+        collectionDetails?.title ?: "Your Queue",
+        collectionDetails?.id
+    )
     
     val isLoading = uiState is CollectionUiState.Loading
     val errorState = uiState as? CollectionUiState.Error
@@ -60,6 +72,8 @@ fun CollectionScreen(
 
     val isSaved by viewModel.isSaved.collectAsState()
     val savedEpisodeIds by viewModel.savedEpisodeIds.collectAsState()
+    val paging by viewModel.paging.collectAsState()
+    val hasMoreTracks = collectionDetails?.continuationToken != null
     var isDownloadEnqueuing by remember(collectionDetails?.id) { mutableStateOf(false) }
     
     val scope = rememberCoroutineScope()
@@ -69,12 +83,13 @@ fun CollectionScreen(
     val downloadedTrackIds = remember(downloadedTracks) { downloadedTracks.map { it.id }.toSet() }
     val queueFlow = remember(downloadRepository) { downloadRepository.getQueueItemsWithTracks() }
     val queueMap by downloadRepository.downloadQueue.collectAsState()
-    val downloadState = remember(collectionDetails?.tracks, downloadedTrackIds, queueMap) {
+    val downloadState = remember(collectionDetails?.tracks, hasMoreTracks, downloadedTrackIds, queueMap) {
         val tracks = collectionDetails?.tracks.orEmpty()
         val targets = tracks.filterNot { it.isDeviceOrigin() }.distinctBy { it.id }
         val completed = targets.count { it.id in downloadedTrackIds }
         val queued = targets.filterNot { it.id in downloadedTrackIds }.mapNotNull { queueMap[it.id] }
-        val complete = tracks.isNotEmpty() && completed == targets.size
+        val loadedTracksOffline = targets.isNotEmpty() && completed == targets.size
+        val complete = loadedTracksOffline && !hasMoreTracks
         val status = when {
             queued.any { it.status == "DOWNLOADING" } -> "DOWNLOADING"
             queued.any { it.status == "PENDING" } -> "PENDING"
@@ -89,6 +104,7 @@ fun CollectionScreen(
         } else null
         val label = when {
             complete -> "Available offline"
+            loadedTracksOffline -> "Loaded tracks available offline"
             status == "DOWNLOADING" -> "Downloading • $completed/${targets.size} offline • ${((progress ?: 0f) * 100).toInt()}%"
             status == "PENDING" -> "Queued • $completed/${targets.size} offline"
             status == "FAILED" -> "Download failed • Tap to retry • $completed/${targets.size} offline"
@@ -130,11 +146,17 @@ fun CollectionScreen(
         onNavigateToCollection = onNavigateToCollection,
         onArtistClick = {
             collectionDetails?.let { details ->
-                val artists = details.artists ?: if (!details.artistId.isNullOrBlank()) listOf(com.hypermusic.core.model.ArtistInfo(details.artistId, details.subtitle)) else emptyList()
+                val artists = details.artists.normalizedArtistCredits().ifEmpty {
+                    val creatorId = details.artistId?.trim()?.takeIf { it.isNotEmpty() }
+                    if (creatorId == null) emptyList() else listOf(
+                        com.hypermusic.core.model.ArtistInfo(creatorId, details.subtitle, details.creatorIsUserProfile)
+                    )
+                }
                 when {
                     artists.size == 1 -> {
                         val artist = artists.first()
-                        onNavigateToCollection("artist", artist.id, artist.name, null, null)
+                        val targetType = artistRouteType(artist.isUserProfile || details.creatorIsUserProfile)
+                        onNavigateToCollection(targetType, artist.id, artist.name, null, null)
                     }
                     artists.size > 1 -> {
                         actionSheetViewModel.openArtistSelector(artists)
@@ -157,29 +179,63 @@ fun CollectionScreen(
         onShelfPlayAll = { tracks ->
             val playableTracks = com.hypermusic.feature.shared.utils.MediaActionHandler.filterPlayableTracks(tracks)
             if (playableTracks.isNotEmpty()) {
-                playerRepository.playTracks(playableTracks)
+                playerRepository.playTracks(playableTracks, source = playbackSource)
             }
         },
+        isLoadingMore = paging.loadingCursor != null,
+        continuationFailed = paging.failedCursor != null && paging.failedCursor == collectionDetails?.continuationToken,
+        onRetryContinuation = { viewModel.loadMore(retry = true) },
+        onLoadMore = { viewModel.loadMore() },
         onPlayAll = {
             collectionDetails?.tracks?.let { tracks ->
                 if (tracks.isNotEmpty()) {
-                    playerRepository.playTracks(tracks, 0)
+                    playerRepository.playTracks(tracks, source = playbackSource)
                 }
             }
         },
         onShufflePlay = {
             collectionDetails?.tracks?.let { tracks ->
                 if (tracks.isNotEmpty()) {
-                    playerRepository.playTracksShuffled(tracks)
+                    playerRepository.playTracksShuffled(tracks, playbackSource)
                 }
             }
         },
         onMoreOptions = {
             collectionDetails?.let { details ->
+                val creatorId = details.artists?.singleOrNull()?.id ?: details.artistId
                 val context = when (type) {
-                    "album" -> ActionContext.AlbumContext(details.id, details.title, details.subtitle, details.artworkUrl)
-                    "playlist" -> ActionContext.PlaylistContext(details.id, details.title, details.artworkUrl)
-                    "podcast" -> ActionContext.PodcastContext(details.id, details.title, details.subtitle, details.artworkUrl)
+                    "album" -> ActionContext.AlbumContext(
+                        id = details.id,
+                        title = details.title,
+                        artist = details.subtitle,
+                        artworkUrl = details.artworkUrl,
+                        radioEndpoint = details.radioEndpoint,
+                        loadedTracks = details.tracks,
+                        isDetailsScreen = true,
+                        creatorId = creatorId,
+                        creatorIsUserProfile = details.creatorIsUserProfile
+                    )
+                    "playlist" -> ActionContext.PlaylistContext(
+                        id = details.id,
+                        title = details.title,
+                        artworkUrl = details.artworkUrl,
+                        isLocal = details.isLocal,
+                        radioEndpoint = details.radioEndpoint,
+                        loadedTracks = details.tracks,
+                        isDetailsScreen = true,
+                        creatorId = creatorId,
+                        creatorIsUserProfile = details.creatorIsUserProfile
+                    )
+                    "podcast" -> ActionContext.PodcastContext(
+                        id = details.id,
+                        title = details.title,
+                        author = details.subtitle,
+                        artworkUrl = details.artworkUrl,
+                        loadedTracks = details.tracks,
+                        isDetailsScreen = true,
+                        creatorId = creatorId,
+                        creatorIsUserProfile = details.creatorIsUserProfile
+                    )
                     else -> null
                 }
                 context?.let { actionSheetViewModel.openSheet(it) }
@@ -194,7 +250,10 @@ fun CollectionScreen(
                     val downloadedIds = downloadRepository.getAllDownloadedTrackIds().toSet()
                     val notDownloaded = tracks.filter { it.id !in downloadedIds && !it.isDeviceOrigin() }.distinctBy { it.id }
                     if (notDownloaded.isEmpty()) {
-                        toastViewModel.showToast("All tracks already downloaded", ToastType.INFO)
+                        toastViewModel.showToast(
+                            if (hasMoreTracks) "Loaded tracks already downloaded" else "All tracks already downloaded",
+                            ToastType.INFO
+                        )
                         return@launch
                     }
                     val queueItems = queueFlow.first().associate { it.queueEntity.trackId to it.queueEntity }
@@ -256,7 +315,7 @@ fun CollectionScreen(
                     downloadProgress = downloadProgress,
                     onPlayClick = {
                         collectionDetails?.tracks?.let { tracks ->
-                            playerRepository.playTracks(tracks, index)
+                            playerRepository.playTracks(tracks, index, playbackSource)
                         } ?: playerRepository.playTrack(track)
                     },
                     onSaveClick = {
@@ -310,17 +369,18 @@ fun CollectionScreen(
                     downloadStatus = queueMap[track.id]?.status,
                     isCurrentTrack = track.id == currentTrack?.id,
                     isPlaying = isPlaying,
-                    onClick = { 
+                    onClick = {
                         collectionDetails?.tracks?.let { tracks ->
-                            playerRepository.playTracks(tracks, index)
+                            playerRepository.playTracks(tracks, index, playbackSource)
                         } ?: playerRepository.playTrack(track)
                     },
                     onMoreClick = {
-                        if (type == "playlist" && isSaved) {
-                            actionSheetViewModel.openSheet(ActionContext.PlaylistTrackContext(collectionDetails?.id ?: "", track, true))
+                        val context = if (type == "playlist" && collectionDetails != null) {
+                            ActionContext.PlaylistTrackContext(collectionDetails.id, track, isLocalPlaylist = collectionDetails.isLocal)
                         } else {
-                            actionSheetViewModel.openSheet(ActionContext.TrackContext(track))
+                            ActionContext.TrackContext(track)
                         }
+                        actionSheetViewModel.openSheet(context)
                     }
                 )
             }

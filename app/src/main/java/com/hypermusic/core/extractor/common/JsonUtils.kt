@@ -1,5 +1,6 @@
 package com.hypermusic.core.extractor.common
 
+import com.hypermusic.core.extractor.models.ExtractedEntity
 import com.hypermusic.core.extractor.models.ExtractedTextRun
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +89,18 @@ object JsonUtils {
         if (runs != null) return runsToText(runs)
         return target.optString("simpleText", "")
     }
+
+    fun extractBrowsePageType(browseEndpoint: JSONObject?): String? =
+        browseEndpoint?.optJSONObject("browseEndpointContextSupportedConfigs")
+            ?.optJSONObject("browseEndpointContextMusicConfig")
+            ?.optString("pageType")
+            ?.takeIf { it.isNotEmpty() }
+
+    fun isUserChannelEndpoint(browseEndpoint: JSONObject?): Boolean =
+        extractBrowsePageType(browseEndpoint) == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+
+    fun toArtistEntity(browseEndpoint: JSONObject?, id: String, name: String): ExtractedEntity =
+        ExtractedEntity(id = id, name = name, isUserProfile = isUserChannelEndpoint(browseEndpoint))
 
     fun isExplicit(renderer: JSONObject): Boolean {
         val badges = renderer.optJSONArray("badges")

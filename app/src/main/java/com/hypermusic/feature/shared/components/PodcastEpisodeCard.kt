@@ -102,16 +102,30 @@ fun PodcastEpisodeCard(
                     )
                     val metadataText = metaParts.joinToString(" • ")
 
-                    if (metadataText.isNotBlank()) {
-                        Text(
-                            text = metadataText,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (metadataText.isNotBlank() || track.isExplicitContent) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (track.isExplicitContent) {
+                                Icon(
+                                    imageVector = AppIcons.ExplicitBadge,
+                                    contentDescription = "Explicit",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .size(13.dp)
+                                )
+                            }
+                            if (metadataText.isNotBlank()) {
+                                Text(
+                                    text = metadataText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

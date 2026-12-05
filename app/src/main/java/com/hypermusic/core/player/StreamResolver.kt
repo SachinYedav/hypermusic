@@ -1,9 +1,8 @@
 package com.hypermusic.core.player
 
-import android.net.Uri
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.domain.StreamDescriptor
-import com.hypermusic.core.utils.Logger
+import com.hypermusic.core.domain.StreamRepresentations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -13,88 +12,71 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import java.util.concurrent.ConcurrentHashMap
 
-data class CachedStreamUrl(
-    val source: StreamDescriptor,
-    val expiresAtMs: Long,
-    val cachedAtMs: Long = System.currentTimeMillis()
-)
+internal class RepresentationCache(private val now: () -> Long = System::currentTimeMillis) {
+    private data class Entry(val streams: StreamRepresentations, val expiresAt: Long, val audioInvalidated: Boolean = false)
+    private val entries = object : LinkedHashMap<String, Entry>(200, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > 200
+    }
+    @Volatile var generation: Long = 0
+        private set
 
-/** LRU cache keyed by video ID, extraction type and quality, with CDN URL expiry handling. */
-object StreamUrlCache {
-    private const val MAX_ENTRIES = 200
-    private const val DEFAULT_TTL_MS = 5 * 60 * 60 * 1000L // 5 hours fallback
-
-    private val lock = Any()
-    private val epoch = java.util.concurrent.atomic.AtomicLong()
-    val generation: Long get() = epoch.get()
-    private val lruMap = object : LinkedHashMap<String, CachedStreamUrl>(MAX_ENTRIES, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStreamUrl>?): Boolean {
-            return size > MAX_ENTRIES
+    @Synchronized
+    fun get(id: String, checkVideo: Boolean): StreamRepresentations? {
+        val entry = entries[id] ?: return null
+        if (entry.expiresAt <= now()) {
+            entries.remove(id)
+            return null
+        }
+        return entry.streams.takeIf {
+            if (checkVideo) it.videoChecked || it.video != null else !entry.audioInvalidated
         }
     }
 
-    private fun buildKey(videoId: String, extractionType: String, quality: String): String =
-        "${videoId}_${extractionType}_${quality}"
+    @Synchronized
+    fun put(id: String, streams: StreamRepresentations, expectedGeneration: Long) {
+        if (generation != expectedGeneration) return
+        val urls = streams.audio.values.map { it.url } + listOfNotNull(streams.video?.url)
+        val expiry = urls.minOfOrNull { url ->
+            val seconds = Regex("[?&]expire=([0-9]+)(?:&|$)").find(url)?.groupValues?.get(1)?.toLongOrNull()
+            if (seconds != null && seconds in 1..Long.MAX_VALUE / 1000) seconds * 1000 - 600_000
+            else now() + 5 * 60 * 60 * 1000
+        } ?: (now() + 60_000)
+        entries[id] = Entry(streams, expiry)
+    }
 
-    fun put(videoId: String, extractionType: String, quality: String = "normal", source: StreamDescriptor, expectedGeneration: Long = generation) {
-        val expiresAtMs = parseExpiry(source.url)
-        val entry = CachedStreamUrl(source, expiresAtMs)
-        synchronized(lock) {
-            if (epoch.get() == expectedGeneration) lruMap[buildKey(videoId, extractionType, quality)] = entry
+    @Synchronized
+    fun remove(id: String, failed: StreamDescriptor? = null) {
+        generation++
+        if (failed == null) entries.remove(id)
+        else entries[id]?.let { entry ->
+            val streams = entry.streams
+            entries[id] = entry.copy(
+                audioInvalidated = entry.audioInvalidated || streams.audio.values.any { it.url == failed.url },
+                streams = streams.copy(
+                    audio = streams.audio.filterValues { it.url != failed.url },
+                    video = streams.video?.takeUnless { it.url == failed.url },
+                    videoChecked = streams.videoChecked && streams.video?.url != failed.url
+                )
+            )
+            if (entries[id]?.streams?.audio.isNullOrEmpty() && entries[id]?.streams?.video == null) entries.remove(id)
         }
     }
 
-    fun get(videoId: String, extractionType: String, quality: String = "normal"): StreamDescriptor? {
-        synchronized(lock) {
-            val key = buildKey(videoId, extractionType, quality)
-            val entry = lruMap[key] ?: return null
-            if (System.currentTimeMillis() >= entry.expiresAtMs) {
-                lruMap.remove(key)
-                return null
-            }
-            return entry.source
-        }
-    }
-
-    fun remove(videoId: String, extractionType: String? = null) {
-        synchronized(lock) {
-            epoch.incrementAndGet()
-            val prefix = if (extractionType != null) "${videoId}_${extractionType}_" else "${videoId}_"
-            val keysToRemove = lruMap.keys.filter { it.startsWith(prefix) || it == "${videoId}_$extractionType" }
-            keysToRemove.forEach { lruMap.remove(it) }
-        }
-    }
-
+    @Synchronized
     fun clear() {
-        synchronized(lock) {
-            epoch.incrementAndGet()
-            lruMap.clear()
-        }
-    }
-
-    private fun parseExpiry(url: String): Long {
-        return try {
-            val uri = Uri.parse(url)
-            val expireSec = uri.getQueryParameter("expire")?.toLongOrNull()
-            if (expireSec != null && expireSec > 0) {
-                // 10 minutes safety buffer before actual CDN expiry
-                (expireSec * 1000L) - (10 * 60 * 1000L)
-            } else {
-                System.currentTimeMillis() + DEFAULT_TTL_MS
-            }
-        } catch (_: Exception) {
-            System.currentTimeMillis() + DEFAULT_TTL_MS
-        }
+        generation++
+        entries.clear()
     }
 }
+
+internal val StreamUrlCache = RepresentationCache()
 
 /** One extraction per key. Queued background work can be promoted without duplicating it. */
 object StreamResolutionCoordinator {
     private enum class Lane(val limit: Int) { FOREGROUND(2), DOWNLOAD(1), SPECULATIVE(1) }
     private class Flight(var priority: Lane) {
-        val result = CompletableDeferred<Result<StreamDescriptor>>()
+        val result = CompletableDeferred<Result<StreamRepresentations>>()
         val admitted = CompletableDeferred<Unit>()
         var subscribers = 0
         var assigned: Lane? = null
@@ -119,17 +101,19 @@ object StreamResolutionCoordinator {
         }
     }
 
-    suspend fun resolveStreamUrl(videoId: String, quality: String, extractionType: String,
-        musicService: MusicService, prefetch: Boolean = false): Result<String> =
-        resolveStreamSource(videoId, quality, extractionType, musicService, prefetch).map { it.url }
-
     suspend fun resolveStreamSource(videoId: String, quality: String, extractionType: String,
         musicService: MusicService, prefetch: Boolean = false, backgroundDownload: Boolean = false): Result<StreamDescriptor> {
+        return resolveRepresentations(videoId, musicService, extractionType != "audio", prefetch, backgroundDownload)
+            .mapCatching { it.select(quality, extractionType) ?: throw java.io.IOException("No compatible $extractionType stream") }
+    }
+
+    suspend fun resolveRepresentations(videoId: String, musicService: MusicService, checkVideo: Boolean,
+        prefetch: Boolean = false, backgroundDownload: Boolean = false): Result<StreamRepresentations> {
         val epoch = StreamUrlCache.generation
-        val key = "$videoId|$extractionType|$quality|$epoch"
+        val key = "$videoId|$epoch"
         val priority = if (backgroundDownload) Lane.DOWNLOAD else if (prefetch) Lane.SPECULATIVE else Lane.FOREGROUND
         val flight = synchronized(lock) {
-            StreamUrlCache.get(videoId, extractionType, quality)?.let {
+            StreamUrlCache.get(videoId, checkVideo)?.let {
                 return Result.success(it)
             }
             val shared = inFlight[key] ?: Flight(priority).also { created ->
@@ -139,11 +123,11 @@ object StreamResolutionCoordinator {
                         val result = withTimeout(15_000) {
                             synchronized(lock) { waiting += created; dispatch() }
                             created.admitted.await()
-                            StreamUrlCache.get(videoId, extractionType, quality)?.let { Result.success(it) }
-                                ?: musicService.getStreamSource(videoId, quality, extractionType)
+                            StreamUrlCache.get(videoId, checkVideo)?.let { Result.success(it) }
+                                ?: musicService.getStreamRepresentations(videoId)
                         }
                         result.onSuccess {
-                            StreamUrlCache.put(videoId, extractionType, quality, it, epoch)
+                            StreamUrlCache.put(videoId, it, epoch)
                         }
                         created.result.complete(result)
                     } catch (e: TimeoutCancellationException) {

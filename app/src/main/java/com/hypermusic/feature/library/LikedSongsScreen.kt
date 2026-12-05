@@ -1,5 +1,6 @@
 package com.hypermusic.feature.library
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -275,8 +276,7 @@ fun LikedSongsScreen(
                             IconButton(
                                 onClick = {
                                     if (likedTracks.isNotEmpty()) {
-                                        playerRepository.toggleShuffle()
-                                        playerRepository.playTracks(likedTracks, 0)
+                                        playerRepository.playTracksShuffled(likedTracks, source = PlaybackSource(PlaybackSource.Kind.LIBRARY, "Liked Songs"))
                                     }
                                 },
                                 enabled = likedTracks.isNotEmpty(),
@@ -301,7 +301,7 @@ fun LikedSongsScreen(
                                     .clip(CircleShape)
                                     .background(if (likedTracks.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.38f))
                                     .clickable(enabled = likedTracks.isNotEmpty()) {
-                                        playerRepository.playTracks(likedTracks, 0)
+                                        playerRepository.playTracks(likedTracks, source = PlaybackSource(PlaybackSource.Kind.LIBRARY, "Liked Songs"))
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -348,11 +348,12 @@ fun LikedSongsScreen(
                             trackId = track.id,
                             trackType = track.trackType,
                             isDeviceLocal = track.isDeviceLocal,
+                            isExplicit = track.isExplicitContent,
                             isCurrentTrack = track.id == currentTrack?.id,
                             isPlaying = isPlaying,
                             downloadProgress = queueMap[track.id]?.progress?.div(100f),
                             downloadStatus = queueMap[track.id]?.status,
-                            onClick = { playerRepository.playTracks(likedTracks, index) },
+                            onClick = { playerRepository.playTracks(likedTracks, index, PlaybackSource(PlaybackSource.Kind.LIBRARY, "Liked Songs")) },
                             onMoreClick = { actionSheetViewModel.openSheet(com.hypermusic.feature.shared.utils.MediaActionHandler.resolveActionContext(track)) }
                         )
                     }

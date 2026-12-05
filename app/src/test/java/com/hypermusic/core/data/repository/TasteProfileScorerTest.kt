@@ -2,6 +2,7 @@ package com.hypermusic.core.data.repository
 
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
+import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
 import com.hypermusic.core.model.ArtistDetails
 import com.hypermusic.core.model.ArtistInfo
@@ -73,6 +74,21 @@ class TasteProfileScorerTest {
         assertEquals("UCvalidchannel01", ranked.first().id)
         assertTrue(ranked.any { it.id == "UCfollowedonly01" })
         assertTrue(ranked.any { it.id == "UCvisited000001" })
+    }
+
+    @Test
+    fun artistScoringExcludesProfileCreditsAndTheirPrimaryIdFallback() {
+        val now = 1_000_000_000L
+        val profile = ArtistInfo("UCprofile123456", "Creator", isUserProfile = true)
+        val musicArtist = ArtistInfo("UCmusic123456", "Musical Artist")
+        val profileOnly = song("profile_only").copy(artists = listOf(profile.copy(isUserProfile = false), profile))
+        val mixed = song("mixed").copy(artists = listOf(profile, musicArtist))
+        val signals = listOf(profileOnly, mixed).map {
+            TrackSignal(it, profile.id, 8, now, 600_000L, true)
+        }
+
+        val ranked = TasteProfileScorer.scoreArtistSeeds(signals, emptyList(), emptyList(), nowMs = now)
+        assertEquals(listOf(musicArtist.id), ranked.map { it.id })
     }
 
     @Test
@@ -301,7 +317,7 @@ class TasteProfileScorerTest {
         val shelf = TasteProfileScorer.buildKeepListeningShelf(episodes)
         assertNotNull(shelf)
         assertEquals("local_keep_listening", shelf!!.id)
-        assertEquals("Keep listening", shelf.title)
+        assertEquals("Resume episodes", shelf.title)
         assertEquals(listOf("latest_valid", "older_valid"), shelf.items.map { it.id })
 
         val first = shelf.items[0]
@@ -371,5 +387,227 @@ class TasteProfileScorerTest {
         assertNotNull(picked)
         assertEquals("Albums for Sunset", picked!!.title)
         assertEquals(listOf("al1", "al2", "al3"), picked.items.map { it.id })
+    }
+
+    @Test
+    fun jumpBackInAndLibraryBannersSeparatePlaylistsAlbumsFromLikedAndDownloads() {
+        val collections = listOf(
+            RecentCollectionEntity(
+                id = "OLAK_single",
+                type = "album",
+                title = "Single EP",
+                subtitle = "Artist",
+                previewTracksJson = "s1",
+                lastVisitedAt = 300L
+            ),
+            RecentCollectionEntity(
+                id = "PL_user",
+                type = "playlist",
+                title = "Road Trip",
+                subtitle = "You",
+                previewTracksJson = "p3",
+                lastVisitedAt = 200L
+            ),
+            RecentCollectionEntity(
+                id = "MPSP_pod",
+                type = "podcast",
+                title = "Podcast Show",
+                subtitle = "Host",
+                previewTracksJson = "p3",
+                lastVisitedAt = 400L
+            )
+        )
+        val previewMap = mapOf(
+            "s1" to listOf(song("t_single")),
+            "p3" to listOf(song("t1"), song("t2"), song("t3"))
+        )
+
+        val jumpBackIn = TasteProfileScorer.buildJumpBackInShelf(
+            collections = collections,
+            decodePreviewTracks = { previewMap[it].orEmpty() },
+            allowExplicit = true
+        )
+        assertNotNull(jumpBackIn)
+        assertEquals("collection_cards", jumpBackIn!!.type)
+        assertEquals("Recent albums & playlists", jumpBackIn.title)
+        assertEquals(listOf("OLAK_single", "PL_user"), jumpBackIn.items.map { it.id })
+
+        val banners = TasteProfileScorer.buildLibraryBannerShelf(
+            likedTracks = listOf(song("l1"), song("l2", explicit = true)),
+            downloadedTracks = listOf(song("d1")),
+            savedEpisodes = listOf(
+                song("ep1", type = "podcast_episode"),
+                song("ep2", type = "podcast_episode", explicit = true)
+            ),
+            allowExplicit = false
+        )
+        assertNotNull(banners)
+        assertEquals("banner_cards", banners!!.type)
+        assertEquals("From your library", banners.title)
+        assertEquals(
+            listOf("local_liked_songs", "local_downloads", "local_saved_episodes"),
+            banners.items.map { it.id }
+        )
+        assertEquals("Favorites • 1 song", banners.items[0].artist)
+        assertEquals("Offline • 1 track", banners.items[1].artist)
+        assertEquals("Saved • 1 episode", banners.items[2].artist)
+    }
+
+    @Test
+    fun mixSeedsPreferDistinctLeadArtistsAndDailyDiscoverExcludesPlayedTracks() {
+        val seeds = listOf(
+            ScoredTrackSeed(song("t1", artistId = "UC_art1_000001", artistName = "Artist A"), 30.0),
+            ScoredTrackSeed(song("t2", artistId = "UC_art1_000001", artistName = "Artist A"), 25.0),
+            ScoredTrackSeed(song("t3", artistId = "UC_art2_000002", artistName = "Artist B"), 20.0),
+            ScoredTrackSeed(song("t4", artistId = "UC_art3_000003", artistName = "Artist C"), 15.0)
+        )
+        val mixSeeds = TasteProfileScorer.pickMixSeeds(seeds, limit = 3)
+        assertEquals(listOf("t1", "t3", "t4"), mixSeeds.map { it.track.id })
+
+        val mixCard = TasteProfileScorer.buildMixCardTrack(
+            seed = seeds.first().track,
+            rawTracks = listOf(song("m1"), song("m2"), song("m3"), song("t1"))
+        )
+        assertNotNull(mixCard)
+        assertEquals("home_mix:t1", mixCard!!.id)
+        assertEquals("Artist A & more", mixCard.title)
+        assertEquals("t1", mixCard.radioEndpoint?.videoId)
+        assertEquals(listOf("m1", "m2", "m3"), mixCard.previewTracks?.map { it.id })
+
+        val discover = TasteProfileScorer.buildDailyDiscoverShelf(
+            candidateTracks = listOf(
+                song("heard", artistId = "UC_a1_00000001", artistName = "Heard"),
+                song("new1", artistId = "UC_a2_00000002", artistName = "Alpha"),
+                song("new2", artistId = "UC_a3_00000003", artistName = "Beta"),
+                song("new3", artistId = "UC_a4_00000004", artistName = "Gamma"),
+                song("new4", artistId = "UC_a5_00000005", artistName = "Delta")
+            ),
+            excludedTrackIds = setOf("heard"),
+            allowExplicit = true
+        )
+        assertNotNull(discover)
+        assertEquals("home_daily_discover", discover!!.id)
+        assertEquals("banner_cards", discover.type)
+        val discoverTrack = discover.items.single()
+        assertEquals("Daily Discover", discover.title)
+        assertEquals(discover.title, discoverTrack.title)
+        assertEquals("Alpha, Beta, Gamma", discoverTrack.artist)
+        assertEquals(listOf("new1", "new2", "new3", "new4"), discoverTrack.previewTracks?.map { it.id })
+    }
+
+    @Test
+    fun podcastShowsShelfMergesSavedAndVisitedShowsWithoutDuplicates() {
+        val saved = listOf(
+            PodcastEntity("MPSP_saved", "Saved Tech Show", "Tech Network", artworkUrl = "https://img/saved.jpg", savedAt = 100L),
+            PodcastEntity("MPSP_both", "Both Show", "Host", artworkUrl = "https://img/both.jpg", savedAt = 150L)
+        )
+        val visited = listOf(
+            RecentCollectionEntity(
+                id = "MPSP_both",
+                type = "podcast",
+                title = "Both Show",
+                subtitle = "Updated Host",
+                artworkUrl = "https://img/both_v.jpg",
+                previewTracksJson = "json_both",
+                lastVisitedAt = 500L
+            ),
+            RecentCollectionEntity("MPSP_recent", "podcast", "Visited Show", "Host R", "https://img/recent.jpg", lastVisitedAt = 300L),
+            RecentCollectionEntity("PL_music", "playlist", "Playlist", "Curator", lastVisitedAt = 900L)
+        )
+        val decoder: (String) -> List<Track> = { json ->
+            if (json == "json_both") {
+                listOf(
+                    song(id = "ep1", title = "Episode 1", artistName = "Host", type = "podcast_episode", explicit = false),
+                    song(id = "ep2", title = "Explicit Ep", artistName = "Host", type = "podcast_episode", explicit = true)
+                )
+            } else emptyList()
+        }
+
+        val shelf = TasteProfileScorer.buildPodcastShowsShelf(
+            savedPodcasts = saved,
+            recentCollections = visited,
+            decodePreviewTracks = decoder,
+            allowExplicit = false
+        )
+        assertNotNull(shelf)
+        assertEquals("local_podcast_shows", shelf!!.id)
+        assertEquals("Saved and recent podcasts", shelf.title)
+        assertEquals("collection_cards", shelf.type)
+        assertEquals(listOf("MPSP_both", "MPSP_recent", "MPSP_saved"), shelf.items.map { it.id })
+        assertTrue(shelf.items.all { it.trackType == "podcast" })
+        val firstShow = shelf.items.first()
+        assertEquals("Updated Host", firstShow.artist)
+        assertEquals(listOf("ep1"), firstShow.previewTracks?.map { it.id })
+        assertEquals("MPSP_both", firstShow.previewTracks?.single()?.albumId)
+        assertEquals("Both Show", firstShow.previewTracks?.single()?.album)
+    }
+
+    @Test
+    fun artistDiscoveryRotatesShelvesAndKeepsSongsAndVideosBehindContainers() {
+        val albums = BrowseShelf(
+            "alb",
+            "Albums",
+            items = listOf(
+                song("a_visited", type = "album"),
+                song("a1", type = "album"),
+                song("a2", type = "album"),
+                song("a3", type = "album")
+            )
+        )
+        val singles = BrowseShelf(
+            "sng",
+            "Singles & EPs",
+            items = listOf(song("s1", type = "album"), song("s2", type = "album"), song("s3", type = "album"))
+        )
+        val topSongs = BrowseShelf(
+            "songs",
+            "Songs",
+            items = listOf(song("t1"), song("t2"), song("t3"))
+        )
+        val videos = BrowseShelf(
+            "vids",
+            "Videos",
+            items = listOf(song("v1", type = "video"), song("v2", type = "video"), song("v3", type = "video"))
+        )
+
+        val richProfile = ArtistDetails("Artist R", "", "", shelves = listOf(topSongs, videos, albums, singles))
+        val rot0 = TasteProfileScorer.selectArtistDiscoveryShelf(
+            "UC_rot000001",
+            "Artist R",
+            richProfile,
+            rotationSeed = 0,
+            excludedItemIds = setOf("a_visited")
+        )
+        assertEquals("Albums", rot0!!.headerSubtitle)
+        assertEquals("carousel", rot0.type)
+        assertEquals(listOf("a1", "a2", "a3"), rot0.items.map { it.id })
+
+        val rot1 = TasteProfileScorer.selectArtistDiscoveryShelf(
+            "UC_rot000001",
+            "Artist R",
+            richProfile,
+            rotationSeed = 1
+        )
+        assertEquals("Singles & EPs", rot1!!.headerSubtitle)
+        assertEquals(listOf("s1", "s2", "s3"), rot1.items.map { it.id })
+
+        val trackVideoProfile = ArtistDetails("Artist TV", "", "", shelves = listOf(topSongs, videos))
+        val fallbackSongs = TasteProfileScorer.selectArtistDiscoveryShelf(
+            "UC_tv0000001",
+            "Artist TV",
+            trackVideoProfile,
+            rotationSeed = 0
+        )
+        assertEquals("Songs", fallbackSongs!!.headerSubtitle)
+        assertEquals("carousel", fallbackSongs.type)
+
+        val fallbackVideos = TasteProfileScorer.selectArtistDiscoveryShelf(
+            "UC_tv0000001",
+            "Artist TV",
+            trackVideoProfile,
+            rotationSeed = 1
+        )
+        assertEquals("Videos", fallbackVideos!!.headerSubtitle)
+        assertEquals("carousel", fallbackVideos.type)
     }
 }

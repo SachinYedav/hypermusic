@@ -1,5 +1,11 @@
 package com.hypermusic.core.data.repository
 
+import androidx.room.withTransaction
+import com.hypermusic.core.data.local.AppDatabase
+import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
+import com.hypermusic.core.data.mapper.metadataTypeHint
+import kotlinx.coroutines.flow.combine
+import com.hypermusic.core.data.local.entity.PlaylistWithTracks
 import com.hypermusic.core.data.local.dao.HistoryDao
 import com.hypermusic.core.data.local.dao.TrackDao
 import com.hypermusic.core.data.local.entity.HistoryEntity
@@ -13,6 +19,7 @@ import com.hypermusic.core.data.mapper.toEntity
 import com.hypermusic.core.data.mapper.toDomain
 
 class LocalMediaRepository(
+    private val db: AppDatabase,
     private val trackDao: TrackDao,
     private val historyDao: HistoryDao,
     private val playlistDao: com.hypermusic.core.data.local.dao.PlaylistDao,
@@ -30,12 +37,13 @@ class LocalMediaRepository(
         title: String,
         subtitle: String?,
         artworkUrl: String?,
-        previewTracks: List<Track> = emptyList()
+        previewTracks: List<Track> = emptyList(),
+        incrementVisitCount: Boolean = true
     ) {
         val dao = recentCollectionDao ?: return
         try {
             val existing = dao.getById(id)
-            val count = (existing?.visitCount ?: 0) + 1
+            val count = if (incrementVisitCount) (existing?.visitCount ?: 0) + 1 else (existing?.visitCount ?: 0)
             val json = if (previewTracks.isNotEmpty()) {
                 serializePreviewTracks(previewTracks)
             } else {
@@ -107,7 +115,7 @@ class LocalMediaRepository(
 
     suspend fun saveTrack(track: Track) {
         if (track.isDeviceOrigin()) return
-        trackDao.saveMetadata(track.toEntity())
+        trackDao.saveMetadata(track.toEntity(), track.metadataTypeHint())
     }
 
     suspend fun setLiked(track: Track, liked: Boolean) {
@@ -116,7 +124,7 @@ class LocalMediaRepository(
             trackDao.updateLikedStatus(track.id, false)
             return
         }
-        trackDao.setLiked(track.toEntity(), liked)
+        trackDao.setLiked(track.toEntity(), liked, track.metadataTypeHint())
     }
 
 
@@ -175,7 +183,7 @@ class LocalMediaRepository(
     suspend fun addTrackToPlaylist(playlistId: String, track: Track, position: Int) {
         if (track.isDeviceOrigin()) return
         saveTrack(track)
-        playlistDao.insertPlaylistTrackCrossRef(
+        playlistDao.replaceTrack(
             com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef(
                 playlistId = playlistId,
                 trackId = track.id,
@@ -188,20 +196,11 @@ class LocalMediaRepository(
         }
     }
 
-    suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+    suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>, preserveOccurrences: Boolean = false) {
         val catalogTracks = tracks.filter { !it.isDeviceOrigin() }
         if (catalogTracks.isEmpty()) return
         catalogTracks.forEach { saveTrack(it) }
-        val maxPos = playlistDao.getMaxPosition(playlistId)
-        val startPos = maxPos + 1
-        val crossRefs = catalogTracks.mapIndexed { index, track ->
-            com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef(
-                playlistId = playlistId,
-                trackId = track.id,
-                position = startPos + index
-            )
-        }
-        playlistDao.insertPlaylistTrackCrossRefs(crossRefs)
+        playlistDao.appendTracks(playlistId, catalogTracks.map { it.id }, preserveOccurrences)
         val playlist = playlistDao.getPlaylistById(playlistId)
         if (playlist != null && playlist.artworkUrl == null) {
             val firstArtwork = catalogTracks.firstOrNull { it.artwork != null }?.artwork
@@ -212,18 +211,13 @@ class LocalMediaRepository(
     }
 
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        playlistDao.deletePlaylistTrackCrossRef(
-            com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef(
-                playlistId = playlistId,
-                trackId = trackId,
-                position = 0
-            )
-        )
+        playlistDao.deleteTrack(playlistId, trackId)
     }
 
-    fun getPlaylistWithTracks(playlistId: String): Flow<com.hypermusic.core.data.local.entity.PlaylistWithTracks?> {
-        return playlistDao.getPlaylistWithTracks(playlistId)
-    }
+    fun getPlaylistWithTracks(playlistId: String): Flow<PlaylistWithTracks?> =
+        combine(playlistDao.observePlaylist(playlistId), playlistDao.observeTracks(playlistId)) { playlist, tracks ->
+            playlist?.let { PlaylistWithTracks(it, tracks) }
+        }
 
     fun getAllAlbums(): Flow<List<com.hypermusic.core.data.local.entity.AlbumEntity>> {
         return albumDao.getAllAlbums()
@@ -240,7 +234,7 @@ class LocalMediaRepository(
     }
 
     fun isPlaylistSaved(playlistId: String): Flow<Boolean> {
-        return playlistDao.getPlaylistWithTracks(playlistId).map { it != null }
+        return playlistDao.observePlaylist(playlistId).map { it != null }
     }
 
     suspend fun saveAlbum(album: com.hypermusic.core.data.local.entity.AlbumEntity) {
@@ -304,12 +298,36 @@ class LocalMediaRepository(
         return podcastDao.isPodcastSaved(podcastId)
     }
 
-    fun getAllSavedEpisodes(): Flow<List<com.hypermusic.core.data.local.entity.SavedEpisodeEntity>> {
+    fun getAllSavedEpisodes(): Flow<List<SavedEpisodeEntity>> {
         return podcastDao.getAllSavedEpisodes()
     }
 
-    suspend fun saveEpisodeForLater(episode: com.hypermusic.core.data.local.entity.SavedEpisodeEntity) {
-        podcastDao.insertSavedEpisode(episode)
+    fun getSavedEpisodeTracks(): Flow<List<Track>> =
+        podcastDao.getSavedEpisodesWithTracks().map { episodes -> episodes.map { it.toDomain() } }
+
+    suspend fun saveEpisodeForLater(track: Track, showId: String? = null, showTitle: String? = null) {
+        if (track.isDeviceOrigin()) return
+        val episode = track.copy(
+            trackType = "podcast_episode",
+            albumId = showId ?: track.albumId,
+            album = showTitle ?: track.album
+        )
+        db.withTransaction {
+            saveTrack(episode)
+            podcastDao.insertSavedEpisode(
+                SavedEpisodeEntity(
+                    episodeId = episode.id,
+                    showId = episode.albumId,
+                    showTitle = episode.album,
+                    title = episode.title,
+                    author = episode.artist,
+                    artworkUrl = episode.artwork,
+                    duration = episode.duration ?: 0L,
+                    description = episode.description,
+                    releaseDate = episode.releaseDate
+                )
+            )
+        }
     }
 
     suspend fun unsaveEpisodeForLater(episodeId: String) {

@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.hypermusic.core.model.CollectionContinuationData
+import com.hypermusic.core.model.CollectionDetails
 import com.hypermusic.core.model.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -64,6 +67,10 @@ class CollectionViewModel(
 
     private val _isSaved = MutableStateFlow(false)
     val isSaved: StateFlow<Boolean> = _isSaved.asStateFlow()
+
+    private val _paging = MutableStateFlow(CollectionPagingState())
+    internal val paging = _paging.asStateFlow()
+    private var continuationJob: Job? = null
 
     val savedEpisodeIds: StateFlow<Set<String>> = if (collectionType == "podcast") {
         repository.getAllSavedEpisodes()
@@ -154,17 +161,9 @@ class CollectionViewModel(
                     repository.unsaveEpisodeForLater(track.id)
                 } else {
                     repository.saveEpisodeForLater(
-                        com.hypermusic.core.data.local.entity.SavedEpisodeEntity(
-                            episodeId = track.id,
-                            showId = collectionId,
-                            showTitle = showTitle ?: (uiState.value as? CollectionUiState.Success)?.details?.title,
-                            title = track.title,
-                            author = track.artist,
-                            artworkUrl = track.artwork,
-                            duration = track.duration ?: 0L,
-                            description = track.description,
-                            releaseDate = track.releaseDate
-                        )
+                        track,
+                        showId = collectionId,
+                        showTitle = showTitle ?: (uiState.value as? CollectionUiState.Success)?.details?.title
                     )
                 }
             }
@@ -172,6 +171,8 @@ class CollectionViewModel(
     }
 
     fun loadCollection() {
+        _paging.value = CollectionPagingState()
+        continuationJob?.cancel()
         val retainedDetails = _uiState.value.details ?: initialOptimisticDetails
         _uiState.value = CollectionUiState.Loading(retainedDetails)
         viewModelScope.launch {
@@ -214,12 +215,14 @@ class CollectionViewModel(
                             subtitle = localPlaylist.playlist.description ?: "",
                             artworkUrl = localArtwork,
                             year = null,
+                            isLocal = localPlaylist.playlist.isLocal,
                             tracks = localPlaylist.tracks.map { trackRef ->
                                 trackRef.toDomain()
                             }
                         )
                         _uiState.value = CollectionUiState.Success(details)
                         recordVisitIfValid(details)
+                        if (localPlaylist.playlist.isLocal) return@launch
                     }
                 }
             } catch (e: Exception) {
@@ -261,6 +264,38 @@ class CollectionViewModel(
         }
     }
 
+    fun loadMore(retry: Boolean = false) {
+        val details = (_uiState.value as? CollectionUiState.Success)?.details ?: return
+        val token = details.continuationToken ?: return
+        val request = _paging.value.request(token, retry) ?: return
+        _paging.value = request
+        continuationJob = viewModelScope.launch {
+            try {
+                val result = musicService.getCollectionContinuation(
+                    type = collectionType,
+                    continuationToken = token,
+                    title = details.title,
+                    subtitle = details.subtitle,
+                    artistId = details.artistId,
+                    artworkUrl = details.artworkUrl,
+                    collectionId = collectionId,
+                    creatorIsUserProfile = details.creatorIsUserProfile
+                )
+                val latest = (_uiState.value as? CollectionUiState.Success)?.details ?: return@launch
+                if (_paging.value !== request || latest.continuationToken != token) return@launch
+                val completed = request.complete(success = result.isSuccess)
+                result.onSuccess { page ->
+                    _uiState.value = CollectionUiState.Success(
+                        completed.merge(latest, page, preserveOccurrences = collectionType == "playlist")
+                    )
+                }
+                _paging.value = completed
+            } finally {
+                if (_paging.value === request) _paging.value = request.copy(loadingCursor = null)
+            }
+        }
+    }
+
     private fun recordVisitIfValid(details: com.hypermusic.core.model.CollectionDetails) {
         if (details.title.isNotBlank()) {
             viewModelScope.launch {
@@ -274,5 +309,38 @@ class CollectionViewModel(
                 )
             }
         }
+    }
+}
+
+internal data class CollectionPagingState(
+    val loadingCursor: String? = null,
+    val failedCursor: String? = null,
+    val appliedCursors: Set<String> = emptySet()
+) {
+    fun request(cursor: String, retry: Boolean = false): CollectionPagingState? {
+        if (loadingCursor != null || cursor in appliedCursors || (!retry && cursor == failedCursor)) return null
+        return copy(loadingCursor = cursor, failedCursor = null)
+    }
+
+    fun complete(success: Boolean): CollectionPagingState {
+        val cursor = requireNotNull(loadingCursor)
+        return copy(
+            loadingCursor = null,
+            failedCursor = cursor.takeUnless { success },
+            appliedCursors = if (success) appliedCursors + cursor else appliedCursors
+        )
+    }
+
+    fun merge(details: CollectionDetails, page: CollectionContinuationData, preserveOccurrences: Boolean): CollectionDetails {
+        val tracks = if (preserveOccurrences) page.tracks else {
+            val existing = details.tracks.mapTo(mutableSetOf()) { it.id }
+            page.tracks.filter { existing.add(it.id) }
+        }
+        val shelves = details.shelves.mapTo(mutableSetOf()) { it.id }
+        return details.copy(
+            tracks = details.tracks + tracks,
+            shelves = details.shelves + page.shelves.filter { shelves.add(it.id) },
+            continuationToken = page.continuationToken?.takeUnless { it in appliedCursors }
+        )
     }
 }

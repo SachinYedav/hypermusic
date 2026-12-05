@@ -3,6 +3,9 @@ package com.hypermusic.feature.home
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.FilterChip
 import com.hypermusic.core.model.Track
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +22,23 @@ class HomeFeedReducerTest {
         title = "More like Song",
         items = listOf(Track("t2", title = "Song 2", artist = "Artist 2"))
     )
+    private val jumpBackIn = localShelf.copy(id = "local_jump_back_in")
+    private val libraryBanners = localShelf.copy(id = "local_library_banners")
+    private val keepListening = localShelf.copy(id = "local_keep_listening")
+    private val shows = localShelf.copy(id = "local_podcast_shows")
+    private val mixes = discoveryShelf.copy(id = "home_mixed_for_you")
+    private val discover = discoveryShelf.copy(id = "home_daily_discover")
+    private val primaryArtist = discoveryShelf.copy(id = "home_seed_artist_primary:a1")
+    private val secondaryArtist = discoveryShelf.copy(id = "home_seed_artist_secondary:a2")
+    private val favoriteArtists = localShelf.copy(id = "local_favorite_artists")
+
+    private fun remoteShelves(count: Int) = (1..count).map { localShelf.copy(id = "remote_$it") }
+
+    private fun merged(
+        state: HomeUiState.Success,
+        local: List<BrowseShelf>,
+        discovery: List<BrowseShelf> = emptyList()
+    ) = HomeViewModel.reducePersonalizedState(state, null, null, local, discovery) as HomeUiState.Success
 
     @Test
     fun offlineErrorRecoversIntoSuccessAndPreservesCachedBackdropUrl() {
@@ -93,25 +113,132 @@ class HomeFeedReducerTest {
     }
 
     @Test
-    fun personalizedPlacementUsesDistinctRemoteShelvesAcrossPages() {
-        val remote = (1..5).map { localShelf.copy(id = "remote_$it") }
-        val jumpBackIn = localShelf.copy(id = "local_jump_back_in")
-        val keepListening = localShelf.copy(id = "local_keep_listening")
-        fun visible(rows: List<BrowseShelf>, exhausted: Boolean): List<String> {
-            val state = HomeUiState.Success(remoteShelves = rows, chips = emptyList(), isExhausted = exhausted)
-            val result = HomeViewModel.reducePersonalizedState(
-                state, null, null, listOf(localShelf, jumpBackIn, keepListening), listOf(discoveryShelf)
-            ) as HomeUiState.Success
-            return result.shelves.map { it.id }
-        }
+    fun shortPagesShowRemainingPersonalizedShelvesAndNewRemoteShelvesFillIn() {
+        val remote = remoteShelves(7)
+        val firstPage = HomeUiState.Success(remoteShelves = remote.take(1), chips = emptyList(), continuationToken = "page2")
+        val local = listOf(localShelf, jumpBackIn, libraryBanners, keepListening)
+        val discovery = listOf(discover)
+        val firstVisible = listOf(localShelf, remote.first(), discover, libraryBanners, jumpBackIn, keepListening)
+        assertEquals(firstVisible, merged(firstPage, local, discovery).shelves)
 
-        assertEquals(listOf(localShelf.id, "remote_1", "remote_2", jumpBackIn.id), visible(remote.take(2), false))
-        val expected = listOf(localShelf.id, "remote_1", "remote_2", jumpBackIn.id,
-            "remote_3", "remote_4", discoveryShelf.id, "remote_5", keepListening.id)
-        for (split in listOf(2, 3)) {
-            val first = remote.take(split)
-            val combined = HomeViewModel.appendShelves(first, listOf(first.last()) + remote.drop(split))
-            assertEquals(expected, visible(combined, true))
+        val nextPage = firstPage.copy(remoteShelves = HomeViewModel.appendShelves(firstPage.remoteShelves, remote))
+        assertEquals(
+            listOf(localShelf, remote[0], discover, remote[1], libraryBanners, remote[2],
+                jumpBackIn, remote[3], keepListening, remote[4], remote[5], remote[6]),
+            merged(nextPage, local, discovery).shelves
+        )
+
+        val noRemoteYet = HomeUiState.Success(remoteShelves = emptyList(), chips = emptyList(), continuationToken = "page2")
+        assertEquals(listOf(localShelf, discover, libraryBanners, jumpBackIn, keepListening), merged(noRemoteYet, local, discovery).shelves)
+    }
+
+    @Test
+    fun defaultHomeAlternatesInPriorityOrderThenShowsRemainingRemoteShelves() {
+        val remote = remoteShelves(17)
+        val state = HomeUiState.Success(remoteShelves = remote, chips = emptyList(), continuationToken = "page2")
+        val local = listOf(favoriteArtists, localShelf, shows, keepListening, libraryBanners, jumpBackIn)
+        val discovery = listOf(discover, secondaryArtist, mixes, discoveryShelf, primaryArtist)
+
+        val expected = listOf(
+            localShelf, remote[0], discover, remote[1], discoveryShelf, remote[2], primaryArtist,
+            remote[3], mixes, remote[4], secondaryArtist, remote[5], libraryBanners, remote[6],
+            jumpBackIn, remote[7], favoriteArtists, remote[8], keepListening, remote[9], shows, remote[10]
+        ) + remote.drop(11)
+        assertEquals(expected, merged(state, local, discovery).shelves)
+        assertEquals(
+            expected,
+            merged(state.copy(continuationToken = null, isExhausted = true), local, discovery).shelves
+        )
+    }
+
+    @Test
+    fun missingPersonalizedShelvesLeaveNoGapsBeforeRemoteShelves() {
+        val remote = remoteShelves(2)
+        val state = HomeUiState.Success(remoteShelves = remote, chips = emptyList(), continuationToken = "next")
+        assertEquals(remote, merged(state, emptyList()).shelves)
+        assertEquals(listOf(discover) + remote, merged(state, emptyList(), listOf(discover)).shelves)
+    }
+
+    @Test
+    fun continuationFailureAndRetryKeepPreviouslyVisibleShelvesInPlace() {
+        val remote = remoteShelves(7)
+        val local = listOf(localShelf, libraryBanners, shows, favoriteArtists)
+        val discovery = listOf(primaryArtist, discoveryShelf, secondaryArtist, discover)
+        val current = HomeUiState.Success(remoteShelves = remote.take(3), chips = emptyList(), continuationToken = "retry")
+        val failed = current.copy(continuationError = true, continuationFailedAfter = current.remoteShelves.size)
+        val firstVisible = listOf(localShelf, remote[0], discover, remote[1], discoveryShelf, remote[2], primaryArtist)
+        val expected = firstVisible + listOf(secondaryArtist, libraryBanners, favoriteArtists, shows)
+        assertEquals(expected, merged(current, local, discovery).shelves)
+        val failedVisible = merged(failed, local, discovery)
+        assertEquals(expected, failedVisible.shelves)
+        assertEquals("retry", failedVisible.continuationToken)
+        assertTrue(failedVisible.continuationError)
+
+        val retrying = failed.copy(isLoadingMore = true, continuationError = false)
+        assertEquals(expected, merged(retrying, local, discovery).shelves)
+        val recovered = retrying.copy(remoteShelves = remote, continuationToken = "next", isLoadingMore = false)
+        assertEquals(expected + remote.drop(3), merged(recovered, local, discovery).shelves)
+        val recoveredAndExhausted = recovered.copy(continuationToken = null, isExhausted = true)
+        assertEquals(expected + remote.drop(3), merged(recoveredAndExhausted, local, discovery).shelves)
+    }
+
+    @Test
+    fun podcastShelvesAreIndependentAndKeepTheirRelativeOrderOnAnExhaustedFeed() {
+        val remote = remoteShelves(2)
+        val state = HomeUiState.Success(remoteShelves = remote, chips = emptyList())
+        for (podcast in listOf(shows, keepListening)) {
+            assertEquals(listOf(localShelf, remote[0], podcast, remote[1]), merged(state, listOf(localShelf, podcast)).shelves)
+        }
+        assertEquals(
+            listOf(localShelf, remote[0], keepListening, remote[1], shows),
+            merged(state, listOf(localShelf, keepListening, shows)).shelves
+        )
+    }
+
+    @Test
+    fun lateDiscoveryAndLocalItemUpdatesKeepRelativeOrderOnEachSide() {
+        val state = HomeUiState.Success(remoteShelves = remoteShelves(14), chips = emptyList())
+        val local = listOf(localShelf, jumpBackIn, libraryBanners, keepListening, shows, favoriteArtists)
+        val first = merged(state, local, listOf(secondaryArtist))
+        val updatedPlayAgain = localShelf.copy(items = discoveryShelf.items)
+        val updated = merged(first, listOf(updatedPlayAgain) + local.drop(1), listOf(primaryArtist, mixes, secondaryArtist, discover))
+        val remoteIds = state.remoteShelves.map { it.id }.toSet()
+        val existingPersonalizedIds = first.shelves.map { it.id }.filterNot { it in remoteIds }
+        val updatedIds = updated.shelves.map { it.id }
+
+        assertEquals(existingPersonalizedIds, updatedIds.filter { it in existingPersonalizedIds })
+        assertEquals(state.remoteShelves.map { it.id }, updatedIds.filter { it in remoteIds })
+        assertEquals(updatedPlayAgain, updated.shelves.first())
+    }
+
+    @Test
+    fun localChangesWaitForInFlightRefreshAndReselectOnlyTheLatestInputs() = runBlocking {
+        withTimeout(5_000) {
+            val work = HomeDiscoveryWork(this)
+            val networkStarted = CompletableDeferred<Unit>()
+            val finishNetwork = CompletableDeferred<Unit>()
+            val reselected = CompletableDeferred<Unit>()
+            val results = mutableListOf<String>()
+
+            work.submit(cacheOnly = false) { isCurrent ->
+                networkStarted.complete(Unit)
+                finishNetwork.await()
+                assertTrue(isCurrent())
+                results += "refresh"
+            }
+            networkStarted.await()
+            work.submit(cacheOnly = true) { results += "first like" }
+            work.submit(cacheOnly = true) { isCurrent ->
+                assertTrue(isCurrent())
+                results += "latest visit"
+                reselected.complete(Unit)
+            }
+
+            assertTrue(results.isEmpty())
+            finishNetwork.complete(Unit)
+            reselected.await()
+            assertEquals(listOf("refresh", "latest visit"), results)
         }
     }
+
 }

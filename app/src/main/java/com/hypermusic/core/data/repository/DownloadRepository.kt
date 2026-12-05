@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import android.os.Environment
@@ -38,13 +40,31 @@ import com.hypermusic.core.lyrics.LyricsDiskCache
 import java.io.File
 
 enum class DownloadState { VALID, MISSING, INCOMPLETE, UNAVAILABLE }
-data class AvailableDownload(val state: DownloadState, val file: File? = null)
+data class AvailableDownload(val state: DownloadState, val file: File? = null, val hasVideo: Boolean? = null) {
+    internal fun fileForVideo(inspect: (File) -> Boolean = ::inspectVideoTrack): File? =
+        file?.takeIf { hasVideo ?: inspect(it) }
+}
+
+private fun inspectVideoTrack(file: File): Boolean {
+    val extractor = android.media.MediaExtractor()
+    return try {
+        extractor.setDataSource(file.absolutePath)
+        val mimeTypes = (0 until extractor.trackCount).mapNotNull { index ->
+            extractor.getTrackFormat(index).getString(android.media.MediaFormat.KEY_MIME)
+        }
+        mimeTypes.any { it.startsWith("video/") } && mimeTypes.any { it.startsWith("audio/") }
+    } catch (_: Exception) {
+        false
+    } finally {
+        extractor.release()
+    }
+}
 
 class DownloadAvailability(private val tracks: TrackDao, private val downloads: DownloadDao) {
     suspend fun find(id: String): AvailableDownload {
         val record = downloads.getDownload(id) ?: return AvailableDownload(DownloadState.UNAVAILABLE)
         val path = tracks.getTrackById(id)?.localFilePath ?: return AvailableDownload(DownloadState.MISSING)
-        return inspect(File(path), record.sizeBytes, record.status == "COMPLETED")
+        return inspect(File(path), record.sizeBytes, record.status == "COMPLETED").copy(hasVideo = record.hasVideo)
     }
 
     companion object {
@@ -329,18 +349,24 @@ class DownloadRepository(
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun getAllDownloadedTracks(): Flow<List<Track>> {
-        return downloadDao.getAllDownloadedTracks().flatMapLatest { entities ->
+    private val downloadedTracksFlow = downloadDao.getAllDownloadedTracks()
+        .flatMapLatest { entities ->
             kotlinx.coroutines.flow.flow {
-                do {
-                    emit(entities.filter { availability.find(it.id).state == DownloadState.VALID }.map { entity ->
-                        entity.toDomain().copy(artwork = entity.localArtworkPath ?: entity.artworkUrl)
-                    })
+                while (true) {
+                    emit(
+                        entities.filter { availability.find(it.id).state == DownloadState.VALID }.map { entity ->
+                            entity.toDomain().copy(artwork = entity.localArtworkPath ?: entity.artworkUrl)
+                        }
+                    )
                     kotlinx.coroutines.delay(5_000)
-                } while (true)
+                }
             }
-        }.flowOn(Dispatchers.IO)
-    }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+        .shareIn(scope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+
+    fun getAllDownloadedTracks(): Flow<List<Track>> = downloadedTracksFlow
 
     suspend fun cleanOrphanTempFiles() = withContext(Dispatchers.IO) {
         try {

@@ -1,5 +1,6 @@
 package com.hypermusic.feature.player.components
 
+import com.hypermusic.core.model.canStartMusicMix
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import com.hypermusic.feature.ringtone.rememberCanEditRingtone
 @Composable
 fun PlayerMenuSheet(
     track: Track?,
+    onStartMix: (Track) -> Unit,
     onDismissRequest: () -> Unit,
     onOpenRelated: () -> Unit,
     onNavigateToEqualizer: () -> Unit,
@@ -128,6 +130,11 @@ fun PlayerMenuSheet(
                             label = "Related & Recommendations",
                             onClick = onOpenRelated
                         )
+                    }
+                    if (track != null && track.canStartMusicMix()) {
+                        item(key = "start_mix") {
+                            PlayerMenuItemRow(icon = AppIcons.Radio, label = "Start mix", onClick = { onStartMix(track) })
+                        }
                     }
                     if (isEpisode) {
                         item(key = "podcast_show") {

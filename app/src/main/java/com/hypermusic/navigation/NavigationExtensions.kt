@@ -26,9 +26,14 @@ fun NavController.navigateToRingtoneEditor(track: Track): Boolean {
     return true
 }
 
-fun NavController.navigateToArtist(artistId: String): Boolean {
+private fun NavController.navigateToProfileRoute(
+    routePrefix: String,
+    routePattern: String,
+    id: String
+): Boolean {
+    val destination = "$routePrefix/$id"
     val currentEntry = currentBackStackEntry ?: run {
-        navigate("artist/$artistId")
+        navigate(destination)
         return true
     }
 
@@ -39,13 +44,25 @@ fun NavController.navigateToArtist(artistId: String): Boolean {
     val currentRoute = currentEntry.destination.route
     val currentId = currentEntry.arguments?.getString("id")
 
-    if (currentRoute == "artist/{id}" && currentId == artistId) {
+    if (currentRoute == routePattern && currentId == id) {
         return false
     }
 
-    navigate("artist/$artistId")
+    navigate(destination)
     return true
 }
+
+fun NavController.navigateToArtist(artistId: String): Boolean =
+    navigateToProfileRoute("artist", "artist/{id}", artistId)
+
+fun NavController.navigateToUserProfile(profileId: String): Boolean =
+    navigateToProfileRoute("user_profile", "user_profile/{id}", profileId)
+
+internal fun artistRouteType(isUserProfile: Boolean): String =
+    if (isUserProfile) "user_profile" else "artist"
+
+internal fun NavController.navigateToArtistCredit(id: String, isUserProfile: Boolean): Boolean =
+    navigateToCollection(artistRouteType(isUserProfile), id.trim())
 
 fun NavController.navigateToCollection(
     type: String,
@@ -56,6 +73,9 @@ fun NavController.navigateToCollection(
 ): Boolean {
     if (type == "artist") {
         return navigateToArtist(id)
+    }
+    if (type == "user_profile") {
+        return navigateToUserProfile(id)
     }
 
     val currentEntry = currentBackStackEntry ?: run {

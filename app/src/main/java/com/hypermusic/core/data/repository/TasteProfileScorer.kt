@@ -3,12 +3,15 @@ package com.hypermusic.core.data.repository
 import com.hypermusic.core.data.local.dao.TrackSignalRow
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
+import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
 import com.hypermusic.core.data.mapper.toDomain
 import com.hypermusic.core.model.ArtistDetails
 import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PodcastProgressTracker
 import kotlin.math.min
@@ -51,7 +54,7 @@ object TasteProfileScorer {
 
     private val excludedMediaTypes = setOf(
         "podcast", "podcast_show", "podcast_episode", "episode",
-        "playlist", "album", "artist", "genre", "device_local"
+        "playlist", "album", "artist", "user_profile", "genre", "device_local"
     )
     private val trackSeedTypes = setOf(null, "song", "video")
     private val artistSeedAllowedTypes = setOf(null, "song", "video", "album", "playlist", "artist")
@@ -217,14 +220,13 @@ object TasteProfileScorer {
     }
 
     private fun collectTrackArtists(track: Track, fallbackArtistId: String?): List<Pair<String, String>> {
-        val structured = track.artists.orEmpty()
-            .filter { it.id.isNotBlank() }
-            .map { it.id to it.name }
+        val credits = track.artists.normalizedArtistCredits()
+        val structured = credits.filterNot { it.isUserProfile }.map { it.id to it.name }
         if (structured.isNotEmpty()) return structured
-        if (!fallbackArtistId.isNullOrBlank()) {
-            return listOf(fallbackArtistId to track.artist)
-        }
-        return emptyList()
+
+        val fallback = fallbackArtistId?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        return if (credits.any { it.id == fallback && it.isUserProfile }) emptyList()
+        else listOf(fallback to track.artist)
     }
 
     private fun recencyTier(timestampMs: Long, nowMs: Long): Double {
@@ -295,6 +297,12 @@ object TasteProfileScorer {
         return null
     }
 
+    private data class ArtistTier(
+        val matches: (List<Track>) -> Boolean,
+        val fallbackLabel: String,
+        val maxItems: Int
+    )
+
     fun selectArtistDiscoveryShelf(
         artistId: String,
         artistTitle: String,
@@ -302,17 +310,21 @@ object TasteProfileScorer {
         allowExplicit: Boolean = true,
         preferPlaylists: Boolean = false,
         shelfIdPrefix: String = "home_seed_artist",
-        fallbackAvatarUrl: String? = null
+        fallbackAvatarUrl: String? = null,
+        rotationSeed: Int = 0,
+        excludedItemIds: Set<String> = emptySet()
     ): BrowseShelf? {
         val artistName = profile.title.ifBlank { artistTitle }.ifBlank { "this artist" }
         val filteredShelves = profile.shelves.mapNotNull { shelf ->
             if (shelf.type == "artist_bio" || shelf.items.isEmpty()) return@mapNotNull null
-            val validItems = filterMusicItems(
+            val musicItems = filterMusicItems(
                 items = shelf.items,
                 excludedId = artistId,
                 allowExplicit = allowExplicit
             )
-            if (validItems.isEmpty()) null else shelf to validItems
+            if (musicItems.isEmpty()) return@mapNotNull null
+            val validItems = softExcludeRecent(musicItems, excludedItemIds, minRemaining = 3)
+            shelf to validItems
         }
 
         val candidates = filteredShelves.filter { (_, items) -> items.size >= 3 }
@@ -336,53 +348,66 @@ object TasteProfileScorer {
             headerSubtitle = cleanArtistShelfSubtitle(rawTitle, fallbackLabel, artistName)
         )
 
-        val releasesTier: Pair<(List<Track>) -> Boolean, (BrowseShelf, List<Track>) -> BrowseShelf> =
-            { items: List<Track> -> hasMajority(items) { it.trackType == "album" } } to { shelf, items ->
-                buildArtistShelf(shelf.title, "Releases", items.take(10), shelf.moreEndpoint)
-            }
+        val positiveSeed = rotationSeed and 0x7fffffff
 
-        val playlistsTier: Pair<(List<Track>) -> Boolean, (BrowseShelf, List<Track>) -> BrowseShelf> =
-            { items: List<Track> -> hasMajority(items) { it.trackType == "playlist" } } to { shelf, items ->
-                buildArtistShelf(shelf.title, "Playlists", items.take(10), shelf.moreEndpoint)
-            }
-
-        val songsTier: Pair<(List<Track>) -> Boolean, (BrowseShelf, List<Track>) -> BrowseShelf> =
-            { items: List<Track> -> hasMajority(items) { it.trackType == "song" || it.trackType == null } } to { shelf, items ->
-                buildArtistShelf(shelf.title, "Top songs", items.take(12), shelf.moreEndpoint)
-            }
-
-        val videosTier: Pair<(List<Track>) -> Boolean, (BrowseShelf, List<Track>) -> BrowseShelf> =
-            { items: List<Track> -> hasMajority(items) { it.trackType == "video" } } to { shelf, items ->
-                buildArtistShelf(shelf.title, "Videos", items.take(10), shelf.moreEndpoint)
-            }
-
-        val tiers = if (preferPlaylists) {
-            listOf(playlistsTier, releasesTier, songsTier, videosTier)
-        } else {
-            listOf(releasesTier, playlistsTier, songsTier, videosTier)
+        fun pickFromTier(tier: ArtistTier): BrowseShelf? {
+            val matching = candidates.filter { (_, items) -> tier.matches(items) }
+            if (matching.isEmpty()) return null
+            val chosen = matching[positiveSeed % matching.size]
+            return buildArtistShelf(
+                chosen.first.title,
+                tier.fallbackLabel,
+                chosen.second.take(tier.maxItems),
+                chosen.first.moreEndpoint
+            )
         }
 
-        for ((predicate, builder) in tiers) {
-            val match = candidates.firstOrNull { (_, items) -> predicate(items) }
-            if (match != null) return builder(match.first, match.second)
+        val releasesTier = ArtistTier(
+            matches = { items -> hasMajority(items) { it.trackType == "album" } },
+            fallbackLabel = "Releases",
+            maxItems = 10
+        )
+        val playlistsTier = ArtistTier(
+            matches = { items -> hasMajority(items) { it.trackType == "playlist" } },
+            fallbackLabel = "Playlists",
+            maxItems = 10
+        )
+        val songsTier = ArtistTier(
+            matches = { items -> hasMajority(items) { it.trackType == "song" || it.trackType == null } },
+            fallbackLabel = "Top songs",
+            maxItems = 12
+        )
+        val videosTier = ArtistTier(
+            matches = { items -> hasMajority(items) { it.trackType == "video" } },
+            fallbackLabel = "Videos",
+            maxItems = 10
+        )
+
+        val preferredTiers = if (preferPlaylists) listOf(playlistsTier, releasesTier) else listOf(releasesTier, playlistsTier)
+        for (tier in preferredTiers) {
+            pickFromTier(tier)?.let { return it }
         }
 
-        if (preferPlaylists) {
-            val combinedPlaylists = filteredShelves
-                .filter { (_, items) -> hasMajority(items) { it.trackType == "playlist" } }
+        fun combineByType(trackType: String, fallbackLabel: String): BrowseShelf? {
+            val combined = filteredShelves
+                .filter { (_, items) -> hasMajority(items) { it.trackType == trackType } }
                 .flatMap { it.second }
                 .distinctBy { it.id }
-            if (combinedPlaylists.size >= 3) {
-                return buildArtistShelf("", "Playlists", combinedPlaylists.take(10))
-            }
+            return if (combined.size >= 3) buildArtistShelf("", fallbackLabel, combined.take(10)) else null
         }
 
-        val combinedAlbums = filteredShelves
-            .filter { (_, items) -> hasMajority(items) { it.trackType == "album" } }
-            .flatMap { it.second }
-            .distinctBy { it.id }
-        if (combinedAlbums.size >= 3) {
-            return buildArtistShelf("", "Releases", combinedAlbums.take(10))
+        val combinedTypes = if (preferPlaylists) {
+            listOf("playlist" to "Playlists", "album" to "Releases")
+        } else {
+            listOf("album" to "Releases", "playlist" to "Playlists")
+        }
+        for ((type, label) in combinedTypes) {
+            combineByType(type, label)?.let { return it }
+        }
+
+        val fallbackTrackTiers = if ((positiveSeed and 1) != 0) listOf(videosTier, songsTier) else listOf(songsTier, videosTier)
+        for (tier in fallbackTrackTiers) {
+            pickFromTier(tier)?.let { return it }
         }
 
         val relatedArtists = candidates.firstOrNull { (_, items) ->
@@ -440,7 +465,7 @@ object TasteProfileScorer {
         if (tracks.isEmpty()) return null
         return BrowseShelf(
             id = "local_keep_listening",
-            title = "Keep listening",
+            title = "Resume episodes",
             type = "carousel",
             items = tracks
         )
@@ -534,5 +559,254 @@ object TasteProfileScorer {
 
         if (primary.size >= targetCount) return primary.take(targetCount)
         return (primary + overflow).take(targetCount)
+    }
+
+    /** Keeps one seed per known lead artist. */
+    fun pickMixSeeds(
+        trackSeeds: List<ScoredTrackSeed>,
+        limit: Int = 3
+    ): List<ScoredTrackSeed> {
+        if (limit <= 0) return emptyList()
+        val chosen = mutableListOf<ScoredTrackSeed>()
+        val usedArtists = mutableSetOf<String>()
+        for (seed in trackSeeds) {
+            if (!isMusicSeedCandidate(seed.track)) continue
+            val artistKey = leadArtistKey(seed.track)
+            if (artistKey != null && !usedArtists.add(artistKey)) continue
+            chosen.add(seed)
+            if (chosen.size >= limit) return chosen
+        }
+        return chosen
+    }
+
+    fun buildMixCardTrack(seed: Track, rawTracks: List<Track>, allowExplicit: Boolean = true): Track? {
+        val tracks = rawTracks.asSequence()
+            .filter { isMusicSeedCandidate(it) && it.id != seed.id && (allowExplicit || !it.isExplicitContent) }
+            .distinctBy { it.id }
+            .toList()
+        val diversified = applySoftArtistDiversity(tracks, maxPerArtist = 2, targetCount = 15)
+        if (diversified.size < 3) return null
+
+        val leadArtist = leadArtistDisplayName(seed)
+        val title = if (leadArtist.isNotBlank()) "$leadArtist & more" else "${seed.title} Mix"
+        val subtitle = if (seed.title.isNotBlank()) "Mix • Based on ${seed.title}" else "Mix"
+        return Track(
+            id = "home_mix:${seed.id}",
+            title = title,
+            artist = subtitle,
+            artwork = diversified.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork ?: seed.artwork,
+            trackType = "playlist",
+            radioEndpoint = RadioEndpoint.track(seed.id),
+            previewTracks = diversified
+        )
+    }
+
+    fun buildDailyDiscoverShelf(
+        candidateTracks: List<Track>,
+        excludedTrackIds: Set<String>,
+        allowExplicit: Boolean = true
+    ): BrowseShelf? {
+        val unseen = candidateTracks.asSequence()
+            .filter {
+                isMusicSeedCandidate(it) &&
+                    it.trackType in trackSeedTypes &&
+                    it.id !in excludedTrackIds &&
+                    (allowExplicit || !it.isExplicitContent)
+            }
+            .distinctBy { it.id }
+            .toList()
+        val curated = applySoftArtistDiversity(unseen, maxPerArtist = 1, targetCount = 15)
+        if (curated.size < 4) return null
+
+        val artistSummary = curated.asSequence()
+            .mapNotNull { leadArtistDisplayName(it).takeIf(String::isNotBlank) }
+            .distinct()
+            .take(3)
+            .toList()
+            .joinToString(", ")
+            .ifBlank { "Fresh picks for you" }
+
+        return BrowseShelf(
+            id = "home_daily_discover",
+            title = "Daily Discover",
+            type = "banner_cards",
+            items = listOf(
+                Track(
+                    id = "home_daily_discover",
+                    title = "Daily Discover",
+                    artist = artistSummary,
+                    artwork = curated.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork,
+                    trackType = "playlist",
+                    previewTracks = curated
+                )
+            )
+        )
+    }
+
+    fun buildJumpBackInShelf(
+        collections: List<RecentCollectionEntity>,
+        decodePreviewTracks: (String) -> List<Track>,
+        allowExplicit: Boolean = true
+    ): BrowseShelf? {
+        val cards = mutableListOf<Track>()
+        for (item in collections) {
+            if (item.type !in setOf("playlist", "album")) continue
+            val rawPreview = item.previewTracksJson?.let(decodePreviewTracks).orEmpty()
+            val preview = if (allowExplicit) rawPreview else rawPreview.filterNot { it.isExplicitContent }
+            if (preview.isEmpty()) continue
+            val subtitle = item.subtitle ?: if (item.type == "album") "Album" else "Playlist"
+            cards.add(
+                Track(
+                    id = item.id,
+                    title = item.title,
+                    artist = subtitle,
+                    artwork = item.artworkUrl ?: preview.firstOrNull()?.artwork,
+                    trackType = item.type,
+                    previewTracks = preview.take(3)
+                )
+            )
+        }
+        val items = cards.distinctBy { it.id }.take(6)
+        if (items.isEmpty()) return null
+        return BrowseShelf(
+            id = "local_jump_back_in",
+            title = "Recent albums & playlists",
+            type = "collection_cards",
+            items = items
+        )
+    }
+
+    fun buildLibraryBannerShelf(
+        likedTracks: List<Track>,
+        downloadedTracks: List<Track>,
+        savedEpisodes: List<Track> = emptyList(),
+        allowExplicit: Boolean = true
+    ): BrowseShelf? {
+        val visibleLiked = if (allowExplicit) likedTracks else likedTracks.filterNot { it.isExplicitContent }
+        val visibleDownloads = if (allowExplicit) downloadedTracks else downloadedTracks.filterNot { it.isExplicitContent }
+        val visibleSavedEpisodes = if (allowExplicit) savedEpisodes else savedEpisodes.filterNot { it.isExplicitContent }
+        val cards = buildList {
+            if (visibleLiked.isNotEmpty()) {
+                add(
+                    Track(
+                        id = "local_liked_songs",
+                        title = "Liked Songs",
+                        artist = "Favorites • ${countLabel(visibleLiked.size, "song")}",
+                        artwork = visibleLiked.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork,
+                        trackType = "playlist",
+                        previewTracks = visibleLiked.take(4)
+                    )
+                )
+            }
+            if (visibleDownloads.isNotEmpty()) {
+                add(
+                    Track(
+                        id = "local_downloads",
+                        title = "Downloads",
+                        artist = "Offline • ${countLabel(visibleDownloads.size, "track")}",
+                        artwork = visibleDownloads.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork,
+                        trackType = "playlist",
+                        previewTracks = visibleDownloads.take(4)
+                    )
+                )
+            }
+            if (visibleSavedEpisodes.isNotEmpty()) {
+                add(
+                    Track(
+                        id = "local_saved_episodes",
+                        title = "Episodes for later",
+                        artist = "Saved • ${countLabel(visibleSavedEpisodes.size, "episode")}",
+                        artwork = visibleSavedEpisodes.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork,
+                        trackType = "playlist",
+                        previewTracks = visibleSavedEpisodes.take(4)
+                    )
+                )
+            }
+        }
+        if (cards.isEmpty()) return null
+        return BrowseShelf(
+            id = "local_library_banners",
+            title = "From your library",
+            type = "banner_cards",
+            items = cards
+        )
+    }
+
+    /** Combines saved and recently visited podcast shows as preview cards without duplicating entries. */
+    fun buildPodcastShowsShelf(
+        savedPodcasts: List<PodcastEntity>,
+        recentCollections: List<RecentCollectionEntity>,
+        decodePreviewTracks: (String) -> List<Track> = { emptyList() },
+        allowExplicit: Boolean = true,
+        limit: Int = 10
+    ): BrowseShelf? {
+        if (limit <= 0) return null
+        val visitedShows = recentCollections
+            .filter { it.type in setOf("podcast", "podcast_show") && it.id.isNotBlank() }
+            .associateBy { it.id }
+        val savedShows = savedPodcasts
+            .filter { it.podcastId.isNotBlank() }
+            .associateBy { it.podcastId }
+
+        val shows = (visitedShows.keys + savedShows.keys)
+            .asSequence()
+            .mapNotNull { id ->
+                val visited = visitedShows[id]
+                val saved = savedShows[id]
+                val title = (visited?.title ?: saved?.title)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val subtitle = visited?.subtitle?.takeIf { it.isNotBlank() }
+                    ?: saved?.author?.takeIf { it.isNotBlank() }
+                    ?: "Podcast"
+                val artwork = visited?.artworkUrl?.takeIf { it.isNotBlank() }
+                    ?: saved?.artworkUrl?.takeIf { it.isNotBlank() }
+                val rawPreview = visited?.previewTracksJson?.let(decodePreviewTracks).orEmpty()
+                val preview = (if (allowExplicit) rawPreview else rawPreview.filterNot { it.isExplicitContent })
+                    .take(3)
+                    .map { ep ->
+                        ep.copy(
+                            album = ep.album?.takeIf { it.isNotBlank() } ?: title,
+                            albumId = ep.albumId?.takeIf { it.isNotBlank() } ?: id
+                        )
+                    }
+                val recency = maxOf(visited?.lastVisitedAt ?: 0L, saved?.savedAt ?: 0L)
+                recency to Track(
+                    id = id,
+                    title = title,
+                    artist = subtitle,
+                    artwork = artwork,
+                    trackType = "podcast",
+                    previewTracks = preview.ifEmpty { null }
+                )
+            }
+            .sortedWith(
+                compareByDescending<Pair<Long, Track>> { it.first }
+                    .thenBy { it.second.id }
+            )
+            .map { it.second }
+            .take(limit)
+            .toList()
+
+        if (shows.isEmpty()) return null
+        return BrowseShelf(
+            id = "local_podcast_shows",
+            title = "Saved and recent podcasts",
+            type = "collection_cards",
+            items = shows
+        )
+    }
+
+    private fun countLabel(count: Int, singular: String): String =
+        if (count == 1) "1 $singular" else "$count ${singular}s"
+
+    private fun leadArtistDisplayName(track: Track): String {
+        val structured = track.artists.normalizedArtistCredits().firstOrNull { !it.isUserProfile }?.name
+        val candidate = (structured ?: track.artist.substringBefore(",").substringBefore("&")).trim()
+        return candidate.takeUnless { it.equals("Unknown Artist", ignoreCase = true) }.orEmpty()
+    }
+
+    private fun leadArtistKey(track: Track): String? {
+        val id = track.artists.normalizedArtistCredits().firstOrNull { !it.isUserProfile }?.id
+        if (!id.isNullOrBlank()) return id
+        return leadArtistDisplayName(track).lowercase().takeIf { it.isNotBlank() }
     }
 }

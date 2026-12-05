@@ -54,6 +54,10 @@ data class CollectionDownloadUiState(
     val label: String? = null
 )
 
+private const val CONTINUATION_FOOTER_KEY = "collection_continuation"
+
+private fun collectionTrackKey(index: Int, track: Track): String = "${track.id}_$index"
+
 @Composable
 fun CollectionDetailsTemplate(
     collectionDetails: CollectionDetails?,
@@ -76,6 +80,10 @@ fun CollectionDetailsTemplate(
     onShelfTrackClick: ((Track) -> Unit)? = null,
     onShelfMoreClick: ((Track) -> Unit)? = null,
     onShelfPlayAll: ((List<Track>) -> Unit)? = null,
+    isLoadingMore: Boolean = false,
+    continuationFailed: Boolean = false,
+    onRetryContinuation: () -> Unit = {},
+    onLoadMore: (() -> Unit)? = null,
     itemContent: @Composable (index: Int, track: Track) -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -117,6 +125,21 @@ fun CollectionDetailsTemplate(
     }
 
     val displayFriendlyError = friendlyError ?: error?.let { com.hypermusic.core.utils.ErrorClassifier.classify(it) }
+
+    val continuationToken = collectionDetails?.continuationToken
+    val tracks = collectionDetails?.tracks.orEmpty()
+    val prefetchKeys = remember(tracks) {
+        (maxOf(0, tracks.size - 3) until tracks.size)
+            .mapTo(mutableSetOf(CONTINUATION_FOOTER_KEY)) { collectionTrackKey(it, tracks[it]) }
+    }
+    val canLoadMore = continuationToken != null && !isLoading && !isLoadingMore &&
+        !continuationFailed && onLoadMore != null
+    val nearTrackEnd by remember(listState, prefetchKeys) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key in prefetchKeys } }
+    }
+    LaunchedEffect(canLoadMore, nearTrackEnd, continuationToken) {
+        if (canLoadMore && nearTrackEnd) onLoadMore?.invoke()
+    }
 
     ScreenWrapper(disableSafeAreaTop = true) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -277,10 +300,35 @@ fun CollectionDetailsTemplate(
                     } else {
                         itemsIndexed(
                             items = collectionDetails.tracks,
-                            key = { index, track -> "${track.id}_$index" },
+                            key = ::collectionTrackKey,
                             contentType = { _, _ -> "track" }
                         ) { index, track ->
                             itemContent(index, track)
+                        }
+                    }
+
+                    if (continuationToken != null) {
+                        item(key = CONTINUATION_FOOTER_KEY, contentType = "continuation") {
+                            when {
+                                isLoadingMore -> Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                }
+                                continuationFailed -> Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Couldn't load more",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    TextButton(onClick = onRetryContinuation) { Text("Retry") }
+                                }
+                                else -> Spacer(Modifier.height(1.dp))
+                            }
                         }
                     }
 
@@ -301,6 +349,8 @@ fun CollectionDetailsTemplate(
                                             onNavigateToCollection?.invoke("podcast", track.id, track.title, track.artist, track.artwork)
                                         com.hypermusic.feature.shared.utils.MediaActionHandler.isArtist(track) ->
                                             onNavigateToCollection?.invoke("artist", track.id, track.title, null, track.artwork)
+                                        com.hypermusic.feature.shared.utils.MediaActionHandler.isUserProfile(track) ->
+                                            onNavigateToCollection?.invoke("user_profile", track.id, track.title, null, track.artwork)
                                         com.hypermusic.feature.shared.utils.MediaActionHandler.isPlaylist(track) ->
                                             onNavigateToCollection?.invoke("playlist", track.id, track.title, track.artist, track.artwork)
                                         com.hypermusic.feature.shared.utils.MediaActionHandler.isAlbum(track) ->
@@ -429,12 +479,9 @@ fun CollectionInfoSection(
             color = MaterialTheme.colorScheme.onBackground
         )
         val hasArtistInfo = !details.artists.isNullOrEmpty() || !details.artistId.isNullOrBlank()
-        Text(
-            text = "${details.subtitle} ${if (details.year != null) "• ${details.year}" else ""}",
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
             modifier = Modifier
-                .padding(top = 4.dp)
+                .padding(top = 6.dp)
                 .clip(ShapeXs)
                 .then(
                     if (onArtistClick != null && hasArtistInfo) {
@@ -445,8 +492,30 @@ fun CollectionInfoSection(
                             onArtistClick.invoke()
                         }
                     } else Modifier
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!details.creatorAvatarUrl.isNullOrBlank()) {
+                MediaArtwork(
+                    imageUrl = details.creatorAvatarUrl,
+                    contentDescription = details.subtitle,
+                    trackType = if (details.creatorIsUserProfile) "user_profile" else "artist",
+                    contentScale = ContentScale.Crop,
+                    quality = ArtworkQuality.THUMBNAIL,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
                 )
-        )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = "${details.subtitle}${if (!details.year.isNullOrBlank()) " • ${details.year}" else ""}",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
         Row(
             modifier = Modifier

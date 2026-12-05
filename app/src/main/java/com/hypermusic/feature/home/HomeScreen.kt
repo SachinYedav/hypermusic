@@ -1,5 +1,6 @@
 package com.hypermusic.feature.home
 
+import com.hypermusic.core.player.PlaybackSource
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -68,6 +69,8 @@ fun HomeScreen(
     onNavigateToCatalog: (String, String?, String?) -> Unit = { _, _, _ -> },
     onNavigateToCategory: (String, String) -> Unit = { _, _ -> },
     onNavigateToLikedSongs: () -> Unit = {},
+    onNavigateToDownloads: () -> Unit = {},
+    onNavigateToSavedEpisodes: () -> Unit = {},
     viewModel: HomeViewModel = koinViewModel(),
     playerRepository: PlayerRepository = koinInject(),
     actionSheetViewModel: ActionSheetViewModel = koinInject()
@@ -227,14 +230,42 @@ fun HomeScreen(
                                     onTrackClick = { track ->
                                         when {
                                             track.id == "local_liked_songs" -> onNavigateToLikedSongs()
+                                            track.id == "local_downloads" -> onNavigateToDownloads()
+                                            track.id == "local_saved_episodes" -> onNavigateToSavedEpisodes()
+                                            track.id == "home_daily_discover" -> {
+                                                val playable = MediaActionHandler.filterPlayableTracks(track.previewTracks.orEmpty())
+                                                if (playable.isNotEmpty()) {
+                                                    playerRepository.playTracks(
+                                                        playable,
+                                                        source = PlaybackSource(PlaybackSource.Kind.SHELF, track.title, track.id),
+                                                        requireOfflineWhenDisconnected = true
+                                                    )
+                                                }
+                                            }
                                             shelf.id == "local_keep_listening" -> playerRepository.playTrack(track)
                                             else -> MediaActionHandler.handleTrackClick(
                                                 track = track,
                                                 onNavigateToCollection = onNavigateToCollection,
                                                 playerRepository = playerRepository,
                                                 shelfItems = shelf.items,
+                                                shelfSource = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id),
                                                 onNavigateToCatalog = onNavigateToCatalog
                                             )
+                                        }
+                                    },
+                                    onBannerPlayClick = { item ->
+                                        when (item.id) {
+                                            "local_liked_songs", "local_downloads", "local_saved_episodes" -> viewModel.playLibraryCollection(item.id, playerRepository)
+                                            else -> {
+                                                val playable = MediaActionHandler.filterPlayableTracks(item.previewTracks.orEmpty())
+                                                if (playable.isNotEmpty()) {
+                                                    playerRepository.playTracks(
+                                                        playable,
+                                                        source = PlaybackSource(PlaybackSource.Kind.SHELF, item.title, item.id),
+                                                        requireOfflineWhenDisconnected = true
+                                                    )
+                                                }
+                                            }
                                         }
                                     },
                                     onMoreClick = { track ->
@@ -279,7 +310,7 @@ fun HomeScreen(
                                     onPlayAll = { tracks ->
                                         val playableTracks = MediaActionHandler.filterPlayableTracks(tracks)
                                         if (playableTracks.isNotEmpty()) {
-                                            playerRepository.playTracks(playableTracks)
+                                            playerRepository.playTracks(playableTracks, source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id))
                                         }
                                     }
                                 )

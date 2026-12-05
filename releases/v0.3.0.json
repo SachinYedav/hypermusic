@@ -1,0 +1,30 @@
+{
+  "channel": "stable",
+  "summary": "See what you're playing from, tune mixes as you listen, discover new music on Home, and switch between Audio and Video on supported tracks and episodes.",
+  "details": {
+    "features": [
+      "Redesigned queue. See what you're playing from and find the tracks you added ahead of recommendations. Save your queue to a playlist, keeping the order and any repeats. Files from your device and recommendations you haven't played or chosen are left out.",
+      "Start mix. Start a mix online from a song or music video, or from an artist, album or playlist that offers it. Mixes can keep playing with Autoplay off. When the queue offers filters, use them to tune what plays next.",
+      "Audio and Video. Switch between listening and watching when a supported video is available for the track or episode you're playing. To watch offline, HyperMusic needs a complete copy of the video. Audio-only items and files from your device stay in Audio mode.",
+      "Creator profiles. Tap a linked creator name to open their profile. Some playlists also show the creator's profile picture on their cards and pages.",
+      "Home mixes and Daily Discover. Find mixes based on what you listen to and explore recommended songs and videos in Daily Discover."
+    ],
+    "improvements": [
+      "Home shortcuts. Reopen recent albums and playlists, resume episodes, or browse saved and recent podcasts. Tap Play on a collection card to start listening, or press and hold for more options. The \"From your library\" shelf lets you open or play Liked Songs, Downloads and Episodes for later.",
+      "Collection playback. Play an album or playlist next, or add it to the end of the queue. You can do the same with episodes shown on a podcast page.",
+      "Long playlists and shows. More tracks and episodes appear as you scroll. You can play what's already on the page or tap Retry if more items fail to load.",
+      "Album and playlist menus. When available, add the tracks shown so far to a playlist you created, keeping their order and any repeats. Use the menu to open the artist or creator when linked.",
+      "Search spotlight. Play supported top results, start a mix when offered, or explore up to three items in the preview.",
+      "Player gestures. Double-tap the left or right side of the artwork in the full player to skip back or ahead 10 seconds. Shuffle and Repeat stay available for music in both Audio and Video.",
+      "Explicit labels. See explicit badges on marked tracks and episodes in more places, including Search, Library, the queue and the player.",
+      "Offline status. Playlists and podcast shows tell you when the tracks or episodes shown so far are available offline, even if there's more to load."
+    ],
+    "fixes": [
+      "Queue picks and restore. Choose a recommendation to keep it in your queue even if you turn Autoplay off. When your queue is restored, it follows your explicit content setting and remembers the Audio or Video choices you made for queued items.",
+      "Audio downloads. If you downloaded only the audio, you can still switch to Video online when a supported video is available.",
+      "Saved track and episode details. Saved items keep their creator credits and explicit labels. Saved music videos keep the Video option when supported.",
+      "Sharing and playlist editing. Share albums and playlists you've saved from the music catalog. The option to remove tracks appears on playlists you created.",
+      "Artist and creator links. Open an artist or creator from the player even when another profile is already open."
+    ]
+  }
+}

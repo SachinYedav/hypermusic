@@ -4,6 +4,7 @@ import com.hypermusic.core.extractor.common.ItemParsers
 import com.hypermusic.core.extractor.common.JsonUtils
 import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseShelf
+import com.hypermusic.core.extractor.models.CollectionContinuation
 import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.models.PlaylistDetails
 import com.hypermusic.core.utils.Logger
@@ -19,6 +20,8 @@ object PlaylistParser {
         var playlistTitle = "Unknown Playlist"
         var creator = "Unknown Creator"
         var creatorId: String? = null
+        var creatorAvatarUrl: String? = null
+        var creatorIsUserProfile = false
         var trackCount = ""
         var artworkUrl = ""
 
@@ -73,11 +76,17 @@ object PlaylistParser {
                     val firstRun = straplineRuns.optJSONObject(0)
                     creator = firstRun?.optString("text") ?: creator
 
-                    val browseId = firstRun?.optJSONObject("navigationEndpoint")
+                    val browseEp = firstRun?.optJSONObject("navigationEndpoint")
                         ?.optJSONObject("browseEndpoint")
-                        ?.optString("browseId")
+                    val browseId = browseEp?.optString("browseId")
                     if (!browseId.isNullOrEmpty()) {
                         creatorId = browseId
+                        val pType = browseEp.optJSONObject("browseEndpointContextSupportedConfigs")
+                            ?.optJSONObject("browseEndpointContextMusicConfig")
+                            ?.optString("pageType")
+                        if (pType == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
+                            creatorIsUserProfile = true
+                        }
                     }
                 } else {
                     // Fall back to subtitle runs for creator metadata.
@@ -85,12 +94,18 @@ object PlaylistParser {
                     if (subtitleRuns != null && subtitleRuns.length() > 0) {
                         for (i in 0 until subtitleRuns.length()) {
                             val run = subtitleRuns.optJSONObject(i) ?: continue
-                            val browseId = run.optJSONObject("navigationEndpoint")
+                            val browseEp = run.optJSONObject("navigationEndpoint")
                                 ?.optJSONObject("browseEndpoint")
-                                ?.optString("browseId")
+                            val browseId = browseEp?.optString("browseId")
                             if (!browseId.isNullOrEmpty()) {
                                 creator = run.optString("text")
                                 creatorId = browseId
+                                val pType = browseEp.optJSONObject("browseEndpointContextSupportedConfigs")
+                                    ?.optJSONObject("browseEndpointContextMusicConfig")
+                                    ?.optString("pageType")
+                                if (pType == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
+                                    creatorIsUserProfile = true
+                                }
                                 break
                             }
                         }
@@ -104,15 +119,43 @@ object PlaylistParser {
                     }
                 }
 
-                // Fall back to facepile text when the creator name is missing.
-                if (creator == "Unknown Creator" || creator == "Playlist" || creator == "") {
-                    val facepileText = header.optJSONObject("facepile")
-                        ?.optJSONObject("avatarStackViewModel")
-                        ?.optJSONObject("text")
-                        ?.optString("content")
-
-                    if (!facepileText.isNullOrEmpty()) {
-                        creator = facepileText
+                val facepileVm = header.optJSONObject("facepile")?.optJSONObject("avatarStackViewModel")
+                if (facepileVm != null) {
+                    if (creator == "Unknown Creator" || creator == "Playlist" || creator == "") {
+                        val facepileText = facepileVm.optJSONObject("text")?.optString("content")
+                        if (!facepileText.isNullOrEmpty()) {
+                            creator = facepileText
+                        }
+                    }
+                    if (creatorAvatarUrl == null) {
+                        val sources = facepileVm.optJSONArray("avatars")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("avatarViewModel")
+                            ?.optJSONObject("image")
+                            ?.optJSONArray("sources")
+                        if (sources != null && sources.length() > 0) {
+                            creatorAvatarUrl = sources.optJSONObject(sources.length() - 1)
+                                ?.optString("url")
+                                ?.takeIf { it.isNotEmpty() }
+                                ?: JsonUtils.extractArtworkFromThumbnails(sources).takeIf { it.isNotEmpty() }
+                        }
+                    }
+                    val facepileBrowseEp = facepileVm.optJSONObject("rendererContext")
+                        ?.optJSONObject("commandContext")
+                        ?.optJSONObject("onTap")
+                        ?.optJSONObject("innertubeCommand")
+                        ?.optJSONObject("browseEndpoint")
+                    val facepileBrowseId = facepileBrowseEp?.optString("browseId")
+                    if (!facepileBrowseId.isNullOrEmpty()) {
+                        if (creatorId.isNullOrEmpty()) {
+                            creatorId = facepileBrowseId
+                        }
+                        val facepilePageType = facepileBrowseEp.optJSONObject("browseEndpointContextSupportedConfigs")
+                            ?.optJSONObject("browseEndpointContextMusicConfig")
+                            ?.optString("pageType")
+                        if (facepilePageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" && creatorId == facepileBrowseId) {
+                            creatorIsUserProfile = true
+                        }
                     }
                 }
 
@@ -155,39 +198,27 @@ object PlaylistParser {
             }
 
             val bottomShelves = mutableListOf<BrowseShelf>()
-            val contents = root.optJSONObject("contents")
+            val secListRenderer = root.optJSONObject("contents")
                 ?.optJSONObject("singleColumnBrowseResultsRenderer")
                 ?.optJSONArray("tabs")
                 ?.optJSONObject(0)
                 ?.optJSONObject("tabRenderer")
                 ?.optJSONObject("content")
                 ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents")
                 ?: root.optJSONObject("contents")
                     ?.optJSONObject("twoColumnBrowseResultsRenderer")
                     ?.optJSONObject("secondaryContents")
                     ?.optJSONObject("sectionListRenderer")
-                    ?.optJSONArray("contents")
 
-            if (contents != null) {
-                for (i in 0 until contents.length()) {
-                    val section = contents.optJSONObject(i) ?: continue
-                    val shelfContents = section.optJSONObject("musicPlaylistShelfRenderer")?.optJSONArray("contents")
-                        ?: section.optJSONObject("musicShelfRenderer")?.optJSONArray("contents")
-
-                    if (shelfContents != null) {
-                        for (k in 0 until shelfContents.length()) {
-                            val trackItem = shelfContents.optJSONObject(k) ?: continue
-                            ItemParsers.parseTrackItem(trackItem, creator, creatorId, artworkUrl)?.let {
-                                tracks.add(it)
-                            }
-                        }
-                    } else if (section.optJSONObject("musicCarouselShelfRenderer") != null) {
-                        val singleSectionArray = JSONArray().put(section)
-                        ItemParsers.extractShelves(singleSectionArray, bottomShelves)
-                    }
-                }
-            }
+            val inlineToken = parsePlaylistSections(
+                contents = secListRenderer?.optJSONArray("contents"),
+                tracks = tracks,
+                bottomShelves = bottomShelves,
+                creator = creator,
+                creatorId = creatorId,
+                artworkUrl = artworkUrl
+            )
+            val continuationToken = inlineToken ?: ItemParsers.extractContinuationToken(secListRenderer)
 
             // Infer a missing creator ID from an exact artist-name match among the first five tracks.
             if (creator.isNotEmpty() && creator != "Unknown Creator" && creator != "YouTube Music" && creatorId.isNullOrEmpty()) {
@@ -218,11 +249,86 @@ object PlaylistParser {
                 trackCount = trackCount,
                 artworkUrl = artworkUrl,
                 tracks = tracks.toTypedArray(),
-                shelves = if (bottomShelves.isNotEmpty()) bottomShelves.toTypedArray() else null
+                shelves = if (bottomShelves.isNotEmpty()) bottomShelves.toTypedArray() else null,
+                radioEndpoint = RadioQueueParser.findCollectionMix(root),
+                creatorAvatarUrl = creatorAvatarUrl,
+                creatorIsUserProfile = creatorIsUserProfile,
+                continuationToken = continuationToken
             )
         } catch (e: Exception) {
             Logger.e("PlaylistParser: Failed to parse Playlist Details", e)
             throw ParsingException("Failed to parse Playlist Details", cause = e)
         }
+    }
+
+    @Throws(ParsingException::class)
+    fun parsePlaylistContinuation(
+        jsonString: String,
+        creator: String = "",
+        creatorId: String? = null,
+        artworkUrl: String = ""
+    ): CollectionContinuation {
+        val tracks = mutableListOf<ExtractedTrack>()
+        val bottomShelves = mutableListOf<BrowseShelf>()
+        try {
+            val page = ItemParsers.collectionContinuationEnvelope(
+                jsonString, "musicPlaylistShelfContinuation", "musicShelfContinuation"
+            )
+            val inlineToken = if (page.isSectionList) {
+                parsePlaylistSections(page.contents, tracks, bottomShelves, creator, creatorId, artworkUrl)
+            } else {
+                page.contents?.let { rows ->
+                    for (index in 0 until rows.length()) {
+                        val row = rows.optJSONObject(index) ?: continue
+                        ItemParsers.parseTrackItem(row, creator, creatorId, artworkUrl)?.let(tracks::add)
+                    }
+                }
+                null
+            }
+            return CollectionContinuation(
+                tracks = tracks.toTypedArray(),
+                shelves = bottomShelves.toTypedArray(),
+                continuationToken = inlineToken ?: page.nextToken
+            )
+        } catch (e: ParsingException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e("PlaylistParser: Failed to parse playlist continuation", e)
+            throw ParsingException("Failed to parse playlist continuation", cause = e)
+        }
+    }
+
+    private fun parsePlaylistSections(
+        contents: JSONArray?,
+        tracks: MutableList<ExtractedTrack>,
+        bottomShelves: MutableList<BrowseShelf>,
+        creator: String,
+        creatorId: String?,
+        artworkUrl: String
+    ): String? {
+        if (contents == null) return null
+        var inlineContinuation: String? = null
+        for (i in 0 until contents.length()) {
+            val section = contents.optJSONObject(i) ?: continue
+            val playlistShelf = section.optJSONObject("musicPlaylistShelfRenderer")
+                ?: section.optJSONObject("musicShelfRenderer")
+            val shelfContents = playlistShelf?.optJSONArray("contents")
+
+            if (shelfContents != null) {
+                for (k in 0 until shelfContents.length()) {
+                    val trackItem = shelfContents.optJSONObject(k) ?: continue
+                    ItemParsers.parseTrackItem(trackItem, creator, creatorId, artworkUrl)?.let {
+                        tracks.add(it)
+                    }
+                }
+                if (inlineContinuation == null) {
+                    inlineContinuation = ItemParsers.extractContinuationToken(playlistShelf)
+                }
+            } else if (section.optJSONObject("musicCarouselShelfRenderer") != null) {
+                val singleSectionArray = JSONArray().put(section)
+                ItemParsers.extractShelves(singleSectionArray, bottomShelves)
+            }
+        }
+        return inlineContinuation
     }
 }

@@ -10,14 +10,29 @@ interface MusicService {
     suspend fun getStreamUrl(videoId: String, quality: String, extractionType: String = "audio"): Result<String>
     suspend fun getStreamSource(videoId: String, quality: String, extractionType: String = "audio"): Result<StreamDescriptor> =
         getStreamUrl(videoId, quality, extractionType).map { StreamDescriptor(it) }
+    suspend fun getStreamRepresentations(videoId: String): Result<StreamRepresentations> =
+        Result.failure(UnsupportedOperationException("Shared stream extraction unavailable"))
     suspend fun search(query: String): Result<List<Track>>
     suspend fun getSearchSuggestions(query: String): Result<com.hypermusic.core.model.SearchSuggestions>
     suspend fun getExplorePage(browseId: String, countryCode: String? = null): Result<List<BrowseShelf>>
     suspend fun getAlbumDetails(browseId: String): Result<com.hypermusic.core.model.CollectionDetails>
     suspend fun getPlaylistDetails(browseId: String): Result<com.hypermusic.core.model.CollectionDetails>
     suspend fun getPodcastDetails(browseId: String): Result<com.hypermusic.core.model.CollectionDetails>
+    suspend fun getCollectionContinuation(
+        type: String,
+        continuationToken: String,
+        title: String? = null,
+        subtitle: String? = null,
+        artistId: String? = null,
+        artworkUrl: String? = null,
+        collectionId: String? = null,
+        creatorIsUserProfile: Boolean = false
+    ): Result<com.hypermusic.core.model.CollectionContinuationData> =
+        Result.success(com.hypermusic.core.model.CollectionContinuationData(emptyList()))
     suspend fun getArtistProfile(browseId: String): Result<com.hypermusic.core.model.ArtistDetails>
     suspend fun getRadioQueue(videoId: String): Result<List<Track>>
+    suspend fun getRadioPage(endpoint: com.hypermusic.core.model.RadioEndpoint, cursor: String? = null): Result<com.hypermusic.core.model.RadioPage> =
+        Result.failure(UnsupportedOperationException("Radio paging unavailable"))
     suspend fun getLyrics(videoId: String): Result<com.hypermusic.core.model.Lyrics?>
     suspend fun getRelated(videoId: String): Result<List<BrowseShelf>>
 }

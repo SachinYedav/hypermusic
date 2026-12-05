@@ -21,11 +21,12 @@ data class ResolvedSource(val uri: Uri, val cacheKey: String?, val local: Boolea
     val localLength: Long? = null, val localModifiedAt: Long? = null,
     val representation: com.hypermusic.core.domain.StreamDescriptor? = null,
     val isCacheOnly: Boolean = false,
-    val cachedLength: Long? = null) {
+    val cachedLength: Long? = null,
+    val completeCopyType: String? = null) {
     companion object {
         fun localFile(file: File) = ResolvedSource(Uri.fromFile(file), null, true, file.length(), file.lastModified())
-        fun cacheOnly(request: Uri, cacheKey: String, totalLength: Long) =
-            ResolvedSource(request, cacheKey, false, isCacheOnly = true, cachedLength = totalLength)
+        fun cacheOnly(request: Uri, cacheKey: String, totalLength: Long, type: String) =
+            ResolvedSource(request, cacheKey, false, isCacheOnly = true, cachedLength = totalLength, completeCopyType = type)
         fun remote(url: String): ResolvedSource = ResolvedSource(Uri.parse(url), remoteKey(url), false)
         fun remote(source: com.hypermusic.core.domain.StreamDescriptor): ResolvedSource =
             ResolvedSource(Uri.parse(source.url), remoteKey(source.url), false, representation = source)
@@ -41,6 +42,71 @@ object SourceAttempts {
     }
     @Synchronized fun remember(request: Uri, source: ResolvedSource) { sources[request.toString()] = source }
     @Synchronized fun find(request: Uri): ResolvedSource? = sources[request.toString()]
+}
+
+internal class VideoUnavailable(val availability: VideoAvailability) : IOException()
+
+/** Chooses a compatible resource without changing the current player or downloading alternate bytes. */
+internal suspend fun resolvePlaybackSource(
+    context: Context, request: Uri, quality: String, downloads: DownloadAvailability, music: MusicService,
+    prefetch: Boolean = false
+): ResolvedSource {
+    val id = request.host ?: throw IOException("Missing media identity")
+    val video = request.pathSegments.firstOrNull() == "video"
+    val allowAudioFallback = request.getQueryParameter("fallback") == "audio"
+    val type = if (video) "video" else "audio"
+    val download = downloads.find(id)
+    fun localSource(wanted: String): ResolvedSource? {
+        val file = if (wanted == "video") download.fileForVideo() else download.file
+        if (file != null) return ResolvedSource.localFile(file)
+        val copy = CompleteCopyLookup.compatible(id, wanted, quality, context) ?: return null
+        return ResolvedSource.cacheOnly(request, copy.cacheKey, copy.totalLength, wanted)
+    }
+
+    return choosePlaybackResource(
+        type, allowAudioFallback,
+        connected = com.hypermusic.core.utils.NetworkUtils.isConnected(context),
+        localSource = ::localSource,
+        remote = {
+            StreamResolutionCoordinator.resolveRepresentations(id, music, checkVideo = video, prefetch = prefetch)
+        },
+        quality = quality,
+        toRemoteSource = { ResolvedSource.remote(it) }
+    )
+}
+
+internal suspend fun <T : Any> choosePlaybackResource(
+    type: String,
+    allowAudioFallback: Boolean,
+    connected: Boolean,
+    localSource: (String) -> T?,
+    remote: suspend () -> Result<com.hypermusic.core.domain.StreamRepresentations>,
+    quality: String,
+    toRemoteSource: (com.hypermusic.core.domain.StreamDescriptor) -> T
+): T {
+    localSource(type)?.let { return it }
+    val video = type == "video"
+    val fallback = if (video && allowAudioFallback) localSource("audio") else if (!video) localSource("video") else null
+    if (!connected) {
+        fallback?.let { return it }
+        if (video) throw VideoUnavailable(VideoAvailability.OFFLINE)
+        throw IOException("Audio unavailable offline")
+    }
+    val streams = remote().getOrElse {
+        if (it is kotlinx.coroutines.CancellationException) throw it
+        return fallback ?: throw it
+    }
+    streams.select(quality, type)?.let { return toRemoteSource(it) }
+    fallback?.let { return it }
+    if (video && allowAudioFallback) {
+        streams.select(quality, "audio")?.let { return toRemoteSource(it) }
+    }
+    if (video) throw VideoUnavailable(when {
+        !streams.videoChecked -> VideoAvailability.FAILED
+        streams.hasUnsupportedVideo -> VideoAvailability.UNSUPPORTED
+        else -> VideoAvailability.NO_VIDEO
+    })
+    throw IOException("No compatible audio stream")
 }
 
 /** Prefers a valid download or complete cached copy before remote resolution; pins the selected resource per attempt. */
@@ -60,8 +126,6 @@ class HyperDataSource(
     private var openedTrackId: String? = null
     private var openedType: String? = null
     private var openedQuality: String? = null
-    /** Content-length reported by the delegate on open. */
-    private var openedContentLength: Long = -1L
     /** Generation at the time open was initiated. */
     private var openedGeneration: Long = 0L
 
@@ -69,7 +133,6 @@ class HyperDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val request = dataSpec.uri
-        openedContentLength = -1L
         openedTrackId = null
         openedType = null
         openedQuality = null
@@ -88,47 +151,22 @@ class HyperDataSource(
 
             if (pinnedRequest != request || pinned == null) {
                 val selected = try {
-                    runBlocking {
-                        val local = downloads.find(id).file
-                        if (local != null) {
-                            ResolvedSource.localFile(local)
-                        } else {
-                            val completeCopy = CompleteCopyLookup.verify(id, type, quality, context)
-                            if (completeCopy != null) {
-                                ResolvedSource.cacheOnly(request, completeCopy.cacheKey, completeCopy.totalLength)
-                            } else {
-                                val source = StreamResolutionCoordinator.resolveStreamSource(id, quality, type, music).getOrElse {
-                                    throw IOException("Stream resolution failed", it)
-                                }
-                                ResolvedSource.remote(source)
-                            }
-                        }
-                    }
+                    runBlocking { resolvePlaybackSource(context, request, quality, downloads, music) }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw java.io.InterruptedIOException("Stream resolution interrupted").apply { initCause(e) }
+                } catch (e: Exception) {
+                    if (e is IOException) throw e
+                    throw IOException("Stream resolution failed", e)
                 }
                 pinned = selected
                 pinnedRequest = request
-            } else if (pinned?.isCacheOnly == true) {
-                val stillValid = CompleteCopyLookup.verify(id, type, quality, context)
-                if (stillValid == null) {
-                    val fallback = try {
-                        runBlocking {
-                            val source = StreamResolutionCoordinator.resolveStreamSource(id, quality, type, music).getOrElse {
-                                throw IOException("Stream resolution failed", it)
-                            }
-                            ResolvedSource.remote(source)
-                        }
-                    } catch (e: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw java.io.InterruptedIOException("Stream resolution interrupted").apply { initCause(e) }
-                    }
-                    pinned = fallback
-                    pinnedRequest = request
-                }
             }
-            pinned!!
+            val selected = checkNotNull(pinned)
+            openedType = selected.completeCopyType ?: selected.representation?.let {
+                if (it.hasVideo) "video" else "audio"
+            } ?: type
+            selected
         }
 
         cacheOnly = source.isCacheOnly
@@ -139,6 +177,11 @@ class HyperDataSource(
                 throw java.io.FileNotFoundException("Selected local resource changed; a new playback attempt is required")
             }
         }
+        val remaining = source.cachedLength?.minus(dataSpec.position)
+        if (cacheOnly && remaining != null) {
+            if (remaining < 0) throw DataSourceException(androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+            if (remaining == 0L) return 0L
+        }
         val delegate = if (source.local) upstreamFactory(context).createDataSource()
             else if (cacheOnly) cacheOnlyFactory(context).createDataSource()
             else cacheFactory(context).createDataSource()
@@ -146,31 +189,16 @@ class HyperDataSource(
         listeners.forEach(delegate::addTransferListener)
         opened = delegate
         try {
-            val boundedLength = if (cacheOnly && source.cachedLength != null) {
-                source.cachedLength - dataSpec.position
-            } else -1L
-            val targetSpec = if (cacheOnly && dataSpec.length == androidx.media3.common.C.LENGTH_UNSET.toLong() && boundedLength > 0L) {
-                dataSpec.buildUpon().setUri(source.uri).setKey(source.cacheKey).setLength(boundedLength).build()
-            } else {
-                dataSpec.buildUpon().setUri(source.uri).setKey(source.cacheKey).build()
+            val builder = dataSpec.buildUpon().setUri(source.uri).setKey(source.cacheKey)
+            if (cacheOnly && remaining != null) {
+                val length = dataSpec.length.takeIf { it > 0 } ?: remaining
+                builder.setLength(minOf(length, remaining))
             }
-
-            val length = delegate.open(targetSpec)
-            if (dataSpec.position == 0L && length > 0L) {
-                openedContentLength = length
-            } else if (dataSpec.position > 0L && length > 0L && openedContentLength <= 0L) {
-                openedContentLength = dataSpec.position + length
-            } else {
-                val metaLen = source.cacheKey?.let { ContentMetadata.getContentLength(HyperCache.getInstance(context).getContentMetadata(it)) } ?: -1L
-                if (metaLen > 0L) openedContentLength = metaLen
-            }
-            return length
+            return delegate.open(builder.build())
         } catch (e: Exception) {
             if (cacheOnly) {
-                val tId = openedTrackId; val tType = openedType; val tQuality = openedQuality
-                if (tId != null && tType != null && tQuality != null) {
-                    CompleteCopyLookup.invalidate(tId, tType, tQuality, context)
-                }
+                val tId = openedTrackId
+                pinned?.cacheKey?.let { CompleteCopyLookup.invalidateResource(it, context) }
                 pinned = null
                 pinnedRequest = null
                 cacheOnly = false
@@ -189,10 +217,8 @@ class HyperDataSource(
             return opened?.read(buffer, offset, length) ?: -1
         } catch (e: Exception) {
             if (cacheOnly) {
-                val tId = openedTrackId; val tType = openedType; val tQuality = openedQuality
-                if (tId != null && tType != null && tQuality != null) {
-                    CompleteCopyLookup.invalidate(tId, tType, tQuality, context)
-                }
+                val tId = openedTrackId
+                pinned?.cacheKey?.let { CompleteCopyLookup.invalidateResource(it, context) }
                 pinned = null
                 pinnedRequest = null
                 cacheOnly = false
@@ -213,13 +239,11 @@ class HyperDataSource(
                 val key = pinned?.cacheKey
                 if (tId != null && tType != null && tQuality != null && key != null) {
                     val metaLen = ContentMetadata.getContentLength(HyperCache.getInstance(context).getContentMetadata(key))
-                    val finalLen = if (metaLen > 0L) metaLen else openedContentLength
-                    if (finalLen > 0L) {
-                        CompleteCopyLookup.register(tId, tType, tQuality, key, finalLen, context, openedGeneration)
+                    if (metaLen > 0L) {
+                        CompleteCopyLookup.register(tId, tType, tQuality, key, metaLen, context, openedGeneration)
                     }
                 }
             }
-            openedContentLength = -1L
             openedTrackId = null
             openedType = null
             openedQuality = null

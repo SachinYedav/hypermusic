@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import coil.Coil
@@ -92,6 +93,16 @@ data class DynamicColors(
             0.78f to gradientDark,
             1.00f to gradientBottom
         )
+
+    /** Scaling all RGB channels together caps HSV value while preserving hue and saturation. */
+    val selectedQueueChip: Color
+        get() {
+            val rgb = dominant.convert(ColorSpaces.Srgb)
+            val value = maxOf(rgb.red, rgb.green, rgb.blue)
+            // A value of 0.45 gives white at least 4.5:1 contrast, even for neutral gray.
+            val scale = if (value > 0.45f) 0.45f / value else 1f
+            return Color(rgb.red * scale, rgb.green * scale, rgb.blue * scale)
+        }
 
     /** Queue background that darkens toward the bottom. */
     val queueBackgroundBrush: Brush

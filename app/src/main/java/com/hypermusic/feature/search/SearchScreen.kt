@@ -46,6 +46,8 @@ import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.Search
+import com.hypermusic.core.player.PlaybackSource
+import com.hypermusic.core.player.QueuePlacement
 import com.hypermusic.feature.shared.components.CategoryCards
 import com.hypermusic.feature.search.components.SearchHeader
 import com.hypermusic.feature.search.components.SearchSpotlightCard
@@ -334,7 +336,7 @@ fun SearchScreen(
                             } else {
                                 val (spotlightItem, remainingResults) = remember(results) {
                                     val spotlight = results.firstOrNull()?.takeIf {
-                                        it.trackType in listOf("artist", "album", "playlist", "podcast_show") ||
+                                        it.trackType in listOf("artist", "user_profile", "album", "playlist", "podcast_show") ||
                                             com.hypermusic.feature.shared.utils.MediaActionHandler.isPodcastShow(it) ||
                                             it.id.startsWith("UC") || it.id.startsWith("HC") ||
                                             it.id.startsWith("VL") || it.id.startsWith("MPREb")
@@ -350,10 +352,59 @@ fun SearchScreen(
                                 ) {
                                     if (spotlightItem != null) {
                                         item(key = "spotlight_${spotlightItem.id}", contentType = "spotlight") {
+                                            val spotlightPlayClick: (() -> Unit)? = when {
+                                                com.hypermusic.feature.shared.utils.MediaActionHandler.isPlayable(spotlightItem) -> {
+                                                    { playerRepository.playTrack(spotlightItem) }
+                                                }
+                                                com.hypermusic.feature.shared.utils.MediaActionHandler.isAlbum(spotlightItem) -> {
+                                                    {
+                                                        playerRepository.queueCollection(
+                                                            PlaybackSource(PlaybackSource.Kind.ALBUM, spotlightItem.title, spotlightItem.id),
+                                                            QueuePlacement.PLAY
+                                                        )
+                                                    }
+                                                }
+                                                com.hypermusic.feature.shared.utils.MediaActionHandler.isPlaylist(spotlightItem) -> {
+                                                    {
+                                                        playerRepository.queueCollection(
+                                                            PlaybackSource(PlaybackSource.Kind.PLAYLIST, spotlightItem.title, spotlightItem.id),
+                                                            QueuePlacement.PLAY
+                                                        )
+                                                    }
+                                                }
+                                                else -> null
+                                            }
+                                            val spotlightMixClick: (() -> Unit)? = spotlightItem.radioEndpoint
+                                                ?.takeIf { !com.hypermusic.feature.shared.utils.MediaActionHandler.isUserProfile(spotlightItem) }
+                                                ?.let { endpoint -> { playerRepository.startMix(spotlightItem.title, endpoint) } }
+
                                             SearchSpotlightCard(
                                                 track = spotlightItem,
                                                 downloadProgress = downloadQueue[spotlightItem.id]?.progress?.div(100f),
                                                 downloadStatus = downloadQueue[spotlightItem.id]?.status,
+                                                currentTrackId = currentTrack?.id,
+                                                isPlaying = isPlaying,
+                                                onPlayClick = spotlightPlayClick,
+                                                onMixClick = spotlightMixClick,
+                                                onPreviewItemClick = { preview ->
+                                                    com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
+                                                        track = preview,
+                                                        onNavigateToCollection = onNavigateToCollection,
+                                                        playerRepository = playerRepository,
+                                                        shelfItems = spotlightItem.previewTracks?.filter {
+                                                            com.hypermusic.feature.shared.utils.MediaActionHandler.isPlayable(it)
+                                                        },
+                                                        onNavigateToCatalog = { endpoint, title, _ ->
+                                                            onNavigateToCategory(endpoint, title ?: "")
+                                                        }
+                                                    )
+                                                },
+                                                onPreviewItemMoreClick = { preview ->
+                                                    com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackMoreClick(
+                                                        track = preview,
+                                                        actionSheetViewModel = actionSheetViewModel
+                                                    )
+                                                },
                                                 onClick = {
                                                     com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
                                                         track = spotlightItem,

@@ -1028,6 +1028,17 @@ val AppIcons.Podcast: ImageVector by lazy {
     )
 }
 
+val AppIcons.Radio: ImageVector by lazy {
+    appIcon(
+        "AppIcons.Radio",
+        "M4.9,19.1a10,10 0 0,1 0,-14.2",
+        "M7.8,16.2a6,6 0 0,1 0,-8.4",
+        "M12,14a2,2 0 1,0 0,-4a2,2 0 0,0 0,4z",
+        "M16.2,7.8a6,6 0 0,1 0,8.4",
+        "M19.1,4.9a10,10 0 0,1 0,14.2"
+    )
+}
+
 val AppIcons.SkipSilence: ImageVector by lazy {
     appIcon(
         "AppIcons.SkipSilence",

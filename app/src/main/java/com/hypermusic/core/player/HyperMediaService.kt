@@ -5,7 +5,6 @@ package com.hypermusic.core.player
 import android.app.PendingIntent
 import android.content.Intent
 import com.hypermusic.MainActivity
-import com.hypermusic.core.model.isDeviceOrigin
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -96,15 +95,10 @@ class HyperMediaService : MediaSessionService() {
 
         val koin = org.koin.java.KoinJavaComponent.getKoin()
         coordinator = PlaybackCoordinator(applicationContext, exoPlayer!!, preferencesManager,
-            koin.get(), koin.get(), playbackStateStore, koin.get(), koin.get(), koin.get())
+            koin.get(), koin.get(), playbackStateStore, koin.get(), koin.get(), localMediaRepository, koin.get())
         CompleteCopyLookup.loadFromDisk(applicationContext)
         exoPlayer?.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) { equalizerManager.attachAudioSession(audioSessionId) }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val track = mediaItem?.let(TrackMediaItemMapper::fromMediaItem)
-                val video = track?.trackType in setOf("video", "podcast", "podcast_episode") && track?.isDeviceOrigin() != true
-                trackSelector?.let { it.parameters = it.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !video).build() }
-            }
         })
 
         val videoModeCommand = SessionCommand("SET_VIDEO_MODE", Bundle.EMPTY)
@@ -118,15 +112,15 @@ class HyperMediaService : MediaSessionService() {
                     .add(videoModeCommand)
                     .add(SessionCommand("RETRY_AUTOPLAY", Bundle.EMPTY))
                     .add(SessionCommand("RETRY_PLAYBACK", Bundle.EMPTY))
-                    .add(SessionCommand("INSERT_NEXT", Bundle.EMPTY))
-                    .add(SessionCommand("APPEND_QUEUE", Bundle.EMPTY))
-                    .add(SessionCommand("PLAY_TRACK", Bundle.EMPTY))
-                    .add(SessionCommand("REMOVE_ENTRY", Bundle.EMPTY))
-                    .add(SessionCommand("MOVE_ENTRY", Bundle.EMPTY))
-                    .add(SessionCommand("TOGGLE_SHUFFLE", Bundle.EMPTY))
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(availableCommands)
+                    .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                        .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                        .remove(Player.COMMAND_SET_SHUFFLE_MODE)
+                        .remove(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
+                        .build())
                     .build()
             }
 
@@ -137,34 +131,8 @@ class HyperMediaService : MediaSessionService() {
                 args: Bundle
             ): ListenableFuture<SessionResult> {
                 if (controller.packageName != packageName) return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
-                if (customCommand.customAction == "TOGGLE_SHUFFLE") {
-                    val current = coordinator?.isShuffleModeEnabled() ?: false
-                    val target = args.getBoolean("enabled", !current)
-                    coordinator?.setShuffleModeEnabled(target)
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
                 if (customCommand.customAction == "RETRY_PLAYBACK") {
                     coordinator?.retryPlayback()
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-                if (customCommand.customAction in setOf("REMOVE_ENTRY", "MOVE_ENTRY")) {
-                    val entry = args.getString("entryId")?.takeIf { it.isNotBlank() }
-                        ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                    if (customCommand.customAction == "REMOVE_ENTRY") coordinator?.removeEntry(entry)
-                    else coordinator?.moveEntry(entry, args.getString("beforeEntryId"))
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-                if (customCommand.customAction in setOf("INSERT_NEXT", "APPEND_QUEUE", "PLAY_TRACK")) {
-                    val item = args.getBundle("item")?.let { runCatching { MediaItem.fromBundle(it) }.getOrNull() }
-                        ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                    val track = TrackMediaItemMapper.fromMediaItem(item)
-                    if (track.id.isBlank()) return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                    if (customCommand.customAction == "PLAY_TRACK") coordinator?.playTrack(
-                        track,
-                        args.getString("entryId"),
-                        args.getLong("resumePositionMs", 0L)
-                    )
-                    else coordinator?.enqueue(track, customCommand.customAction == "INSERT_NEXT")
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 if (customCommand.customAction == "RETRY_AUTOPLAY") {
@@ -172,13 +140,14 @@ class HyperMediaService : MediaSessionService() {
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 if (customCommand.customAction == "SET_VIDEO_MODE") {
-                    val isVideo = args.getBoolean("isVideo", false)
-                    trackSelector?.let { selector ->
-                        selector.parameters = selector.buildUponParameters()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !isVideo)
-                            .build()
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    val entry = args.getString("queueEntryId")
+                    val mode = PlaybackMode.entries.firstOrNull { it.name == args.getString("targetMode") }
+                    val generation = args.getLong("generation", -1)
+                    val accepted = entry != null && mode != null &&
+                        coordinator?.setPlaybackMode(entry, mode, generation) == true
+                    return Futures.immediateFuture(SessionResult(
+                        if (accepted) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE
+                    ))
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
             }
@@ -193,13 +162,7 @@ class HyperMediaService : MediaSessionService() {
 
         val forwardingPlayer = object : ForwardingPlayer(exoPlayer!!) {
             override fun pause() { coordinator?.pauseRequested(); super.pause() }
-            override fun stop() { coordinator?.invalidateSelection(); super.stop() }
-            override fun clearMediaItems() { coordinator?.invalidateSelection(clear = true); super.clearMediaItems() }
-            override fun setMediaItems(items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
-                coordinator?.invalidateSelection()
-                super.setMediaItems(items, startIndex, startPositionMs)
-            }
-
+            override fun stop() { coordinator?.stopRequested(); super.stop() }
             override fun play() {
                 if (coordinator?.requestPlay() == false) return
                 if (playbackState == Player.STATE_IDLE && mediaItemCount > 0) {

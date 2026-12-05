@@ -1,6 +1,9 @@
 package com.hypermusic.core.extractor.models
 
-data class ExtractedEntity(val id: String, val name: String)
+import com.hypermusic.core.model.RadioChip
+import com.hypermusic.core.model.RadioEndpoint
+
+data class ExtractedEntity(val id: String, val name: String, val isUserProfile: Boolean = false)
 
 data class ExtractedTextRun(val text: String, val url: String? = null)
 
@@ -16,7 +19,8 @@ data class ExtractedTrack(
     val isExplicit: Boolean = false,
     val artists: Array<ExtractedEntity>? = null,
     val description: String? = null,
-    val releaseDate: String? = null
+    val releaseDate: String? = null,
+    val trackType: String? = null
 )
 
 data class BrowseItem(
@@ -31,7 +35,11 @@ data class BrowseItem(
     val albumId: String? = null,
     val artists: Array<ExtractedEntity>? = null,
     val chartRank: String? = null,
-    val chartTrend: String? = null
+    val chartTrend: String? = null,
+    val radioEndpoint: RadioEndpoint? = null,
+    val creatorAvatarUrl: String? = null,
+    val previewTracks: Array<BrowseItem>? = null,
+    val isAudioTypeConfirmed: Boolean = false
 )
 
 data class BrowseShelf(
@@ -65,7 +73,8 @@ data class AlbumDetails(
     val artworkUrl: String,
     val tracks: Array<ExtractedTrack>,
     val artists: Array<ExtractedEntity>? = null,
-    val shelves: Array<BrowseShelf>? = null
+    val shelves: Array<BrowseShelf>? = null,
+    val radioEndpoint: RadioEndpoint? = null
 )
 
 data class PlaylistDetails(
@@ -75,7 +84,11 @@ data class PlaylistDetails(
     val trackCount: String,
     val artworkUrl: String,
     val tracks: Array<ExtractedTrack>,
-    val shelves: Array<BrowseShelf>? = null
+    val shelves: Array<BrowseShelf>? = null,
+    val radioEndpoint: RadioEndpoint? = null,
+    val creatorAvatarUrl: String? = null,
+    val creatorIsUserProfile: Boolean = false,
+    val continuationToken: String? = null
 )
 
 data class PodcastShowDetails(
@@ -83,7 +96,15 @@ data class PodcastShowDetails(
     val creator: String,
     val creatorId: String? = null,
     val artworkUrl: String,
-    val episodes: Array<ExtractedTrack>
+    val episodes: Array<ExtractedTrack>,
+    val creatorIsUserProfile: Boolean = false,
+    val continuationToken: String? = null
+)
+
+data class CollectionContinuation(
+    val tracks: Array<ExtractedTrack>,
+    val shelves: Array<BrowseShelf> = emptyArray(),
+    val continuationToken: String? = null
 )
 
 data class ArtistProfile(
@@ -92,7 +113,8 @@ data class ArtistProfile(
     val artworkUrl: String,
     val shelves: Array<BrowseShelf>,
     val description: String? = null,
-    val descriptionRuns: List<ExtractedTextRun>? = null
+    val descriptionRuns: List<ExtractedTextRun>? = null,
+    val radioEndpoint: RadioEndpoint? = null
 )
 
 data class ExtractedLyrics(
@@ -103,7 +125,10 @@ data class ExtractedLyrics(
 data class WatchNextResult(
     val tracks: Array<ExtractedTrack>,
     val lyricsBrowseId: String? = null,
-    val relatedBrowseId: String? = null
+    val relatedBrowseId: String? = null,
+    val queueTitle: String? = null,
+    val cursor: String? = null,
+    val chips: List<RadioChip>? = null
 )
 
 data class ExtractedSearchSuggestions(

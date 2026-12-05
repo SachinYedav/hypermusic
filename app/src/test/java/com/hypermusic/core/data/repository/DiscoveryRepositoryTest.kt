@@ -11,6 +11,8 @@ import com.hypermusic.core.model.CollectionDetails
 import com.hypermusic.core.model.HomeContinuationData
 import com.hypermusic.core.model.HomeData
 import com.hypermusic.core.model.Lyrics
+import com.hypermusic.core.model.RadioEndpoint
+import com.hypermusic.core.model.RadioPage
 import com.hypermusic.core.model.SearchSuggestions
 import com.hypermusic.core.model.Track
 import kotlinx.coroutines.CompletableDeferred
@@ -307,4 +309,190 @@ class DiscoveryRepositoryTest {
         assertEquals(1, liveResult.size)
         assertEquals("rel", liveResult.first().id)
     }
+
+    @Test
+    fun mixesAndDailyDiscoverPersistInDiscoveryCacheAndRespectNetworkBudget() = runBlocking {
+        val dao = InMemoryDiscoveryCacheDao()
+        val radioCalls = mutableListOf<String>()
+        val music = object : FakeMusicService() {
+            override suspend fun getRadioPage(endpoint: RadioEndpoint, cursor: String?): Result<RadioPage> {
+                val seedId = endpoint.videoId.orEmpty()
+                radioCalls.add(seedId)
+                val tracks = (1..5).map { idx ->
+                    song(
+                        id = "${seedId}_m$idx",
+                        artistId = "UC_${seedId}_$idx",
+                        explicit = idx == 5
+                    ).copy(artist = "Artist ${seedId}_$idx")
+                }
+                return Result.success(RadioPage(tracks = tracks, title = "Mix", cursor = null, chips = null))
+            }
+        }
+        val repo = DiscoveryRepository.forTesting(music, dao) { DiscoveryRepository.LocaleSnapshot("en", "IN", false) }
+        val now = System.currentTimeMillis()
+        val signals = (1..4).map { idx ->
+            TrackSignal(
+                track = song("seed_$idx", artistId = "UC_seed_$idx").copy(artist = "Lead $idx"),
+                primaryArtistId = "UC_seed_$idx",
+                playCount = 10 - idx,
+                lastPlayedAt = now - idx * 1000L,
+                totalListenTimeMs = 600_000L,
+                isLiked = true
+            )
+        }
+
+        val liveShelves = repo.refreshHomeMixShelves(
+            trackSignals = signals,
+            likedTracks = emptyList(),
+            playAgainIds = emptySet()
+        )
+        assertEquals(listOf("home_mixed_for_you", "home_daily_discover"), liveShelves.map { it.id })
+        assertEquals(DiscoveryRepository.MAX_MIX_NETWORK_FETCHES_PER_REFRESH, radioCalls.size)
+
+        val mixShelf = liveShelves.first { it.id == "home_mixed_for_you" }
+        assertEquals(DiscoveryRepository.MAX_MIX_NETWORK_FETCHES_PER_REFRESH, mixShelf.items.size)
+        assertTrue(mixShelf.items.all { card -> card.previewTracks.orEmpty().none { it.isExplicitContent } })
+
+        val discoverShelf = liveShelves.first { it.id == "home_daily_discover" }
+        val discoverTracks = discoverShelf.items.single().previewTracks.orEmpty()
+        assertTrue(discoverTracks.size >= 4)
+        assertTrue(discoverTracks.none { it.id in setOf("seed_1", "seed_2", "seed_3", "seed_4") || it.isExplicitContent })
+
+        radioCalls.clear()
+        val cachedShelves = repo.loadCachedHomeMixShelves(
+            trackSignals = signals,
+            likedTracks = emptyList(),
+            playAgainIds = emptySet()
+        )
+        assertEquals(listOf("home_mixed_for_you", "home_daily_discover"), cachedShelves.map { it.id })
+        assertTrue(radioCalls.isEmpty())
+    }
+
+    @Test
+    fun forcedRefreshRotatesPrimaryArtistPreferenceWhileExcludingPrimaryItems() = runBlocking {
+        val dao = InMemoryDiscoveryCacheDao()
+        fun richArtist(prefix: String) = ArtistDetails(
+            title = "Artist $prefix",
+            subtitle = "",
+            artworkUrl = "https://img/$prefix.jpg",
+            shelves = listOf(
+                BrowseShelf(
+                    id = "${prefix}_alb",
+                    title = "Albums",
+                    items = listOf(
+                        Track(id = "shared_alb", title = "Collab", artist = "A", trackType = "album"),
+                        Track(id = "${prefix}_a1", title = "A1", artist = "A", trackType = "album"),
+                        Track(id = "${prefix}_a2", title = "A2", artist = "A", trackType = "album"),
+                        Track(id = "${prefix}_a3", title = "A3", artist = "A", trackType = "album")
+                    )
+                ),
+                BrowseShelf(
+                    id = "${prefix}_pl",
+                    title = "Featured on",
+                    items = listOf(
+                        Track(id = "shared_pl", title = "Shared Mix", artist = "YT", trackType = "playlist"),
+                        Track(id = "${prefix}_p1", title = "P1", artist = "YT", trackType = "playlist"),
+                        Track(id = "${prefix}_p2", title = "P2", artist = "YT", trackType = "playlist"),
+                        Track(id = "${prefix}_p3", title = "P3", artist = "YT", trackType = "playlist")
+                    )
+                )
+            )
+        )
+
+        val music = object : FakeMusicService() {
+            override suspend fun getArtistProfile(browseId: String): Result<ArtistDetails> = when (browseId) {
+                "UC_p1_00000001" -> Result.success(richArtist("one"))
+                "UC_p2_00000002" -> Result.success(richArtist("two"))
+                else -> Result.failure(RuntimeException("unused"))
+            }
+        }
+        val clockNow = 1_000_000_000L
+        val repo = DiscoveryRepository.forTesting(music, dao, clockMs = { clockNow }) {
+            DiscoveryRepository.LocaleSnapshot("en", "IN", true)
+        }
+        val artists = listOf(
+            ArtistEntity("UC_p1_00000001", "Artist One", savedAt = clockNow),
+            ArtistEntity("UC_p2_00000002", "Artist Two", savedAt = clockNow - 5_000L)
+        )
+
+        val pass1 = repo.refreshHomeDiscoveryShelves(emptyList(), emptyList(), artists, emptyList(), emptySet())
+        val p1Primary = pass1.first { it.id.startsWith("home_seed_artist_primary:") }
+        val p1Secondary = pass1.first { it.id.startsWith("home_seed_artist_secondary:") }
+        assertTrue(p1Primary.items.map { it.id }.intersect(p1Secondary.items.map { it.id }.toSet()).isEmpty())
+
+        val pass2 = repo.refreshHomeDiscoveryShelves(emptyList(), emptyList(), artists, emptyList(), emptySet(), force = true)
+        val p2Primary = pass2.first { it.id.startsWith("home_seed_artist_primary:") }
+        val p2Secondary = pass2.first { it.id.startsWith("home_seed_artist_secondary:") }
+
+        assertTrue(p1Primary.headerSubtitle != p2Primary.headerSubtitle)
+        assertTrue(p1Secondary.headerSubtitle != p2Secondary.headerSubtitle)
+        assertTrue(p2Primary.items.map { it.id }.intersect(p2Secondary.items.map { it.id }.toSet()).isEmpty())
+    }
+
+    @Test
+    fun forcedMixRefreshPreservesThirdCachedCardAfterNetworkBudgetExhausted() = runBlocking {
+        val dao = InMemoryDiscoveryCacheDao()
+        val clockNow = 2_000_000_000L
+        val radioCalls = mutableListOf<String>()
+        val music = object : FakeMusicService() {
+            override suspend fun getRadioPage(endpoint: RadioEndpoint, cursor: String?): Result<RadioPage> {
+                val seedId = endpoint.videoId.orEmpty()
+                radioCalls.add(seedId)
+                val tracks = (1..4).map { idx ->
+                    song("${seedId}_r$idx", "UC_${seedId}_$idx").copy(artist = "Artist ${seedId}_$idx")
+                }
+                return Result.success(RadioPage(tracks = tracks, title = "Mix", cursor = null, chips = null))
+            }
+        }
+        val repo = DiscoveryRepository.forTesting(music, dao, clockMs = { clockNow }) {
+            DiscoveryRepository.LocaleSnapshot("en", "IN", true)
+        }
+        val signals = (1..3).map { idx ->
+            TrackSignal(
+                track = song("seed_$idx", artistId = "UC_seed_$idx").copy(artist = "Lead $idx"),
+                primaryArtistId = "UC_seed_$idx",
+                playCount = 10 - idx,
+                lastPlayedAt = clockNow - idx * 1000L,
+                totalListenTimeMs = 600_000L,
+                isLiked = true
+            )
+        }
+
+        signals.forEach { repo.getTrackMixCached(it.track.id, it.track.title) }
+        radioCalls.clear()
+
+        val forced = repo.refreshHomeMixShelves(
+            trackSignals = signals,
+            likedTracks = emptyList(),
+            playAgainIds = emptySet(),
+            force = true
+        )
+        assertEquals(DiscoveryRepository.MAX_MIX_NETWORK_FETCHES_PER_REFRESH, radioCalls.size)
+        val mixShelf = forced.first { it.id == "home_mixed_for_you" }
+        assertEquals(listOf("home_mix:seed_1", "home_mix:seed_2", "home_mix:seed_3"), mixShelf.items.map { it.id })
+    }
+
+    @Test
+    fun forcedRefreshWithTooFewUsableTracksRetainsTheCachedMix() = runBlocking {
+        val dao = InMemoryDiscoveryCacheDao()
+        var tracks = (1..4).map { song("mix_$it") }
+        val music = object : FakeMusicService() {
+            override suspend fun getRadioPage(endpoint: RadioEndpoint, cursor: String?): Result<RadioPage> =
+                Result.success(RadioPage(tracks, title = "Mix", cursor = null, chips = null))
+        }
+        val repo = DiscoveryRepository.forTesting(music, dao, clockMs = { 2_000_000_000L }) {
+            DiscoveryRepository.LocaleSnapshot("en", "IN", false)
+        }
+        val original = tracks
+        assertEquals(original, repo.getTrackMixCached("seed"))
+        tracks = listOf(
+            song("seed"),
+            song("podcast").copy(trackType = "podcast_episode"),
+            song("duplicate"), song("duplicate"),
+            song("explicit", explicit = true)
+        )
+        assertEquals(original, repo.getTrackMixCached("seed", force = true))
+        assertEquals(original, repo.getTrackMixCached("seed"))
+    }
+
 }

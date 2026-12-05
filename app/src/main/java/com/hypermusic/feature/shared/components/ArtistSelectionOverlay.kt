@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import com.hypermusic.navigation.navigateToArtist
+import com.hypermusic.core.model.normalizedArtistCredits
+import com.hypermusic.navigation.navigateToArtistCredit
 import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,8 +32,8 @@ fun ArtistSelectionOverlay(
 ) {
     val artists by actionSheetViewModel.artistSelectorArtists.collectAsState()
 
-    val currentArtists = artists
-    if (currentArtists != null) {
+    val normalizedArtists = remember(artists) { artists?.normalizedArtistCredits().orEmpty() }
+    if (normalizedArtists.isNotEmpty()) {
         com.hypermusic.core.designsystem.components.AppFloatingBottomSheet(
             onDismissRequest = { actionSheetViewModel.closeArtistSelector() }
         ) {
@@ -52,7 +54,7 @@ fun ArtistSelectionOverlay(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(
-                        items = currentArtists,
+                        items = normalizedArtists,
                         key = { it.id },
                         contentType = { "artist" }
                     ) { artist ->
@@ -63,7 +65,7 @@ fun ArtistSelectionOverlay(
                                 .clip(ShapeMd)
                                 .clickable {
                                     actionSheetViewModel.closeArtistSelector()
-                                    navController.navigateToArtist(artist.id)
+                                    navController.navigateToArtistCredit(artist.id, artist.isUserProfile)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -86,7 +88,7 @@ fun ArtistSelectionOverlay(
                             Spacer(modifier = Modifier.width(16.dp))
 
                             Text(
-                                text = artist.name,
+                                text = artist.name.ifBlank { if (artist.isUserProfile) "Profile" else "Artist" },
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface

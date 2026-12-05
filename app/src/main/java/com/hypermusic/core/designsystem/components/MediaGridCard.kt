@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hypermusic.core.utils.ArtworkQuality
@@ -44,12 +46,14 @@ fun MediaGridCard(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     trackType: String? = null,
+    creatorAvatarUrl: String? = null,
     isCircular: Boolean = false,
     isDeviceLocal: Boolean = false,
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
     downloadProgress: Float? = null,
-    downloadStatus: String? = null
+    downloadStatus: String? = null,
+    isExplicit: Boolean = false
 ) {
     val artworkShape = if (isCircular) CircleShape else ShapeXs
     val textAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start
@@ -85,12 +89,20 @@ fun MediaGridCard(
             MediaArtwork(
                 imageUrl = imageUrl,
                 contentDescription = title,
-                trackType = if (isCircular) "artist" else trackType,
+                trackType = if (isCircular && trackType != "user_profile") "artist" else trackType,
                 isDeviceLocal = isDeviceLocal,
                 contentScale = ContentScale.Crop,
                 quality = ArtworkQuality.CARD,
                 modifier = Modifier.fillMaxSize()
             )
+            if (!isCircular && !creatorAvatarUrl.isNullOrBlank()) {
+                CreatorCornerAvatarBadge(
+                    imageUrl = creatorAvatarUrl,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                )
+            }
             if (isCurrentTrack) {
                 AnimatedEQ(
                     isPlaying = isPlaying,
@@ -122,14 +134,17 @@ fun MediaGridCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        if (!subtitle.isNullOrBlank()) {
+        val showExplicitBadge = isExplicit && !isCircular
+        if (!subtitle.isNullOrBlank() || showExplicitBadge) {
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
+            MediaSubtitleText(
+                text = subtitle.orEmpty(),
+                isExplicit = showExplicitBadge,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
+                horizontalArrangement = if (isCircular) Arrangement.Center else Arrangement.Start,
+                badgeSize = 13.dp
             )
         }
     }

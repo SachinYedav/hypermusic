@@ -127,6 +127,24 @@ object CompleteCopyLookup {
         return entry
     }
 
+    /** Prefer the requested quality, then any fully cached compatible quality. */
+    internal fun compatible(trackId: String, type: String, quality: String, context: Context): Entry? {
+        verify(trackId, type, quality, context)?.let { return it }
+        val prefix = "$trackId|$type|"
+        val alternatives = synchronized(lock) { map.keys.filter { it.startsWith(prefix) }.asReversed() }
+        return alternatives.firstNotNullOfOrNull { key ->
+            verify(trackId, type, key.removePrefix(prefix), context)
+        }
+    }
+
+    internal fun invalidateResource(cacheKey: String, context: Context) {
+        synchronized(lock) {
+            generation++
+            map.entries.removeAll { it.value.cacheKey == cacheKey }
+            persistLocked(context)
+        }
+    }
+
     fun invalidate(trackId: String, type: String? = null, quality: String? = null, context: Context? = null) {
         synchronized(lock) {
             generation++

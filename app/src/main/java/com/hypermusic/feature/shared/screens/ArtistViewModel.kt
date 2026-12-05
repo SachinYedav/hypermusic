@@ -31,6 +31,7 @@ class ArtistViewModel(
 ) : ViewModel() {
 
     val artistId: String = savedStateHandle.get<String>("id") ?: ""
+    val isUserProfile: Boolean = savedStateHandle.get<Boolean>("isUserProfile") == true
 
     private val _uiState = MutableStateFlow<ArtistUiState>(ArtistUiState.Loading)
     val uiState: StateFlow<ArtistUiState> = _uiState.asStateFlow()
@@ -40,7 +41,9 @@ class ArtistViewModel(
 
     init {
         loadArtist()
-        checkIfSaved()
+        if (!isUserProfile) {
+            checkIfSaved()
+        }
     }
 
     private fun checkIfSaved() {
@@ -50,6 +53,7 @@ class ArtistViewModel(
     }
 
     fun toggleSave() {
+        if (isUserProfile) return
         viewModelScope.launch {
             val state = uiState.value
             if (state is ArtistUiState.Success) {
@@ -75,9 +79,26 @@ class ArtistViewModel(
         viewModelScope.launch {
             val result = musicService.getArtistProfile(artistId)
             if (result.isSuccess) {
-                val details = result.getOrThrow()
+                val rawDetails = result.getOrThrow()
+                val details = if (isUserProfile) {
+                    rawDetails.copy(
+                        radioEndpoint = null,
+                        shelves = rawDetails.shelves.map { shelf ->
+                            val ep = shelf.moreEndpoint
+                            if (ep != null && com.hypermusic.feature.shared.utils.MediaActionHandler.extractBrowseId(ep).startsWith("UC")) {
+                                shelf.copy(moreEndpoint = null)
+                            } else {
+                                shelf
+                            }
+                        }
+                    )
+                } else {
+                    rawDetails
+                }
                 _uiState.value = ArtistUiState.Success(details)
-                recordVisitIfValid(details)
+                if (!isUserProfile) {
+                    recordVisitIfValid(details)
+                }
             } else {
                 val exception = result.exceptionOrNull()
                 val friendly = ErrorClassifier.classify(exception)
