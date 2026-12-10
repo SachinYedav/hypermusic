@@ -2,6 +2,30 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.4.0",
+      "versionCode": 4,
+      "date": "2026-12-10",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.4.0",
+      "summary": "Share music, podcasts and creator profiles with links that open in HyperMusic for Android.",
+      "details": {
+        "features": [
+          "Open shared links. Share a song, video, album, playlist, artist, creator profile, podcast show or episode. On a supported Android device, the link opens the shared item in HyperMusic."
+        ],
+        "improvements": [
+          "Browser sharing. If the link opens in a browser, you can copy it, download HyperMusic, or open shared tracks and episodes on YouTube Music."
+        ],
+        "fixes": []
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.4.0.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.0/HyperMusic-0.4.0.apk",
+        "bytes": 8101194,
+        "sha256": "f120809c2f41905af74ef55a73bf4881baddaa8717acce002f3a582af8153206"
+      }
+    },
+    {
       "version": "0.3.0",
       "versionCode": 3,
       "date": "2026-12-05",
@@ -112,83 +136,19 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.3.0",
-    "versionCode": 3,
+    "latestVersion": "0.4.0",
+    "versionCode": 4,
     "forceUpdate": false,
-    "releaseDate": "2026-12-05",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.3.0/HyperMusic-0.3.0.apk",
+    "releaseDate": "2026-12-10",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.0/HyperMusic-0.4.0.apk",
     "changelog": [
       {
         "type": "feature",
-        "text": "Redesigned queue. See what you're playing from and find the tracks you added ahead of recommendations. Save your queue to a playlist, keeping the order and any repeats. Files from your device and recommendations you haven't played or chosen are left out."
-      },
-      {
-        "type": "feature",
-        "text": "Start mix. Start a mix online from a song or music video, or from an artist, album or playlist that offers it. Mixes can keep playing with Autoplay off. When the queue offers filters, use them to tune what plays next."
-      },
-      {
-        "type": "feature",
-        "text": "Audio and Video. Switch between listening and watching when a supported video is available for the track or episode you're playing. To watch offline, HyperMusic needs a complete copy of the video. Audio-only items and files from your device stay in Audio mode."
-      },
-      {
-        "type": "feature",
-        "text": "Creator profiles. Tap a linked creator name to open their profile. Some playlists also show the creator's profile picture on their cards and pages."
-      },
-      {
-        "type": "feature",
-        "text": "Home mixes and Daily Discover. Find mixes based on what you listen to and explore recommended songs and videos in Daily Discover."
+        "text": "Open shared links. Share a song, video, album, playlist, artist, creator profile, podcast show or episode. On a supported Android device, the link opens the shared item in HyperMusic."
       },
       {
         "type": "improvement",
-        "text": "Home shortcuts. Reopen recent albums and playlists, resume episodes, or browse saved and recent podcasts. Tap Play on a collection card to start listening, or press and hold for more options. The \"From your library\" shelf lets you open or play Liked Songs, Downloads and Episodes for later."
-      },
-      {
-        "type": "improvement",
-        "text": "Collection playback. Play an album or playlist next, or add it to the end of the queue. You can do the same with episodes shown on a podcast page."
-      },
-      {
-        "type": "improvement",
-        "text": "Long playlists and shows. More tracks and episodes appear as you scroll. You can play what's already on the page or tap Retry if more items fail to load."
-      },
-      {
-        "type": "improvement",
-        "text": "Album and playlist menus. When available, add the tracks shown so far to a playlist you created, keeping their order and any repeats. Use the menu to open the artist or creator when linked."
-      },
-      {
-        "type": "improvement",
-        "text": "Search spotlight. Play supported top results, start a mix when offered, or explore up to three items in the preview."
-      },
-      {
-        "type": "improvement",
-        "text": "Player gestures. Double-tap the left or right side of the artwork in the full player to skip back or ahead 10 seconds. Shuffle and Repeat stay available for music in both Audio and Video."
-      },
-      {
-        "type": "improvement",
-        "text": "Explicit labels. See explicit badges on marked tracks and episodes in more places, including Search, Library, the queue and the player."
-      },
-      {
-        "type": "improvement",
-        "text": "Offline status. Playlists and podcast shows tell you when the tracks or episodes shown so far are available offline, even if there's more to load."
-      },
-      {
-        "type": "fix",
-        "text": "Queue picks and restore. Choose a recommendation to keep it in your queue even if you turn Autoplay off. When your queue is restored, it follows your explicit content setting and remembers the Audio or Video choices you made for queued items."
-      },
-      {
-        "type": "fix",
-        "text": "Audio downloads. If you downloaded only the audio, you can still switch to Video online when a supported video is available."
-      },
-      {
-        "type": "fix",
-        "text": "Saved track and episode details. Saved items keep their creator credits and explicit labels. Saved music videos keep the Video option when supported."
-      },
-      {
-        "type": "fix",
-        "text": "Sharing and playlist editing. Share albums and playlists you've saved from the music catalog. The option to remove tracks appears on playlists you created."
-      },
-      {
-        "type": "fix",
-        "text": "Artist and creator links. Open an artist or creator from the player even when another profile is already open."
+        "text": "Browser sharing. If the link opens in a browser, you can copy it, download HyperMusic, or open shared tracks and episodes on YouTube Music."
       }
     ]
   }
