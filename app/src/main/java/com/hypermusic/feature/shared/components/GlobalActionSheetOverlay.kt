@@ -626,7 +626,12 @@ private fun LazyListScope.renderArtistActions(
     }
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
-            ShareHelper.shareContent(context, ShareType.ARTIST, id, name)
+            ShareHelper.shareContent(
+                context,
+                if (isUserProfile) ShareType.USER_PROFILE else ShareType.ARTIST,
+                id,
+                name
+            )
             viewModel.closeSheet()
         })
     }

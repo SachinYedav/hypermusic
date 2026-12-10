@@ -354,7 +354,8 @@ fun ArtistScreen(
                         val details = (uiState as ArtistUiState.Success).details
                         com.hypermusic.core.utils.ShareHelper.shareContent(
                             context = context,
-                            type = com.hypermusic.core.utils.ShareType.ARTIST,
+                            type = if (isUserProfile) com.hypermusic.core.utils.ShareType.USER_PROFILE
+                                else com.hypermusic.core.utils.ShareType.ARTIST,
                             id = viewModel.artistId,
                             name = details.title
                         )

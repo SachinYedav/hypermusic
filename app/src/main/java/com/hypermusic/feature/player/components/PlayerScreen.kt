@@ -531,7 +531,8 @@ fun PlayerScreen(
                         currentTrack?.let {
                             com.hypermusic.core.utils.ShareHelper.shareContent(
                                 context = context,
-                                type = com.hypermusic.core.utils.ShareType.TRACK,
+                                type = if (isEpisode) com.hypermusic.core.utils.ShareType.PODCAST_EPISODE
+                                    else com.hypermusic.core.utils.ShareType.TRACK,
                                 id = it.id,
                                 name = it.title
                             )

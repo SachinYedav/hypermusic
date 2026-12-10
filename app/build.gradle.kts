@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -30,6 +31,19 @@ val releaseKeyAlias = System.getenv("HYPERMUSIC_KEY_ALIAS")
     ?: "hypermusic"
 
 
+val shareSiteOrigin = URI(
+    System.getenv("HYPERMUSIC_SITE_URL")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProps.getProperty("HYPERMUSIC_SITE_URL")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "https://gethypermusic.vercel.app"
+)
+val shareSiteHost = requireNotNull(shareSiteOrigin.host) { "HYPERMUSIC_SITE_URL needs a valid host" }.lowercase()
+require(shareSiteOrigin.scheme.equals("https", ignoreCase = true) && shareSiteOrigin.port == -1 &&
+    shareSiteOrigin.rawUserInfo == null && shareSiteOrigin.rawPath in setOf("", "/") &&
+    shareSiteOrigin.rawQuery == null && shareSiteOrigin.rawFragment == null) {
+    "HYPERMUSIC_SITE_URL must be an HTTPS origin without a port, path, credentials, query or fragment"
+}
+val shareSiteUrl = "https://$shareSiteHost"
+
 android {
     namespace = "com.hypermusic"
     compileSdk = 35
@@ -38,9 +52,11 @@ android {
         applicationId = "com.hypermusic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         buildConfigField("String", "PROJECT_REPOSITORY_URL", "\"https://github.com/SachinYedav/hypermusic\"")
+        buildConfigField("String", "SHARE_SITE_URL", "\"$shareSiteUrl\"")
+        manifestPlaceholders["hypermusicShareHost"] = shareSiteHost
 
         vectorDrawables {
             useSupportLibrary = true

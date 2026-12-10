@@ -1,0 +1,13 @@
+{
+  "channel": "stable",
+  "summary": "Share music, podcasts and creator profiles with links that open in HyperMusic for Android.",
+  "details": {
+    "features": [
+      "Open shared links. Share a song, video, album, playlist, artist, creator profile, podcast show or episode. On a supported Android device, the link opens the shared item in HyperMusic."
+    ],
+    "improvements": [
+      "Browser sharing. If the link opens in a browser, you can copy it, download HyperMusic, or open shared tracks and episodes on YouTube Music."
+    ],
+    "fixes": []
+  }
+}

@@ -31,6 +31,8 @@ class LocalMediaRepository(
     private val episodeProgressDao: com.hypermusic.core.data.local.dao.EpisodeProgressDao? = null
 ) {
 
+    suspend fun getTrack(id: String): Track? = trackDao.getTrackById(id)?.toDomain()
+
     suspend fun recordCollectionVisit(
         id: String,
         type: String,

@@ -23,17 +23,36 @@ import androidx.compose.foundation.layout.WindowInsets
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavController
+import com.hypermusic.core.data.repository.LocalMediaRepository
+import com.hypermusic.core.model.RadioEndpoint
+import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.utils.Logger
+import com.hypermusic.core.utils.NetworkUtils
+import com.hypermusic.core.utils.ShareType
+import com.hypermusic.feature.shared.state.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import org.koin.compose.koinInject
 
 @Composable
 fun AppNavGraph(
     playerRepository: com.hypermusic.core.player.PlayerRepository = koinInject(),
     appUpdateRepository: com.hypermusic.core.data.repository.AppUpdateRepository = koinInject(),
+    musicService: com.hypermusic.core.domain.MusicService = koinInject(),
+    localMedia: LocalMediaRepository = koinInject(),
     toastViewModel: com.hypermusic.feature.shared.state.GlobalToastViewModel = koinInject(),
     navigationEventBus: NavigationEventBus = koinInject()
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
     val currentTrack by playerRepository.currentTrack.collectAsState()
     val navTarget by navigationEventBus.navTargetFlow.collectAsState()
 
@@ -48,6 +67,56 @@ fun AppNavGraph(
                 Logger.e("AppNavGraph", "Navigation failed for $target", e)
             }
             navigationEventBus.consumeNavTarget()
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(navigationEventBus, navController, context) {
+        navigationEventBus.deepLinkFlow.collectLatest { link ->
+            if (link == null) return@collectLatest
+            try {
+                if (link.type.isPlayable) {
+                    val connected = NetworkUtils.isConnected(context)
+                    val track = localMedia.getTrack(link.id) ?: if (connected) {
+                        val endpoint = if (link.type == ShareType.PODCAST_EPISODE) {
+                            RadioEndpoint(videoId = link.id)
+                        } else {
+                            RadioEndpoint.track(link.id)
+                        }
+                        musicService.getRadioPage(endpoint).getOrThrow()
+                            .tracks.firstOrNull { it.id == link.id }
+                    } else null
+                    if (navigationEventBus.deepLinkFlow.value !== link) return@collectLatest
+                    if (track == null) {
+                        val message = if (connected) "This shared item is unavailable"
+                            else "Connect to the internet to open this shared item"
+                        toastViewModel.showToast(message, ToastType.ERROR)
+                        return@collectLatest
+                    }
+                    val resolved = if (link.type == ShareType.PODCAST_EPISODE &&
+                        track.trackType == "song" && !track.isAudioTypeConfirmed) {
+                        track.copy(trackType = "podcast_episode")
+                    } else track
+                    playerRepository.playTracks(
+                        listOf(resolved),
+                        source = PlaybackSource.single(resolved),
+                        requireOfflineWhenDisconnected = true
+                    )
+                } else {
+                    navController.awaitResumedShareDestination()
+                    if (navigationEventBus.deepLinkFlow.value === link) {
+                        navController.navigateToCollection(link.type.parameter, link.id)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("AppNavGraph", "Deep link failed for ${link.type.parameter}:${link.id}", e)
+                if (navigationEventBus.deepLinkFlow.value === link) {
+                    toastViewModel.showToast("Unable to open shared link", ToastType.ERROR)
+                }
+            } finally {
+                navigationEventBus.consumeDeepLink(link)
+            }
         }
     }
 
@@ -337,6 +406,17 @@ fun AppNavGraph(
         com.hypermusic.feature.shared.components.GlobalActionSheetOverlay(navController = navController)
         com.hypermusic.feature.shared.components.ArtistSelectionOverlay(navController = navController)
         com.hypermusic.feature.shared.components.GlobalToastOverlay()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun NavController.awaitResumedShareDestination() {
+    currentBackStackEntryFlow.flatMapLatest { entry ->
+        entry.lifecycle.currentStateFlow
+            .filter { it.isAtLeast(Lifecycle.State.RESUMED) }
+            .map { entry }
+    }.first { entry ->
+        currentBackStackEntry === entry && entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     }
 }
 

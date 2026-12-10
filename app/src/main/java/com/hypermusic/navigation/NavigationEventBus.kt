@@ -1,12 +1,18 @@
 package com.hypermusic.navigation
 
+import com.hypermusic.core.utils.ShareType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+class ShareDeepLink(val type: ShareType, val id: String)
+
 class NavigationEventBus {
     private val _navTargetFlow = MutableStateFlow<String?>(null)
     val navTargetFlow: StateFlow<String?> = _navTargetFlow.asStateFlow()
+
+    private val _deepLinkFlow = MutableStateFlow<ShareDeepLink?>(null)
+    val deepLinkFlow: StateFlow<ShareDeepLink?> = _deepLinkFlow.asStateFlow()
 
     private val _autoFocusSearchTrigger = MutableStateFlow(0L)
     val autoFocusSearchTrigger: StateFlow<Long> = _autoFocusSearchTrigger.asStateFlow()
@@ -20,6 +26,14 @@ class NavigationEventBus {
 
     fun consumeNavTarget() {
         _navTargetFlow.value = null
+    }
+
+    fun openDeepLink(link: ShareDeepLink) {
+        _deepLinkFlow.value = link
+    }
+
+    fun consumeDeepLink(link: ShareDeepLink) {
+        _deepLinkFlow.compareAndSet(link, null)
     }
 
     fun triggerAutoFocusSearch() {
