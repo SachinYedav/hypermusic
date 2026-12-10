@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.hypermusic",
+      "sha256_cert_fingerprints": [
+        "63:5F:3F:31:2A:4C:D6:3B:17:6C:5E:F7:BB:BC:5E:34:06:A9:61:1A:41:CF:40:AC:77:89:33:AA:B2:6E:67:AE"
+      ]
+    }
+  }
+]
