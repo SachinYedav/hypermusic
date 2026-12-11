@@ -1,0 +1,13 @@
+{
+  "channel": "stable",
+  "summary": "A maintenance update for Android 16 compatibility and media playback.",
+  "details": {
+    "features": [],
+    "improvements": [
+      "Android 16 compatibility. HyperMusic has been updated for Android 16, with background playback tested on an Android 16 device.",
+      "Playback maintenance. Audio and video playback, mode switching, and notification controls were checked after the player update.",
+      "Clearer storage breakdown. Downloads, cache, and app data use distinct colors in the storage bar."
+    ],
+    "fixes": []
+  }
+}

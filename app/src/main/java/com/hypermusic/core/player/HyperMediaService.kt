@@ -113,7 +113,7 @@ class HyperMediaService : MediaSessionService() {
                     .add(SessionCommand("RETRY_AUTOPLAY", Bundle.EMPTY))
                     .add(SessionCommand("RETRY_PLAYBACK", Bundle.EMPTY))
                     .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                return MediaSession.ConnectionResult.AcceptedResultBuilder()
                     .setAvailableSessionCommands(availableCommands)
                     .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                         .remove(Player.COMMAND_SET_MEDIA_ITEM)

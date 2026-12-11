@@ -28,6 +28,9 @@ import com.hypermusic.feature.settings.StorageManagementViewModel
 import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
+import com.hypermusic.core.designsystem.theme.DownloadsGreen
+import com.hypermusic.core.designsystem.theme.StorageCacheBlue
+import com.hypermusic.core.designsystem.theme.StorageDatabaseSlate
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,9 +130,9 @@ fun StorageManagementScreen(
                         val cacheWeight = if (appTotal > 0) (uiState.cacheSizeRaw.toFloat() / appTotal).coerceIn(0f, 1f) else 0f
                         val databaseWeight = if (appTotal > 0) (uiState.databaseSizeRaw.toFloat() / appTotal).coerceIn(0f, 1f) else 0f
 
-                        val downloadsColor = MaterialTheme.colorScheme.primary
-                        val cacheColor = MaterialTheme.colorScheme.tertiary
-                        val databaseColor = MaterialTheme.colorScheme.secondary
+                        val downloadsColor = DownloadsGreen
+                        val cacheColor = StorageCacheBlue
+                        val databaseColor = StorageDatabaseSlate
                         val emptyColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
 
                         Box(

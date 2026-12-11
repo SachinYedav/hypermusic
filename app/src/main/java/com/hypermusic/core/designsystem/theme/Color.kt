@@ -7,7 +7,10 @@ val BrandRed = Color(0xFFDC143C)
 val AccentPurple = Color(0xFF8651F5)
 
 val LikedSongsGradient = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED))
-val DownloadsGradient = listOf(Color(0xFF059669), Color(0xFF10B981))
+val DownloadsGreen = Color(0xFF059669)
+val DownloadsGradient = listOf(DownloadsGreen, Color(0xFF10B981))
+val StorageCacheBlue = Color(0xFF3874DF)
+val StorageDatabaseSlate = Color(0xFF64748B)
 val PodcastEpisodesGradient = listOf(Color(0xFF8B5CF6), Color(0xFFD946EF))
 val CategoryCardPalette = listOf(
     Color(0xFF7C3AED), Color(0xFFBE185D), Color(0xFFC2410C),

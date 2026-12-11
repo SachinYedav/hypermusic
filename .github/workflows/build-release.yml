@@ -72,6 +72,13 @@ jobs:
         if: steps.prepare.outputs.build == 'true'
         uses: gradle/actions/setup-gradle@v3
 
+      - name: Set up Android SDK 36
+        if: steps.prepare.outputs.build == 'true'
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            sdkmanager "platforms;android-36"
+          fi
+
       - name: Decode release keystore
         if: steps.prepare.outputs.build == 'true'
         env:
