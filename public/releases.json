@@ -2,6 +2,30 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.4.1",
+      "versionCode": 5,
+      "date": "2026-12-11",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.4.1",
+      "summary": "A maintenance update for Android 16 compatibility and media playback.",
+      "details": {
+        "features": [],
+        "improvements": [
+          "Android 16 compatibility. HyperMusic has been updated for Android 16, with background playback tested on an Android 16 device.",
+          "Playback maintenance. Audio and video playback, mode switching, and notification controls were checked after the player update.",
+          "Clearer storage breakdown. Downloads, cache, and app data use distinct colors in the storage bar."
+        ],
+        "fixes": []
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.4.1.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.1/HyperMusic-0.4.1.apk",
+        "bytes": 8127304,
+        "sha256": "a42c7401d58a63da86e677c8736c0f8e714738faa83c69d880059e98aa1b794b"
+      }
+    },
+    {
       "version": "0.4.0",
       "versionCode": 4,
       "date": "2026-12-10",
@@ -136,19 +160,23 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.4.0",
-    "versionCode": 4,
+    "latestVersion": "0.4.1",
+    "versionCode": 5,
     "forceUpdate": false,
-    "releaseDate": "2026-12-10",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.0/HyperMusic-0.4.0.apk",
+    "releaseDate": "2026-12-11",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.1/HyperMusic-0.4.1.apk",
     "changelog": [
       {
-        "type": "feature",
-        "text": "Open shared links. Share a song, video, album, playlist, artist, creator profile, podcast show or episode. On a supported Android device, the link opens the shared item in HyperMusic."
+        "type": "improvement",
+        "text": "Android 16 compatibility. HyperMusic has been updated for Android 16, with background playback tested on an Android 16 device."
       },
       {
         "type": "improvement",
-        "text": "Browser sharing. If the link opens in a browser, you can copy it, download HyperMusic, or open shared tracks and episodes on YouTube Music."
+        "text": "Playback maintenance. Audio and video playback, mode switching, and notification controls were checked after the player update."
+      },
+      {
+        "type": "improvement",
+        "text": "Clearer storage breakdown. Downloads, cache, and app data use distinct colors in the storage bar."
       }
     ]
   }
