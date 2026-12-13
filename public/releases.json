@@ -2,6 +2,40 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.5.0",
+      "versionCode": 6,
+      "date": "2026-12-13",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.5.0",
+      "summary": "Filter Search, adjust playback speed, find your most-played tracks, and download supported podcast videos.",
+      "details": {
+        "features": [
+          "Search filters. Narrow results with the filters offered for your search. Your current results stay visible while new results load.",
+          "Playback speed. Set a speed from 0.75× to 2× for the current music or video track. Podcast speed is remembered for later listening.",
+          "Most played. Sort Library history by play count to find the tracks you listen to most."
+        ],
+        "improvements": [
+          "Smoother Home browsing. Your current feed stays visible while a selected filter loads, with a loading outline on that filter.",
+          "Release notes at a glance. Color-coded sections make features, improvements, and fixes easier to scan.",
+          "Playlist and album rows. Supported video tracks show a widescreen thumbnail while titles stay aligned.",
+          "Smaller app download. The v0.5.0 APK is about 23% smaller than v0.4.1."
+        ],
+        "fixes": [
+          "Filter errors. If a Home, Search, or queue filter can't load, a brief message appears and your current content stays visible.",
+          "Video playback. Play supported music videos and video podcast episodes in the player.",
+          "Original audio. When an original-language version is available, HyperMusic prefers it over dubbed audio.",
+          "Offline podcast video. Download supported episodes with video for offline viewing. If video isn't available, choose Download audio when audio is offered."
+        ]
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.5.0.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.5.0/HyperMusic-0.5.0.apk",
+        "bytes": 6238339,
+        "sha256": "816bce01fd99b0af0d7a9aa6b43715009fe96a8688e87bf111f372d59ce9d731"
+      }
+    },
+    {
       "version": "0.4.1",
       "versionCode": 5,
       "date": "2026-12-11",
@@ -160,23 +194,55 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.4.1",
-    "versionCode": 5,
+    "latestVersion": "0.5.0",
+    "versionCode": 6,
     "forceUpdate": false,
-    "releaseDate": "2026-12-11",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.4.1/HyperMusic-0.4.1.apk",
+    "releaseDate": "2026-12-13",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.5.0/HyperMusic-0.5.0.apk",
     "changelog": [
       {
-        "type": "improvement",
-        "text": "Android 16 compatibility. HyperMusic has been updated for Android 16, with background playback tested on an Android 16 device."
+        "type": "feature",
+        "text": "Search filters. Narrow results with the filters offered for your search. Your current results stay visible while new results load."
+      },
+      {
+        "type": "feature",
+        "text": "Playback speed. Set a speed from 0.75× to 2× for the current music or video track. Podcast speed is remembered for later listening."
+      },
+      {
+        "type": "feature",
+        "text": "Most played. Sort Library history by play count to find the tracks you listen to most."
       },
       {
         "type": "improvement",
-        "text": "Playback maintenance. Audio and video playback, mode switching, and notification controls were checked after the player update."
+        "text": "Smoother Home browsing. Your current feed stays visible while a selected filter loads, with a loading outline on that filter."
       },
       {
         "type": "improvement",
-        "text": "Clearer storage breakdown. Downloads, cache, and app data use distinct colors in the storage bar."
+        "text": "Release notes at a glance. Color-coded sections make features, improvements, and fixes easier to scan."
+      },
+      {
+        "type": "improvement",
+        "text": "Playlist and album rows. Supported video tracks show a widescreen thumbnail while titles stay aligned."
+      },
+      {
+        "type": "improvement",
+        "text": "Smaller app download. The v0.5.0 APK is about 23% smaller than v0.4.1."
+      },
+      {
+        "type": "fix",
+        "text": "Filter errors. If a Home, Search, or queue filter can't load, a brief message appears and your current content stays visible."
+      },
+      {
+        "type": "fix",
+        "text": "Video playback. Play supported music videos and video podcast episodes in the player."
+      },
+      {
+        "type": "fix",
+        "text": "Original audio. When an original-language version is available, HyperMusic prefers it over dubbed audio."
+      },
+      {
+        "type": "fix",
+        "text": "Offline podcast video. Download supported episodes with video for offline viewing. If video isn't available, choose Download audio when audio is offered."
       }
     ]
   }
