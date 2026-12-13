@@ -11,6 +11,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.toColorInt
 import androidx.media3.common.Player
 import com.hypermusic.MainActivity
 import com.hypermusic.R
@@ -242,11 +244,11 @@ object WidgetRenderer {
             else -> Pair(minOf((52 * density).toInt().coerceAtLeast(1), 128), 10f)
         }
 
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(sizePx, sizePx)
         val canvas = Canvas(bitmap)
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor("#201F25")
+            color = "#201F25".toColorInt()
         }
 
         val rect = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
@@ -262,7 +264,7 @@ object WidgetRenderer {
             val left = (sizePx - iconSize) / 2
             val top = (sizePx - iconSize) / 2
             noteDrawable.setBounds(left, top, left + iconSize, top + iconSize)
-            noteDrawable.setTint(android.graphics.Color.parseColor("#7E7D8A"))
+            noteDrawable.setTint("#7E7D8A".toColorInt())
             noteDrawable.draw(canvas)
         }
 

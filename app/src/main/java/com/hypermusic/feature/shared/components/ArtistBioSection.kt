@@ -40,9 +40,9 @@ import com.hypermusic.core.model.TextRun
 @Composable
 fun ArtistBioSection(
     title: String,
+    modifier: Modifier = Modifier,
     description: String? = null,
-    runs: List<TextRun>? = null,
-    modifier: Modifier = Modifier
+    runs: List<TextRun>? = null
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     val totalLength = remember(description, runs) {

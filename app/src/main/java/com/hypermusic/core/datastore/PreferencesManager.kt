@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hypermusic.core.model.UserSettings
@@ -35,6 +36,7 @@ class PreferencesManager(private val context: Context) {
         val CONTENT_LANGUAGE = stringPreferencesKey("content_language")
         val CONTENT_REGION = stringPreferencesKey("content_region")
         val PERSISTENT_QUEUE_ENABLED = booleanPreferencesKey("persistent_queue_enabled")
+        private val PODCAST_PLAYBACK_SPEED = floatPreferencesKey("podcast_playback_speed")
         val SKIP_SILENCE_ENABLED = booleanPreferencesKey("skip_silence_enabled")
         val KEEP_SCREEN_AWAKE_IN_VIDEO = booleanPreferencesKey("keep_screen_awake_in_video")
 
@@ -85,7 +87,8 @@ class PreferencesManager(private val context: Context) {
             contentRegion = prefs[CONTENT_REGION] ?: "auto",
             isPersistentQueueEnabled = prefs[PERSISTENT_QUEUE_ENABLED] ?: true,
             isSkipSilenceEnabled = prefs[SKIP_SILENCE_ENABLED] ?: false,
-            keepScreenAwakeInVideo = prefs[KEEP_SCREEN_AWAKE_IN_VIDEO] ?: true
+            keepScreenAwakeInVideo = prefs[KEEP_SCREEN_AWAKE_IN_VIDEO] ?: true,
+            podcastPlaybackSpeed = prefs[PODCAST_PLAYBACK_SPEED] ?: 1f
         )
     }
 
@@ -156,6 +159,10 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun togglePersistentQueue(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[PERSISTENT_QUEUE_ENABLED] = enabled }
+    }
+
+    suspend fun setPodcastPlaybackSpeed(speed: Float) {
+        context.dataStore.edit { it[PODCAST_PLAYBACK_SPEED] = speed }
     }
 
     suspend fun toggleSkipSilence(enabled: Boolean) {

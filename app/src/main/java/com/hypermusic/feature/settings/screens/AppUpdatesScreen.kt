@@ -1,7 +1,7 @@
 package com.hypermusic.feature.settings.screens
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -35,9 +35,13 @@ import com.hypermusic.feature.settings.components.SettingsActionRow
 import com.hypermusic.feature.settings.components.SettingsSection
 import com.hypermusic.feature.shared.state.GlobalToastViewModel
 import com.hypermusic.feature.shared.state.ToastType
+import com.hypermusic.core.designsystem.theme.AccentPurple
+import com.hypermusic.core.designsystem.theme.DownloadsGreen
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.core.designsystem.theme.ShapeLg
 import com.hypermusic.core.designsystem.theme.ShapeMd
+import com.hypermusic.core.designsystem.theme.StorageCacheBlue
+import com.hypermusic.core.model.ChangelogItem
 import com.hypermusic.core.utils.Logger
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -192,9 +196,8 @@ fun AppUpdatesScreen(
                         is UpdateUiState.Idle -> {}
                     }
 
-                    if (uiState is UpdateUiState.UpdateAvailable) {
-                        val updateData = (uiState as UpdateUiState.UpdateAvailable).updateData
-
+                    val updateData = (uiState as? UpdateUiState.UpdateAvailable)?.updateData
+                    if (updateData != null) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -246,7 +249,7 @@ fun AppUpdatesScreen(
                                     onClick = {
                                         if (updateData.downloadUrl.isNotBlank()) {
                                             try {
-                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateData.downloadUrl)).apply {
+                                                val intent = Intent(Intent.ACTION_VIEW, updateData.downloadUrl.toUri()).apply {
                                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 }
                                                 context.startActivity(intent)
@@ -316,39 +319,50 @@ fun AppUpdatesScreen(
                             }
                             Spacer(modifier = Modifier.height(16.dp))
                         }
+                    }
 
-                        if (updateData.changelog.isNotEmpty()) {
-                            SettingsSection(title = "What's New in v${updateData.latestVersion}") {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    updateData.changelog.forEachIndexed { index, item ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = if (index == updateData.changelog.lastIndex) 0.dp else 12.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .padding(top = 7.dp)
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.onSurfaceVariant)
-                                            )
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Text(
-                                                text = item.text,
-                                                fontSize = 14.sp,
-                                                lineHeight = 20.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if (updateData != null && updateData.changelog.isNotEmpty()) {
+                        UpdateChangelog("What's New in v${updateData.latestVersion}", updateData.changelog)
                     }
 
                     Spacer(modifier = Modifier.height(LocalBottomContentPadding.current))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateChangelog(title: String, items: List<ChangelogItem>) {
+    SettingsSection(title = title) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            items.forEachIndexed { index, item ->
+                val dotColor = when (item.type) {
+                    "feature" -> DownloadsGreen
+                    "improvement" -> StorageCacheBlue
+                    "fix" -> AccentPurple
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (index == items.lastIndex) 0.dp else 12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 7.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = item.text,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }

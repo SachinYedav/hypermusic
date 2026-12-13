@@ -7,15 +7,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.SearchFilter
 import com.hypermusic.core.model.SearchSuggestions
 import com.hypermusic.core.model.Track
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import com.hypermusic.core.utils.ErrorClassifier
 import com.hypermusic.core.utils.FriendlyError
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -37,7 +40,14 @@ sealed interface SearchUiState {
     @Immutable
     object Searching : SearchUiState
     @Immutable
-    data class Success(val results: List<Track>) : SearchUiState
+    data class Success(
+        val query: String,
+        val results: List<Track>,
+        val filters: List<SearchFilter>,
+        val activeFilter: SearchFilter?,
+        val pendingFilter: SearchFilter? = null,
+        val isFiltering: Boolean = false
+    ) : SearchUiState
     @Immutable
     data class Error(val message: String, val friendlyError: FriendlyError? = null) : SearchUiState
 }
@@ -52,6 +62,9 @@ data class SearchScreenState(
 class SearchViewModel(
     private val musicService: MusicService
 ) : ViewModel() {
+
+    private val _filterFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val filterFailures = _filterFailures.asSharedFlow()
 
     private val _uiState = MutableStateFlow<SearchUiState>(SearchUiState.Initial)
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -75,6 +88,7 @@ class SearchViewModel(
         SearchScreenState(uiState = ui, suggestions = sugg, isFocused = foc)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchScreenState())
 
+    private var searchJob: Job? = null
     private var cachedCategories = emptyList<BrowseShelf>()
 
     init {
@@ -97,6 +111,9 @@ class SearchViewModel(
             } else {
                 val exception = result.exceptionOrNull()
                 val friendly = ErrorClassifier.classify(exception)
+                if (_uiState.value !is SearchUiState.Categories &&
+                    _uiState.value !is SearchUiState.Initial
+                ) return@launch
                 if (cachedCategories.isNotEmpty()) {
                     _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = false)
                 } else if (_searchQuery.value.isEmpty()) {
@@ -162,13 +179,7 @@ class SearchViewModel(
                 _suggestions.value = cached
             }
         }
-        if (query.isEmpty()) {
-            if (cachedCategories.isNotEmpty()) {
-                _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = false)
-            } else {
-                loadExploreCategories()
-            }
-        }
+        if (query.isEmpty()) resetResults()
     }
 
     fun setFocused(focused: Boolean) {
@@ -192,11 +203,13 @@ class SearchViewModel(
         _searchQuery.value = ""
         _isFocused.value = false
         _suggestions.value = SearchSuggestions()
-        if (cachedCategories.isNotEmpty()) {
-            _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = false)
-        } else {
-            loadExploreCategories()
-        }
+        resetResults()
+    }
+
+    private fun resetResults() {
+        searchJob?.cancel()
+        _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = cachedCategories.isEmpty())
+        if (cachedCategories.isEmpty()) loadExploreCategories()
     }
 
     fun submitSearch(query: String) {
@@ -208,15 +221,37 @@ class SearchViewModel(
         _uiState.value = SearchUiState.Searching
         _suggestions.value = SearchSuggestions()
 
-        viewModelScope.launch {
-            val result = musicService.search(finalQuery)
-            if (result.isSuccess) {
-                val tracks = (result.getOrNull() ?: emptyList()).distinctBy { it.id }
-                _uiState.value = SearchUiState.Success(tracks)
-            } else {
-                val exception = result.exceptionOrNull()
-                val friendly = ErrorClassifier.classify(exception)
-                _uiState.value = SearchUiState.Error(friendly.title, friendly)
+        requestResults(finalQuery)
+    }
+
+    fun selectFilter(filter: SearchFilter?) {
+        val current = _uiState.value as? SearchUiState.Success ?: return
+        if (current.isFiltering && current.pendingFilter == filter) return
+        _uiState.value = current.copy(pendingFilter = filter, isFiltering = true)
+        requestResults(current.query, filter, current)
+    }
+
+    private fun requestResults(query: String, filter: SearchFilter? = null, previous: SearchUiState.Success? = null) {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val result = musicService.search(query, filter)
+            ensureActive()
+            val page = result.getOrNull()
+            _uiState.value = when {
+                page != null -> SearchUiState.Success(
+                    query = query,
+                    results = page.tracks.distinctBy { it.id },
+                    filters = page.filters.ifEmpty { previous?.filters.orEmpty() },
+                    activeFilter = page.selectedFilter ?: filter
+                )
+                previous != null -> {
+                    _filterFailures.tryEmit(Unit)
+                    previous.copy(pendingFilter = null, isFiltering = false)
+                }
+                else -> {
+                    val friendly = ErrorClassifier.classify(result.exceptionOrNull())
+                    SearchUiState.Error(friendly.title, friendly)
+                }
             }
         }
     }

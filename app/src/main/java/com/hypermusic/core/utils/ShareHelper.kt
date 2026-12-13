@@ -2,7 +2,7 @@ package com.hypermusic.core.utils
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import com.hypermusic.BuildConfig
 
 enum class ShareType(val parameter: String) {
@@ -30,7 +30,7 @@ object ShareHelper {
         val cleanId = id.trim()
         if (!type.acceptsId(cleanId)) return
 
-        val url = Uri.parse(BuildConfig.SHARE_SITE_URL).buildUpon()
+        val url = BuildConfig.SHARE_SITE_URL.toUri().buildUpon()
             .appendPath("open")
             .appendQueryParameter("type", type.parameter)
             .appendQueryParameter("id", cleanId)

@@ -53,7 +53,9 @@ fun PlayerMenuSheet(
     onClearQueue: () -> Unit,
     sleepTimerOption: String = "off",
     sleepTimerRemainingMs: Long? = null,
-    onOpenSleepTimer: () -> Unit = {}
+    onOpenSleepTimer: () -> Unit = {},
+    playbackSpeed: Float? = null,
+    onOpenPlaybackSpeed: () -> Unit = {}
 ) {
     val canSetRingtone = rememberCanEditRingtone(track)
     AppFloatingBottomSheet(
@@ -159,6 +161,16 @@ fun PlayerMenuSheet(
                                 onClick = { track?.let { onGoToAlbum(it) } }
                             )
                         }
+                    }
+                }
+                if (playbackSpeed != null) {
+                    item(key = "playback_speed") {
+                        PlayerMenuItemRow(
+                            icon = AppIcons.Gauge,
+                            label = "Playback speed",
+                            trailingText = playbackSpeedLabel(playbackSpeed),
+                            onClick = onOpenPlaybackSpeed
+                        )
                     }
                 }
                 item(key = "equalizer") {

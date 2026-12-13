@@ -4,22 +4,10 @@ import com.hypermusic.core.model.RadioChip
 import com.hypermusic.core.model.RadioEndpoint
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import com.hypermusic.core.designsystem.components.chipLoadingBorder
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.icon.AddToPlaylist
@@ -89,7 +77,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.theme.RadiusLg
-import com.hypermusic.core.designsystem.theme.RadiusSm
 import com.hypermusic.core.designsystem.theme.ShapeHandle
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeXs
@@ -150,6 +137,16 @@ fun QueueSheet(
     toastViewModel: com.hypermusic.feature.shared.state.GlobalToastViewModel = org.koin.compose.koinInject()
 ) {
     val currentQueueState = androidx.compose.runtime.rememberUpdatedState(queue)
+    val tuningFailure = (autoplayStatus as? AutoplayStatus.Error)?.takeIf { it.tuningRequestId != null }
+    var lastTuningFailureId by remember { mutableStateOf(tuningFailure?.tuningRequestId) }
+    LaunchedEffect(tuningFailure) {
+        if (tuningFailure != null && lastTuningFailureId != tuningFailure.tuningRequestId) {
+            lastTuningFailureId = tuningFailure.tuningRequestId
+            if (isQueueOpen) {
+                toastViewModel.showToast(tuningFailure.message, com.hypermusic.feature.shared.state.ToastType.ERROR)
+            }
+        }
+    }
 
     val headerAlpha = (queueDragProgress / (dragDistanceToHalf * 0.35f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     val listAlpha = (queueDragProgress / (dragDistanceToHalf * 0.25f).coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -576,7 +573,7 @@ fun QueueSheet(
                                                 }
                                             }
                                             is AutoplayStatus.Error -> {
-                                                if (queue.none { it.isImplicit }) {
+                                                if (!hasPendingSuggestions) {
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -594,7 +591,7 @@ fun QueueSheet(
                                                         )
                                                         Spacer(modifier = Modifier.width(8.dp))
                                                         Text(
-                                                            text = "Couldn't load similar songs",
+                                                            text = if (status.tuningRequestId != null) status.message else "Couldn't load similar songs",
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontWeight = FontWeight.Medium,
                                                                 color = colors.titleText
@@ -745,7 +742,7 @@ private fun QueueRadioChip(chip: RadioChip, tuning: Boolean, onClick: () -> Unit
             .clip(ShapeSm)
             .background(if (chip.selected) DarkText else Color.Black.copy(alpha = 0.28f))
             .selectable(selected = chip.selected, enabled = enabled, role = Role.Button, onClick = onClick)
-            .then(if (tuning) Modifier.radioTuningBorder().semantics { stateDescription = "Tuning" } else Modifier)
+            .then(if (tuning) Modifier.chipLoadingBorder(Color.White).semantics { stateDescription = "Tuning" } else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -758,36 +755,5 @@ private fun QueueRadioChip(chip: RadioChip, tuning: Boolean, onClick: () -> Unit
             ),
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun Modifier.radioTuningBorder(): Modifier {
-    val transition = rememberInfiniteTransition(label = "Radio tuning")
-    val phase = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1400, easing = LinearEasing)),
-        label = "Radio chip outline sweep"
-    )
-    return drawWithCache {
-        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-        val inset = stroke.width
-        val radius = (RadiusSm.toPx() - inset).coerceAtLeast(0f)
-        val outline = Path().apply {
-            addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), CornerRadius(radius)))
-        }
-        val measure = PathMeasure().apply { setPath(outline, forceClosed = true) }
-        val segment = Path()
-        onDrawWithContent {
-            drawContent()
-            segment.reset()
-            val end = phase.value
-            val from = (end - 0.35f).coerceIn(0f, 1f) * measure.length
-            val to = end.coerceAtMost(1f) * measure.length
-            if (measure.getSegment(from, to, segment, startWithMoveTo = true)) {
-                drawPath(segment, Color.White, style = stroke)
-            }
-        }
     }
 }

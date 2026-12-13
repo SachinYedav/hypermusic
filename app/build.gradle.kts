@@ -53,8 +53,8 @@ android {
         applicationId = "com.hypermusic"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.5.0"
         buildConfigField("String", "PROJECT_REPOSITORY_URL", "\"https://github.com/SachinYedav/hypermusic\"")
         buildConfigField("String", "SHARE_SITE_URL", "\"$shareSiteUrl\"")
         manifestPlaceholders["hypermusicShareHost"] = shareSiteHost
@@ -121,6 +121,10 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
+            excludes += "/META-INF/INDEX.LIST"
+            excludes += "DebugProbesKt.bin"
         }
     }
 }

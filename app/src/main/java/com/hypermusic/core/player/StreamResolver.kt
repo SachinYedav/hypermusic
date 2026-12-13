@@ -29,14 +29,15 @@ internal class RepresentationCache(private val now: () -> Long = System::current
             return null
         }
         return entry.streams.takeIf {
-            if (checkVideo) it.videoChecked || it.video != null else !entry.audioInvalidated
+            !entry.audioInvalidated && (!checkVideo || it.videoChecked || it.video != null || it.splitVideo != null)
         }
     }
 
     @Synchronized
     fun put(id: String, streams: StreamRepresentations, expectedGeneration: Long) {
         if (generation != expectedGeneration) return
-        val urls = streams.audio.values.map { it.url } + listOfNotNull(streams.video?.url)
+        val urls = streams.audio.values.map { it.url } +
+            listOfNotNull(streams.video?.url, streams.splitVideo?.url)
         val expiry = urls.minOfOrNull { url ->
             val seconds = Regex("[?&]expire=([0-9]+)(?:&|$)").find(url)?.groupValues?.get(1)?.toLongOrNull()
             if (seconds != null && seconds in 1..Long.MAX_VALUE / 1000) seconds * 1000 - 600_000
@@ -52,14 +53,18 @@ internal class RepresentationCache(private val now: () -> Long = System::current
         else entries[id]?.let { entry ->
             val streams = entry.streams
             entries[id] = entry.copy(
-                audioInvalidated = entry.audioInvalidated || streams.audio.values.any { it.url == failed.url },
+                audioInvalidated = entry.audioInvalidated ||
+                    streams.audio.values.any { it.url == failed.url },
                 streams = streams.copy(
                     audio = streams.audio.filterValues { it.url != failed.url },
                     video = streams.video?.takeUnless { it.url == failed.url },
-                    videoChecked = streams.videoChecked && streams.video?.url != failed.url
+                    splitVideo = streams.splitVideo?.takeUnless { it.url == failed.url },
+                    videoChecked = streams.videoChecked && streams.video?.url != failed.url &&
+                        streams.splitVideo?.url != failed.url
                 )
             )
-            if (entries[id]?.streams?.audio.isNullOrEmpty() && entries[id]?.streams?.video == null) entries.remove(id)
+            if (entries[id]?.streams?.audio.isNullOrEmpty() && entries[id]?.streams?.video == null &&
+                entries[id]?.streams?.splitVideo == null) entries.remove(id)
         }
     }
 
@@ -75,6 +80,7 @@ internal val StreamUrlCache = RepresentationCache()
 /** One extraction per key. Queued background work can be promoted without duplicating it. */
 object StreamResolutionCoordinator {
     private enum class Lane(val limit: Int) { FOREGROUND(2), DOWNLOAD(1), SPECULATIVE(1) }
+    private const val MAX_ACTIVE_EXTRACTIONS = 2
     private class Flight(var priority: Lane) {
         val result = CompletableDeferred<Result<StreamRepresentations>>()
         val admitted = CompletableDeferred<Unit>()
@@ -92,6 +98,11 @@ object StreamResolutionCoordinator {
     private fun dispatch() {
         for (lane in Lane.entries) {
             while (active.getValue(lane) < lane.limit) {
+                val totalActive = active.values.sum()
+                // Allow foreground work to use a free slot while a download is active.
+                if (lane != Lane.FOREGROUND && totalActive >= MAX_ACTIVE_EXTRACTIONS) return
+                // Admit speculative work only when no other extraction is active.
+                if (lane == Lane.SPECULATIVE && totalActive > 0) return
                 val next = waiting.firstOrNull { it.priority == lane && !it.job.isCancelled && it.subscribers > 0 } ?: break
                 waiting.remove(next)
                 next.assigned = lane

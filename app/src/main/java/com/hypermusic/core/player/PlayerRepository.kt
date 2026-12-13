@@ -437,6 +437,10 @@ class PlayerRepository(
     fun retryPlayback() { clearPlayerError(); controller?.sendCustomCommand(androidx.media3.session.SessionCommand("RETRY_PLAYBACK", android.os.Bundle.EMPTY), android.os.Bundle.EMPTY) }
     fun clearPlayerError() { runtime.error.value = null; _playerError.value = null }
     fun retryAutoplay() { controller?.sendCustomCommand(androidx.media3.session.SessionCommand("RETRY_AUTOPLAY", android.os.Bundle.EMPTY), android.os.Bundle.EMPTY) }
+    internal val playbackSpeed = runtime.playbackSpeed.asStateFlow()
+
+    fun setPlaybackSpeed(entryId: String, speed: Float) = submit(QueueCommand.SetPlaybackSpeed(entryId, speed))
+
     fun toggleShuffle() = submit(QueueCommand.ToggleShuffle)
     fun toggleRepeat() { controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } } }
 

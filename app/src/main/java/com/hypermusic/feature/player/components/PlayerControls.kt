@@ -77,7 +77,9 @@ fun PlayerControls(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onToggleShuffle: () -> Unit,
-    onToggleRepeat: () -> Unit
+    onToggleRepeat: () -> Unit,
+    podcastSpeed: Float? = null,
+    onOpenPlaybackSpeed: () -> Unit = {}
 ) {
     if (elementsAlpha > 0f) {
         val maxDuration = totalDuration.toFloat().coerceAtLeast(1f)
@@ -187,22 +189,33 @@ fun PlayerControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            IconButton(onClick = onToggleShuffle) {
-                val shuffleBg = if (shuffleModeEnabled) titleText.copy(alpha = 0.15f) else Color.Transparent
-                val shuffleTint = if (shuffleModeEnabled) titleText else titleText.copy(alpha = 0.4f)
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(shuffleBg),
-                    contentAlignment = Alignment.Center
-                ) {
+            if (podcastSpeed != null) {
+                IconButton(onClick = onOpenPlaybackSpeed) {
                     Icon(
-                        imageVector = AppIcons.Shuffle,
-                        contentDescription = "Shuffle",
-                        modifier = Modifier.size(24.dp),
-                        tint = shuffleTint
+                        imageVector = AppIcons.Gauge,
+                        contentDescription = "Playback speed, ${playbackSpeedLabel(podcastSpeed)}",
+                        tint = titleText,
+                        modifier = Modifier.size(24.dp)
                     )
+                }
+            } else {
+                IconButton(onClick = onToggleShuffle) {
+                    val shuffleBg = if (shuffleModeEnabled) titleText.copy(alpha = 0.15f) else Color.Transparent
+                    val shuffleTint = if (shuffleModeEnabled) titleText else titleText.copy(alpha = 0.4f)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(shuffleBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Shuffle,
+                            contentDescription = "Shuffle",
+                            modifier = Modifier.size(24.dp),
+                            tint = shuffleTint
+                        )
+                    }
                 }
             }
 
@@ -288,3 +301,5 @@ private fun formatTime(ms: Long): String {
     val seconds = totalSeconds % 60
     return String.format(java.util.Locale.ROOT, "%d:%02d", minutes, seconds)
 }
+
+internal fun playbackSpeedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"

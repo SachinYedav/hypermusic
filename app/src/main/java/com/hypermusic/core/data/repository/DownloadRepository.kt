@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import android.os.Environment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,9 +41,24 @@ import com.hypermusic.core.lyrics.LyricsDiskCache
 import java.io.File
 
 enum class DownloadState { VALID, MISSING, INCOMPLETE, UNAVAILABLE }
-data class AvailableDownload(val state: DownloadState, val file: File? = null, val hasVideo: Boolean? = null) {
+data class AvailableDownload(
+    val state: DownloadState,
+    val file: File? = null,
+    val hasVideo: Boolean? = null,
+    val splitVideoFile: File? = null
+) {
     internal fun fileForVideo(inspect: (File) -> Boolean = ::inspectVideoTrack): File? =
-        file?.takeIf { hasVideo ?: inspect(it) }
+        splitVideoFile ?: file?.takeIf { hasVideo ?: inspect(it) }
+}
+
+internal fun File.offlineVideoPart(): File = File(parentFile, "${nameWithoutExtension}.video.mp4")
+
+private val legacyDownloadKey = Regex("[a-f0-9]{16}")
+
+internal fun File.isDownloadTempFor(trackId: String, queuedAt: Long): Boolean {
+    if (!name.startsWith("$trackId.") || extension != "tmp") return false
+    val generation = name.substring(trackId.length + 1).substringBefore('.')
+    return generation == queuedAt.toString() || legacyDownloadKey.matches(generation)
 }
 
 private fun inspectVideoTrack(file: File): Boolean {
@@ -64,10 +80,25 @@ class DownloadAvailability(private val tracks: TrackDao, private val downloads: 
     suspend fun find(id: String): AvailableDownload {
         val record = downloads.getDownload(id) ?: return AvailableDownload(DownloadState.UNAVAILABLE)
         val path = tracks.getTrackById(id)?.localFilePath ?: return AvailableDownload(DownloadState.MISSING)
-        return inspect(File(path), record.sizeBytes, record.status == "COMPLETED").copy(hasVideo = record.hasVideo)
+        return inspect(File(path), record)
     }
 
     companion object {
+        internal fun inspect(file: File, record: DownloadEntity): AvailableDownload {
+            val completed = record.status == "COMPLETED"
+            val videoSize = record.videoSizeBytes
+                ?: return inspect(file, record.sizeBytes, completed).copy(hasVideo = record.hasVideo)
+            if (record.hasVideo != true || videoSize <= 0 || videoSize >= record.sizeBytes) {
+                return AvailableDownload(DownloadState.INCOMPLETE)
+            }
+            val audio = inspect(file, record.sizeBytes - videoSize, completed)
+            if (audio.state != DownloadState.VALID) return audio
+            val video = file.offlineVideoPart()
+            val companion = inspect(video, videoSize, completed)
+            if (companion.state != DownloadState.VALID) return AvailableDownload(companion.state)
+            return AvailableDownload(DownloadState.VALID, file, hasVideo = true, splitVideoFile = video)
+        }
+
         fun inspect(file: File, expectedBytes: Long, completed: Boolean): AvailableDownload = when {
             !file.isFile || !file.canRead() -> AvailableDownload(DownloadState.MISSING)
             !completed || expectedBytes <= 0 || file.length() != expectedBytes -> AvailableDownload(DownloadState.INCOMPLETE)
@@ -98,6 +129,13 @@ class DownloadRepository(
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     private val _isCellularBypassActive = MutableStateFlow(false)
     val isCellularBypassActive: StateFlow<Boolean> = _isCellularBypassActive.asStateFlow()
+    private val _preparingOfflineVideo = MutableStateFlow<Set<Pair<String, Long>>>(emptySet())
+    internal val preparingOfflineVideo = _preparingOfflineVideo.asStateFlow()
+
+    internal fun setPreparingOfflineVideo(queue: DownloadQueueEntity, preparing: Boolean) {
+        val key = queue.id to queue.addedAt
+        _preparingOfflineVideo.update { if (preparing) it + key else it - key }
+    }
 
     init {
         scope.launch {
@@ -270,13 +308,14 @@ class DownloadRepository(
     }
 
     suspend fun cancelDownload(trackId: String) = withContext(Dispatchers.IO) {
-        downloadDao.deleteQueueItemByTrackId(trackId)
+        val queue = downloadDao.getQueueItem(trackId) ?: return@withContext
+        if (downloadDao.cancelQueueItem(trackId, queue.addedAt) == 0) return@withContext
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(trackId.hashCode())
         try {
             val musicDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
             musicDir?.listFiles()?.forEach { file ->
-                if (file.name.startsWith(trackId) && file.name.endsWith(".tmp")) {
+                if (file.isDownloadTempFor(trackId, queue.addedAt)) {
                     file.delete()
                 }
             }
@@ -286,11 +325,16 @@ class DownloadRepository(
     suspend fun removeDownload(trackId: String) = withContext(Dispatchers.IO) {
         DownloadFinalizer.withExclusiveFiles {
         downloadDao.deleteQueueItemByTrackId(trackId)
+        val record = downloadDao.getDownload(trackId)
         downloadDao.deleteDownload(trackId)
         
         val track = trackDao.getTrackById(trackId)
         if (track != null) {
-            track.localFilePath?.let { java.io.File(it).delete() }
+            track.localFilePath?.let { path ->
+                val file = File(path)
+                if (record?.videoSizeBytes != null) file.offlineVideoPart().delete()
+                file.delete()
+            }
             track.localArtworkPath?.let { java.io.File(it).delete() }
             
             trackDao.updateLocalPaths(trackId, null, null)
@@ -344,6 +388,10 @@ class DownloadRepository(
         startQueueProcessor()
     }
 
+    suspend fun downloadAudioInstead(trackId: String) {
+        if (downloadDao.queueAudioInstead(trackId) > 0) startQueueProcessor()
+    }
+
     fun getQueueStatus(trackId: String): Flow<DownloadQueueEntity?> {
         return downloadDao.getQueueItemFlow(trackId)
     }
@@ -373,10 +421,18 @@ class DownloadRepository(
             context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)?.let {
                 DownloadFinalizer(it, trackDao, downloadDao).recover()
             }
-            downloadDao.getAllDownloadedTrackIds().forEach { id ->
-                if (availability.find(id).state != DownloadState.VALID) {
-                    downloadDao.deleteDownload(id)
-                    trackDao.updateLocalPaths(id, null, null)
+            DownloadFinalizer.withExclusiveFiles {
+                downloadDao.getAllDownloadedTrackIds().forEach { id ->
+                    val record = downloadDao.getDownload(id) ?: return@forEach
+                    val file = trackDao.getTrackById(id)?.localFilePath?.let(::File)
+                    if (file == null || DownloadAvailability.inspect(file, record).state != DownloadState.VALID) {
+                        if (record.videoSizeBytes != null && file != null) {
+                            file.offlineVideoPart().delete()
+                            file.delete()
+                        }
+                        downloadDao.deleteDownload(id)
+                        trackDao.updateLocalPaths(id, null, null)
+                    }
                 }
             }
             // Reset interrupted DOWNLOADING rows before restarting the queue.

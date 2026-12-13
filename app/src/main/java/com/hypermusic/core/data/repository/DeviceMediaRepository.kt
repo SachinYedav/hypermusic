@@ -2,9 +2,9 @@ package com.hypermusic.core.data.repository
 
 import android.content.ContentUris
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.CancellationException
@@ -56,13 +56,16 @@ class DeviceMediaRepository(private val context: Context) {
                 val albumIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val dateAddedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
 
-                val artworkUri = Uri.parse("content://media/external/audio/albumart")
+                val artworkUri = "content://media/external/audio/albumart".toUri()
 
                 while (cursor.moveToNext()) {
                     ensureActive()
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown Title"
-                    val artist = cursor.getString(artistColumn) ?: "Unknown Artist"
+                    val artist = cursor.getString(artistColumn)
+                        ?.trim()
+                        ?.takeUnless { it.isEmpty() || it.equals("<unknown>", ignoreCase = true) }
+                        ?: "Unknown Artist"
                     val durationMs = cursor.getLong(durationColumn)
                     val albumId = cursor.getLong(albumIdColumn)
                     val dateAdded = if (dateAddedColumn != -1) cursor.getLong(dateAddedColumn) else 0L
@@ -95,7 +98,7 @@ class DeviceMediaRepository(private val context: Context) {
 
     suspend fun isDeviceUriReadable(uriString: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val parsed = Uri.parse(uriString)
+            val parsed = uriString.toUri()
             context.contentResolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
         } catch (_: Exception) {
             false

@@ -45,11 +45,26 @@ interface DownloadDao {
     @Query("DELETE FROM DownloadQueue WHERE trackId = :trackId")
     suspend fun deleteQueueItemByTrackId(trackId: String)
 
-    @Query("UPDATE DownloadQueue SET progress = :progress, status = :status WHERE id = :id AND status = 'DOWNLOADING'")
-    suspend fun updateQueueProgress(id: String, progress: Int, status: String)
+    @Query("DELETE FROM DownloadQueue WHERE trackId = :trackId AND addedAt = :queuedAt")
+    suspend fun cancelQueueItem(trackId: String, queuedAt: Long): Int
+
+    @Query("UPDATE DownloadQueue SET progress = :progress WHERE id = :id AND addedAt = :queuedAt AND status = 'DOWNLOADING'")
+    suspend fun updateQueueProgress(id: String, queuedAt: Long, progress: Int)
+
+    @Query("UPDATE DownloadQueue SET status = 'DOWNLOADING' WHERE id = :id AND addedAt = :queuedAt AND status = 'PENDING'")
+    suspend fun startQueueItem(id: String, queuedAt: Long): Int
     
     @Query("UPDATE DownloadQueue SET status = :status WHERE id = :id")
     suspend fun updateQueueStatus(id: String, status: String)
+
+    @Query("UPDATE DownloadQueue SET status = :status WHERE id = :id AND addedAt = :queuedAt AND status = 'DOWNLOADING'")
+    suspend fun updateActiveQueueStatus(id: String, queuedAt: Long, status: String)
+
+    @Query("UPDATE DownloadQueue SET status = 'VIDEO_UNAVAILABLE' WHERE id = :id AND addedAt = :queuedAt AND status = 'DOWNLOADING'")
+    suspend fun markVideoUnavailable(id: String, queuedAt: Long)
+
+    @Query("UPDATE DownloadQueue SET audioOnly = 1, status = 'PENDING', retryCount = 0, progress = 0 WHERE trackId = :trackId AND status = 'VIDEO_UNAVAILABLE'")
+    suspend fun queueAudioInstead(trackId: String): Int
 
     @Query("UPDATE DownloadQueue SET status = 'PENDING' WHERE status = 'DOWNLOADING'")
     suspend fun resetDownloadingToPending()
@@ -75,8 +90,8 @@ interface DownloadDao {
     @Query("SELECT * FROM DownloadQueue WHERE status = 'PENDING' ORDER BY addedAt ASC LIMIT :limit")
     suspend fun getNextPendingDownloads(limit: Int): List<DownloadQueueEntity>
 
-    @Query("UPDATE DownloadQueue SET retryCount = retryCount + 1, status = :status WHERE id = :id")
-    suspend fun incrementRetryCount(id: String, status: String = "PENDING")
+    @Query("UPDATE DownloadQueue SET retryCount = retryCount + 1, status = 'PENDING' WHERE id = :id AND addedAt = :queuedAt AND status = 'DOWNLOADING'")
+    suspend fun retryActiveQueueItem(id: String, queuedAt: Long)
 
     @Query("SELECT COUNT(*) FROM DownloadQueue WHERE status IN ('PENDING', 'DOWNLOADING')")
     suspend fun getActiveQueueCount(): Int

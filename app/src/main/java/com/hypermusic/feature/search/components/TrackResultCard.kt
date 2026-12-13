@@ -18,7 +18,8 @@ fun TrackResultCard(
     downloadProgress: Float? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     leadingContent: (@Composable () -> Unit)? = null,
-    downloadStatus: String? = null
+    downloadStatus: String? = null,
+    landscapeArtwork: Boolean = false
 ) {
     val subtitle = when {
         track.trackType == "artist" -> {
@@ -56,6 +57,7 @@ fun TrackResultCard(
         imageSize = 56.dp,
         modifier = modifier,
         contentPadding = contentPadding,
-        leadingContent = leadingContent
+        leadingContent = leadingContent,
+        landscapeArtwork = landscapeArtwork
     )
 }

@@ -277,6 +277,10 @@ class PlayerViewModel(
 
     fun seekForward(offsetMs: Long = 10_000L) = playerRepository.seekForward(offsetMs)
     fun seekBackward(offsetMs: Long = 10_000L) = playerRepository.seekBackward(offsetMs)
+    internal val playbackSpeed = playerRepository.playbackSpeed
+
+    fun setPlaybackSpeed(entryId: String, speed: Float) = playerRepository.setPlaybackSpeed(entryId, speed)
+
     fun toggleShuffle() = playerRepository.toggleShuffle()
     fun toggleRepeat() = playerRepository.toggleRepeat()
     fun tuneRadio(endpoint: com.hypermusic.core.model.RadioEndpoint) = playerRepository.tuneRadio(endpoint)

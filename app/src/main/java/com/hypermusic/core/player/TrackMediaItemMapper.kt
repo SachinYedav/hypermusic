@@ -3,6 +3,7 @@ package com.hypermusic.core.player
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.hypermusic.core.model.Track
@@ -30,7 +31,7 @@ object TrackMediaItemMapper {
             putBoolean("isImplicit", entry.isImplicit)
             putBoolean("isDeviceLocal", deviceOrigin)
         }
-        val playbackUri = Uri.parse(uri).let { source ->
+        val playbackUri = uri.toUri().let { source ->
             if (source.scheme == "hyper" && source.getQueryParameter("entry") == null)
                 source.buildUpon().appendQueryParameter("entry", entry.queueEntryId).build()
             else source

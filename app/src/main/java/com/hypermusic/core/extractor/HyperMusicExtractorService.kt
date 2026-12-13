@@ -7,6 +7,8 @@ import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.extractor.engine.YouTubeMusicEngine
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.SearchFilter
+import com.hypermusic.core.model.SearchResults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -115,15 +117,14 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { Result.failure(e) }
 
-    override suspend fun search(query: String): Result<List<Track>> = withContext(Dispatchers.IO) {
+    override suspend fun search(query: String, filter: SearchFilter?): Result<SearchResults> = withContext(Dispatchers.IO) {
         try {
-            val hl = getLanguage()
-            val gl = getRegion()
-            val items = YouTubeMusicEngine.search(query, hl, gl)
+            val page = YouTubeMusicEngine.search(filter?.query ?: query, getLanguage(), getRegion(), filter?.params)
             val explicitAllowed = isExplicitAllowed()
-            
-            val uiTracks = items.filter { explicitAllowed || !it.isExplicit }.map { it.toUiTrack(explicitAllowed) }
-            Result.success(uiTracks)
+            val tracks = page.items.filter { explicitAllowed || !it.isExplicit }.map { it.toUiTrack(explicitAllowed) }
+            Result.success(SearchResults(tracks, page.filters, page.selectedFilter))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

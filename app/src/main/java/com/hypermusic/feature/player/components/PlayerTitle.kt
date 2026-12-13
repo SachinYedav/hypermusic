@@ -104,7 +104,7 @@ fun PlayerTitleSection(
                     contentDescription = "Related",
                     modifier = Modifier
                         .padding(start = 4.dp)
-                        .size(18.dp)
+                        .size(22.dp)
                         .alpha(chevronAlpha),
                     tint = titleColor.copy(alpha = 0.85f * chevronAlpha)
                 )

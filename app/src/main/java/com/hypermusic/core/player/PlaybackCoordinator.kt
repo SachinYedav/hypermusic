@@ -31,6 +31,7 @@ class PlaybackRuntimeState {
     val ready = MutableStateFlow(false)
     val autoplay = MutableStateFlow<AutoplayStatus>(AutoplayStatus.Idle)
     val error = MutableStateFlow<String?>(null)
+    internal val playbackSpeed = MutableStateFlow(PlaybackSpeedState())
     internal val mode = MutableStateFlow(PlaybackModeState())
     internal val queue = MutableStateFlow(CommittedQueue())
     internal val commands = Channel<QueueRequest>(64) { it.result.completeExceptionally(CancellationException("Playback stopped")) }
@@ -67,6 +68,7 @@ class PlaybackCoordinator(
     private val effectiveQuality: String get() = if (saver) "data_saver" else quality
     private var radio: Job? = null
     private var station: RadioStation? = null
+    private var podcastPlaybackSpeed = 1f
     private var radioGeneration = 0L
     private var autoplaySeed: RadioEndpoint? = null
     private var prefetch: Job? = null
@@ -87,6 +89,7 @@ class PlaybackCoordinator(
     private var recovery: Job? = null
     private var recoveryRevision = 0L
     private var skippedToEntry: String? = null
+    private val speedOverrides = mutableMapOf<String, Float>()
     private val modeOverrides = mutableMapOf<String, PlaybackMode>()
     private var modeGeneration = 0L
     private var modeJob: Job? = null
@@ -119,6 +122,7 @@ class PlaybackCoordinator(
                 allowExplicit = settings.allowExplicitContent
                 autoplay = settings.isAutoplayEnabled
                 persistent = settings.isPersistentQueueEnabled
+                podcastPlaybackSpeed = validatedPodcastSpeed(settings.podcastPlaybackSpeed)
                 val capturedRevision = revision
                 val saved = if (persistent) withContext(Dispatchers.IO) { snapshots.loadState() } else null
                 if (revision == capturedRevision && player.mediaItemCount == 0 && saved != null) {
@@ -185,6 +189,8 @@ class PlaybackCoordinator(
                 }
                 persistent = settings.isPersistentQueueEnabled
                 player.skipSilenceEnabled = settings.isSkipSilenceEnabled
+                podcastPlaybackSpeed = validatedPodcastSpeed(settings.podcastPlaybackSpeed)
+                applyPlaybackSpeed(player.currentMediaItem?.let(::queueTrack))
                 if (!persistent) snapshots.clearState() else checkpoint()
                 if (changed) cancelPrefetch()
                 reconcileQueue()
@@ -244,7 +250,7 @@ class PlaybackCoordinator(
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, mode == PlaybackMode.AUDIO).build()
     }
 
-    private fun hasMuxedTracks(): Boolean =
+    private fun hasAudioAndVideoTracks(): Boolean =
         player.currentTracks.isTypeSupported(C.TRACK_TYPE_VIDEO) &&
             player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
 
@@ -255,7 +261,7 @@ class PlaybackCoordinator(
         val current = track ?: return
         val mode = state.mode.value
         if (!supportsVideo(current) || mode.switchingTo != null) return
-        if (hasMuxedTracks()) {
+        if (hasAudioAndVideoTracks()) {
             capabilityJob?.cancel()
             state.mode.value = mode.copy(video = VideoAvailability.AVAILABLE)
             return
@@ -298,8 +304,18 @@ class PlaybackCoordinator(
         val generation = ++modeGeneration
         capabilityJob?.cancel()
         modeJob?.cancel()
+        val isRetryFromFailedVideo = target == PlaybackMode.VIDEO &&
+            mode.effective == PlaybackMode.VIDEO &&
+            mode.video == VideoAvailability.FAILED &&
+            !hasAudioAndVideoTracks()
+        if (isRetryFromFailedVideo) {
+            failures.reset()
+            retriedEntry = null
+            state.error.value = null
+            StreamUrlCache.remove(current.id)
+        }
         state.mode.value = mode.copy(generation = generation, switchingTo = target)
-        when (modeChange(target, hasMuxedTracks())) {
+        when (modeChange(target, hasAudioAndVideoTracks())) {
             ModeChange.RENDER_AUDIO -> {
                 val replacement = modeReplacement
                 modeReplacement = null
@@ -320,21 +336,28 @@ class PlaybackCoordinator(
             if (!state.mode.value.accepts(entryId, generation) || !matchesActiveMediaItem(current)) return@launch
             if (availability != VideoAvailability.AVAILABLE) {
                 state.mode.value = state.mode.value.copy(switchingTo = null, video = availability)
+                if (isRetryFromFailedVideo && availability == VideoAvailability.FAILED) {
+                    state.error.value = "Couldn't load video. Retry or switch to audio."
+                }
                 return@launch
             }
             val item = player.currentMediaItem ?: return@launch
             modeReplacement = ModeReplacement(item, entryId, generation)
-            replaceModeItem(item.buildUpon().setUri(playbackUri(current, target, generation)).build(), target)
+            replaceModeItem(
+                item.buildUpon().setUri(playbackUri(current, target, generation)).build(),
+                target,
+                forcePlay = isRetryFromFailedVideo
+            )
             delay(15_000)
             if (modeReplacement?.generation == generation) failModeSwitch()
         }
         return true
     }
 
-    private fun replaceModeItem(item: MediaItem, target: PlaybackMode) {
+    private fun replaceModeItem(item: MediaItem, target: PlaybackMode, forcePlay: Boolean = false) {
         val index = player.currentMediaItemIndex
         val position = player.currentPosition.coerceAtLeast(0)
-        val play = player.playWhenReady
+        val play = forcePlay || player.playWhenReady
         val shuffled = if (player.shuffleModeEnabled) traversalEntries() else emptyList()
         replacingModeSource = true
         try {
@@ -407,7 +430,7 @@ class PlaybackCoordinator(
                 mode.entryId?.let { finishMode(it, PlaybackMode.VIDEO) }
             } else if (
                 modeReplacement == null &&
-                hasMuxedTracks() &&
+                hasAudioAndVideoTracks() &&
                 C.TRACK_TYPE_VIDEO !in player.trackSelectionParameters.disabledTrackTypes &&
                 player.playbackState in setOf(Player.STATE_IDLE, Player.STATE_ENDED)
             ) {
@@ -415,7 +438,7 @@ class PlaybackCoordinator(
             } else if (
                 modeReplacement != null &&
                 player.playbackState in setOf(Player.STATE_READY, Player.STATE_ENDED) &&
-                !hasMuxedTracks()
+                !hasAudioAndVideoTracks()
             ) {
                 failModeSwitch()
             }
@@ -464,6 +487,8 @@ class PlaybackCoordinator(
         if (clear) {
             track = null
             modeOverrides.clear()
+            speedOverrides.clear()
+            state.playbackSpeed.value = PlaybackSpeedState()
             state.mode.value = PlaybackModeState(generation = modeGeneration)
             timer.cancel()
             snapshots.clearState()
@@ -506,12 +531,42 @@ class PlaybackCoordinator(
         } else reconcileQueue()
     }
 
+    private fun applyPlaybackSpeed(currentTrack: Track?) {
+        val entryId = currentTrack?.queueEntryId
+        val speed = if (podcastProgress.isTrackedEpisode(currentTrack)) podcastPlaybackSpeed
+            else speedOverrides[entryId] ?: 1f
+        if (player.playbackParameters.speed != speed && player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) {
+            player.setPlaybackSpeed(speed)
+        }
+        state.playbackSpeed.value = PlaybackSpeedState(entryId, player.playbackParameters.speed)
+    }
+
+    private suspend fun changePlaybackSpeed(entryId: String, speed: Float) {
+        val current = player.currentMediaItem?.let(::queueTrack) ?: return
+        if (current.queueEntryId != entryId || speed !in playbackSpeedPresets ||
+            !player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)
+        ) return
+
+        if (podcastProgress.isTrackedEpisode(current)) {
+            podcastPlaybackSpeed = speed
+            applyPlaybackSpeed(current)
+            preferences.setPodcastPlaybackSpeed(speed)
+            return
+        } else if (speed == 1f) {
+            speedOverrides.remove(entryId)
+        } else {
+            speedOverrides[entryId] = speed
+        }
+        applyPlaybackSpeed(player.currentMediaItem?.let(::queueTrack))
+    }
+
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (replacingModeSource) return
         val nextTrack = mediaItem?.let(::queueTrack)
         val nextEntry = nextTrack?.queueEntryId ?: nextTrack?.id
         val activeEntry = player.currentMediaItem?.let(::queueTrack)?.let { it.queueEntryId ?: it.id }
         if (nextEntry != activeEntry) return
+        applyPlaybackSpeed(nextTrack)
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && nextEntry != skippedToEntry) {
             cancelRecovery()
             failures.reset()
@@ -661,6 +716,7 @@ class PlaybackCoordinator(
             val live = entries().toSet()
             queueEntries.keys.retainAll(live)
             modeOverrides.keys.retainAll(live)
+            speedOverrides.keys.retainAll(live)
             retainCurrentEntry()
             publishQueue()
         }
@@ -797,7 +853,11 @@ class PlaybackCoordinator(
                 if (generation == radioGeneration && station === active) {
                     active.failed = true
                     if (retune) active.failedTuning = endpoint
-                    state.autoplay.value = AutoplayStatus.Error(if (retune) "Unable to tune this mix" else "Unable to load similar tracks")
+                    state.autoplay.value = if (retune) {
+                        AutoplayStatus.Error("Couldn't tune this mix", tuningRequestId = generation)
+                    } else {
+                        AutoplayStatus.Error("Unable to load similar tracks")
+                    }
                 }
             } finally {
                 if (generation == radioGeneration) {
@@ -983,6 +1043,14 @@ class PlaybackCoordinator(
             val generation = revision
             val intentRevision = recoveryRevision
             val cacheKey = sourceAttempt?.cacheKey
+            if (sourceAttempt?.splitAudio != null) {
+                val failedUri = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.HttpDataSourceException>()
+                    .firstOrNull()?.dataSpec?.uri?.toString()
+                val failed = sourceAttempt.splitAudio.takeIf { it.uri.toString() == failedUri }?.representation
+                    ?: sourceAttempt.representation
+                if (failed != null) track?.id?.let { StreamUrlCache.remove(it, failed) }
+            }
             recovery = scope.launch {
                 try {
                     if (cacheKey != null) withContext(Dispatchers.IO) {
@@ -1006,7 +1074,7 @@ class PlaybackCoordinator(
                     state.error.value = failure.userMessage
                 }
             }
-        } else if (isVideoUri) {
+        } else if (isVideoUri && failure != PlaybackFailure.BOT_CHECK) {
             val current = track ?: return
             val active = item ?: return
             sourceAttempt?.representation?.takeIf { it.hasVideo }?.let { StreamUrlCache.remove(current.id, it) }
@@ -1043,6 +1111,9 @@ class PlaybackCoordinator(
             }
         } else {
             player.pause()
+            if (isVideoUri && failure == PlaybackFailure.BOT_CHECK) {
+                state.mode.value = state.mode.value.copy(switchingTo = null, video = VideoAvailability.FAILED)
+            }
             state.error.value = failure.userMessage
         }
     }
@@ -1072,9 +1143,16 @@ class PlaybackCoordinator(
         restartAttempt(play = true)
     }
 
-    private fun dispatch(request: QueueRequest) {
+    private suspend fun dispatch(request: QueueRequest) {
         if (!request.result.isActive) return
         val command = request.command
+        if (command is QueueCommand.SetPlaybackSpeed) {
+            complete(request) {
+                changePlaybackSpeed(command.entryId, command.speed)
+                0
+            }
+            return
+        }
         if (command is QueueCommand.Tune) {
             tune(command.endpoint)
             request.result.complete(0)
@@ -1151,7 +1229,8 @@ class PlaybackCoordinator(
                     is QueueCommand.Remove -> { removeEntry(command.id); 0 }
                     is QueueCommand.Move -> { moveEntry(command.id, command.before); 0 }
                     QueueCommand.ToggleShuffle -> { setShuffleModeEnabled(!player.shuffleModeEnabled); 0 }
-                    QueueCommand.Clear, is QueueCommand.StartMix, is QueueCommand.Tune -> error("Command is handled immediately")
+                    QueueCommand.Clear, is QueueCommand.StartMix, is QueueCommand.Tune,
+                    is QueueCommand.SetPlaybackSpeed -> error("Command is handled immediately")
                 }
             }
         }.also { it.invokeOnCompletion { cause -> if (cause != null) request.result.completeExceptionally(cause) } }
@@ -1347,6 +1426,7 @@ class PlaybackCoordinator(
         accrue(); flushHistory(); checkpoint()
         released = true
         state.ready.value = false
+        state.playbackSpeed.value = PlaybackSpeedState()
         state.mode.value = PlaybackModeState()
         player.removeListener(this)
         invalidateRadio(); cancelPrefetch()

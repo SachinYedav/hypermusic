@@ -540,6 +540,11 @@ private fun LazyListScope.renderPodcastShowActions(
                 viewModel.queuePodcastShow(id, title, QueuePlacement.PLAY, loadedTracks)
             })
         }
+        item {
+            ActionRow(icon = AppIcons.Shuffle, label = "Shuffle Play", onClick = {
+                viewModel.queuePodcastShow(id, title, QueuePlacement.SHUFFLE, loadedTracks)
+            })
+        }
     }
     item {
         ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = {

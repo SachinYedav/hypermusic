@@ -18,5 +18,6 @@ data class UserSettings(
     val contentRegion: String = "auto",
     val isPersistentQueueEnabled: Boolean = true,
     val isSkipSilenceEnabled: Boolean = false,
-    val keepScreenAwakeInVideo: Boolean = true
+    val keepScreenAwakeInVideo: Boolean = true,
+    val podcastPlaybackSpeed: Float = 1f
 )

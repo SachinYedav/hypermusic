@@ -1,5 +1,6 @@
 package com.hypermusic.core.extractor.network
 
+import com.hypermusic.core.extractor.engine.StreamHttpHeaders
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -7,13 +8,13 @@ import okhttp3.Response
 class HeadersInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
-        
+
         val requestBuilder = original.newBuilder()
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("User-Agent", StreamHttpHeaders.CHROME_USER_AGENT)
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
             .header("Content-Type", "application/json")
-            
+
         return chain.proceed(requestBuilder.build())
     }
 }

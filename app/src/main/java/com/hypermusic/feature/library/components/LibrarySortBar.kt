@@ -22,6 +22,7 @@ import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.theme.ShapeFull
 import com.hypermusic.core.designsystem.theme.ShapeMd
+import com.hypermusic.feature.library.MOST_PLAYED_SORT
 
 @Composable
 fun LibrarySortBar(
@@ -29,10 +30,15 @@ fun LibrarySortBar(
     onSortSelected: (String) -> Unit,
     isGridView: Boolean,
     onToggleViewMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showMostPlayed: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val sortOptions = listOf("Recently played", "Recently added", "Alphabetical")
+    val sortOptions = if (showMostPlayed) {
+        listOf("Recently played", MOST_PLAYED_SORT, "Alphabetical")
+    } else {
+        listOf("Recently played", "Recently added", "Alphabetical")
+    }
 
     Row(
         modifier = modifier

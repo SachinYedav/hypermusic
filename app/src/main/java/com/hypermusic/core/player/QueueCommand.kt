@@ -59,6 +59,7 @@ internal sealed interface QueueCommand {
         val fallbackTracks: List<Track> = emptyList()
     ) : QueueCommand
     data class Tune(val endpoint: RadioEndpoint) : QueueCommand
+    data class SetPlaybackSpeed(val entryId: String, val speed: Float) : QueueCommand
     data class PlayEntry(val id: String) : QueueCommand
     data class Remove(val id: String) : QueueCommand
     data class Move(val id: String, val before: String?) : QueueCommand

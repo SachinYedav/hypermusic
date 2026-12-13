@@ -12,7 +12,7 @@ object Parsers {
         SearchParser.parseSearchSuggestions(jsonString)
 
     @Throws(ParsingException::class)
-    fun parseSearchResponse(jsonString: String): Array<BrowseItem> =
+    fun parseSearchResponse(jsonString: String): SearchParser.Result =
         SearchParser.parseSearchResponse(jsonString)
 
     @Throws(ParsingException::class)

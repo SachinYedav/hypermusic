@@ -25,5 +25,6 @@ data class DownloadEntity(
     val status: String = "COMPLETED",
     val mimeType: String? = null,
     val formatId: String? = null,
-    val hasVideo: Boolean? = null
+    val hasVideo: Boolean? = null,
+    val videoSizeBytes: Long? = null
 )

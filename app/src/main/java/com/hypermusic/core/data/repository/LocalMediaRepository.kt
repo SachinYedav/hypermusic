@@ -140,8 +140,9 @@ class LocalMediaRepository(
         return trackDao.isTrackLiked(trackId).map { it ?: false }
     }
 
-    fun getRecentHistory(limit: Int = 20): Flow<List<Track>> {
-        return historyDao.getRecentHistory(limit).map { items ->
+    fun getRecentHistory(limit: Int = 20, mostPlayed: Boolean = false): Flow<List<Track>> {
+        val history = if (mostPlayed) historyDao.getMostPlayedHistory(limit) else historyDao.getRecentHistory(limit)
+        return history.map { items ->
             items.map { it.track.toDomain().copy(lastPlayedAt = it.lastPlayedAt) }
         }
     }

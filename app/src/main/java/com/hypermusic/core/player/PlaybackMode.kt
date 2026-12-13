@@ -38,7 +38,7 @@ internal fun resolveInitialMode(
 ): InitialModeDecision {
     if (!supportsVideo) return InitialModeDecision(PlaybackMode.AUDIO, VideoAvailability.NO_VIDEO)
     val initialVideo = when {
-        hasLocalVideo || cached?.video != null -> VideoAvailability.AVAILABLE
+        hasLocalVideo || cached?.video != null || cached?.splitVideo != null && cached.audio.isNotEmpty() -> VideoAvailability.AVAILABLE
         cached != null && cached.videoChecked ->
             if (cached.hasUnsupportedVideo) VideoAvailability.UNSUPPORTED else VideoAvailability.NO_VIDEO
         else -> VideoAvailability.UNKNOWN

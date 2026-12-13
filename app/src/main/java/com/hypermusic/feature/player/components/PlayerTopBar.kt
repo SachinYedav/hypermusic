@@ -248,7 +248,11 @@ private fun ModeSegment(
         }
     }
     val showSpinner = pending || (!selected && target == PlaybackMode.VIDEO && mode.video == VideoAvailability.CHECKING)
-    val clickable = !pending && (!selected || (target == PlaybackMode.AUDIO && mode.switchingTo == PlaybackMode.VIDEO))
+    val clickable = !pending && (
+        !selected ||
+            (target == PlaybackMode.AUDIO && mode.switchingTo == PlaybackMode.VIDEO) ||
+            (target == PlaybackMode.VIDEO && mode.video == VideoAvailability.FAILED)
+        )
     val iconAlpha = when {
         selected -> 1f
         target == PlaybackMode.AUDIO || canSwitchVideo -> 0.50f

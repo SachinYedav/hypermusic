@@ -1,6 +1,7 @@
 package com.hypermusic.core.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
 
@@ -23,5 +24,6 @@ data class DownloadQueueEntity(
     val progress: Int = 0,
     val priority: Int = 0,
     val retryCount: Int = 0,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val audioOnly: Boolean = false
 )

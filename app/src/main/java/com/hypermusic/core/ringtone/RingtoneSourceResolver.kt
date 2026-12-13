@@ -1,6 +1,7 @@
 package com.hypermusic.core.ringtone
 
 import android.net.Uri
+import androidx.core.net.toUri
 import com.hypermusic.core.data.repository.DeviceMediaRepository
 import com.hypermusic.core.data.repository.DownloadAvailability
 import com.hypermusic.core.model.Track
@@ -26,7 +27,7 @@ class RingtoneSourceResolver(
         require(validKind(track)) { "This item cannot be used as a ringtone." }
         if (track.isDeviceOrigin()) {
             check(deviceMediaRepository.isDeviceUriReadable(track.id)) { "This audio file is no longer available." }
-            Uri.parse(track.id)
+            track.id.toUri()
         } else {
             val file = downloadAvailability.find(track.id).file
                 ?: throw IOException("Download this track before editing it as a ringtone.")

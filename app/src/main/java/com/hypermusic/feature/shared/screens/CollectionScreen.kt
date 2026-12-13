@@ -21,6 +21,7 @@ import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.navigation.artistRouteType
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
+import com.hypermusic.core.model.isVideoCapable
 import com.hypermusic.feature.search.components.TrackResultCard
 import com.hypermusic.feature.shared.components.CollectionDetailsTemplate
 import com.hypermusic.feature.shared.components.CollectionDownloadUiState
@@ -365,6 +366,7 @@ fun CollectionScreen(
             } else {
                 TrackResultCard(
                     track = track,
+                    landscapeArtwork = (type == "playlist" || type == "album") && track.isVideoCapable(),
                     downloadProgress = queueMap[track.id]?.progress?.div(100f),
                     downloadStatus = queueMap[track.id]?.status,
                     isCurrentTrack = track.id == currentTrack?.id,

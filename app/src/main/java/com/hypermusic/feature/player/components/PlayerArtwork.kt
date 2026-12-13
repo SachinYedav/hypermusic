@@ -227,6 +227,7 @@ fun PlayerArtwork(
         val dragFraction = if (stepDistancePx > 0f) {
             (kotlin.math.abs(effectiveOffsetX) / stepDistancePx).coerceIn(0f, 1f)
         } else 0f
+        val previewScale = 0.96f + dragFraction * 0.04f
 
         val centerAlpha = 1f - dragFraction * 0.30f
 
@@ -255,6 +256,8 @@ fun PlayerArtwork(
                     .graphicsLayer {
                         translationX = effectiveOffsetX - stepDistancePx - outwardPushPx
                         alpha = prevAlpha
+                        scaleX = previewScale
+                        scaleY = previewScale
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -277,6 +280,8 @@ fun PlayerArtwork(
                     .graphicsLayer {
                         translationX = effectiveOffsetX + stepDistancePx + outwardPushPx
                         alpha = nextAlpha
+                        scaleX = previewScale
+                        scaleY = previewScale
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

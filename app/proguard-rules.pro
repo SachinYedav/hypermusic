@@ -1,83 +1,64 @@
 # ProGuard / R8 configuration for HyperMusic
 
-# Jetpack Compose, Kotlin & AndroidX Core
+# Compose, Kotlin & Stack Trace Mapping
 -keepattributes *Annotation*,InnerClasses,EnclosingMethod,Signature,SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 -dontwarn androidx.compose.**
 -dontwarn androidx.lifecycle.**
 
-# Kotlin Coroutines: Prevent ServiceLoader stripping of MainDispatcherFactory
+# Kotlin Coroutines (consumer rules bundled; preserve ServiceLoader interface names)
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
 
-# Room Database & Local Persistence
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class * { *; }
--keep @androidx.room.Dao interface * { *; }
--keep class * extends androidx.room.EntityDeletionOrUpdateAdapter { *; }
--keep class * extends androidx.room.EntityInsertionAdapter { *; }
--keep class com.hypermusic.core.data.local.** { *; }
+# Room Database (KSP generates *_Impl looked up via Class.forName in Room.getGeneratedImplementation)
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
 -dontwarn androidx.room.paging.**
 
-# Media3 Audio Engine & Background Service
--keep class androidx.media3.** { *; }
+# Media3 (module AAR consumer rules bundled; HyperMediaService preserved via aapt_rules.txt)
 -dontwarn androidx.media3.**
--keep class com.hypermusic.core.player.** { *; }
--keep class com.hypermusic.core.audio.** { *; }
 
-# YouTube Extractor, Mozilla Rhino & Jsoup
-# Protect NewPipe Extractor and internal parsers
--keep class org.schabi.newpipe.extractor.** { *; }
+# YouTube Extractor, Protobuf JavaLite, Mozilla Rhino & Jsoup
+# Protobuf JavaLite MessageSchema looks up generated proto fields via Class.getDeclaredField
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+}
 -dontwarn org.schabi.newpipe.extractor.**
+-dontwarn sun.misc.Unsafe
+-dontwarn libcore.io.**
 
 # Keep Mozilla Rhino JavaScript engine intact for YouTube sig cipher & n-param decryption
 -keep class org.mozilla.javascript.** { *; }
 -keep interface org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.classfile.**
 -dontwarn java.beans.**
 -dontwarn javax.script.**
 
-# Keep Jsoup for web scraping and HTML parsing
--keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
+-dontwarn com.google.re2j.**
 
-# Protect internal InnerTube Extractor engine and models
--keep class com.hypermusic.core.extractor.** { *; }
-
-# OkHttp & Okio
--keep class okhttp3.** { *; }
+# OkHttp & Okio (PublicSuffixDatabase loads a relative classpath resource)
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
-# Core Data Models, Repositories & AppWidgets
--keep class com.hypermusic.core.model.** { *; }
--keep class com.hypermusic.core.data.repository.** { *; }
--keep class com.hypermusic.core.lyrics.** { *; }
--keep class com.hypermusic.feature.widget.data.** { *; }
--keep class com.hypermusic.feature.widget.manager.** { *; }
--keep class com.hypermusic.feature.widget.receiver.** { *; }
--keep class com.hypermusic.navigation.** { *; }
+# WorkManager (DownloadWorker instantiated reflectively via WorkerFactory)
+-keepclassmembers class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
-# Dependency Injection (Koin)
--keep class org.koin.** { *; }
+# Koin, Coil & AboutLibraries warning configuration
 -dontwarn org.koin.**
-
-# WorkManager & Background Sync
--keep class androidx.work.** { *; }
--keep class * extends androidx.work.Worker { *; }
--keep class * extends androidx.work.ListenableWorker { *; }
--keep class * extends androidx.work.CoroutineWorker { *; }
--keep class com.hypermusic.core.worker.** { *; }
-
-# Coil Image Loading & Open Source Licenses
--keep class coil.** { *; }
 -dontwarn coil.**
--keep class com.mikepenz.aboutlibraries.** { *; }
 -dontwarn com.mikepenz.aboutlibraries.**
 
-# Release Performance Optimizations (Strip Debug Logs)
+# Release Performance Optimizations (Strip verbose/debug/info logs; keep Log.w/Log.e for Logger.fatal)
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int i(...);
 }

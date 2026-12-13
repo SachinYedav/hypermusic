@@ -31,7 +31,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -55,6 +57,7 @@ sealed interface HomeUiState {
         val headerBackdropUrl: String? = null,
         val activeChip: FilterChip? = null,
         val isLoadingShelves: Boolean = false,
+        val pendingChip: FilterChip? = null,
         val continuationToken: String? = null,
         val visitorData: String? = null,
         val isLoadingMore: Boolean = false,
@@ -119,6 +122,9 @@ class HomeViewModel(
         val seedSignature: String,
         val selection: DiscoverySelection
     )
+
+    private val _filterFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val filterFailures = _filterFailures.asSharedFlow()
 
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -519,9 +525,9 @@ class HomeViewModel(
             val currentChips = (currentState as? HomeUiState.Success)?.chips ?: emptyList()
             if (currentState is HomeUiState.Success) {
                 _uiState.value = currentState.copy(
-                    activeChip = chip,
+                    pendingChip = chip,
                     isLoadingShelves = true,
-                    continuationError = false
+                    isLoadingMore = false
                 )
             } else {
                 _uiState.value = HomeUiState.Loading
@@ -550,6 +556,13 @@ class HomeViewModel(
                     loadContinuation(prefetch = true)
                 }
             } else {
+                val visibleFeed = _uiState.value as? HomeUiState.Success
+                if (visibleFeed != null) {
+                    requestedChip = visibleFeed.activeChip
+                    _uiState.value = visibleFeed.copy(isLoadingShelves = false, pendingChip = null)
+                    _filterFailures.tryEmit(Unit)
+                    return@launch
+                }
                 val cachedDefault = feedCache[null]
                 val fallback = if (chip == null) {
                     HomeUiState.Success(

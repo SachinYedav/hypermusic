@@ -1,16 +1,18 @@
 package com.hypermusic.core.extractor.engine
 
+import com.hypermusic.core.extractor.network.SessionCookieJar
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** OkHttp adapter for NewPipe requests, with active extraction cancellation/deadline tracking. */
+/** OkHttp adapter for NewPipe requests with session cookies and cancellable extraction calls. */
 class NewPipeDownloader : Downloader() {
+    private val cookieJar = SessionCookieJar()
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
         .readTimeout(15, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)
@@ -30,13 +32,21 @@ class NewPipeDownloader : Downloader() {
             .method(method, dataToSend?.toRequestBody())
             .url(url)
 
+        val explicitCookies = mutableListOf<String>()
         headers?.forEach { (key, values) ->
-            values?.forEach { value ->
-                builder.addHeader(key, value)
+            if (key.equals("Cookie", ignoreCase = true)) {
+                values?.filterTo(explicitCookies) { it.isNotBlank() }
+            } else {
+                values?.forEach { value ->
+                    builder.addHeader(key, value)
+                }
             }
         }
 
         val okHttpRequest = builder.build()
+        if (explicitCookies.isNotEmpty()) {
+            cookieJar.seedDefaultsIfAbsent(okHttpRequest.url, explicitCookies)
+        }
         val call = client.newCall(okHttpRequest)
         val extraction = ExtractionRequest.active()
         extraction?.register(call)

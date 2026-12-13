@@ -59,6 +59,8 @@ import com.hypermusic.core.utils.ArtworkUrlResolver
 import com.hypermusic.feature.shared.components.FeedCarousel
 import com.hypermusic.feature.shared.state.ActionContext
 import com.hypermusic.feature.shared.state.ActionSheetViewModel
+import com.hypermusic.feature.shared.state.GlobalToastViewModel
+import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -73,10 +75,17 @@ fun HomeScreen(
     onNavigateToSavedEpisodes: () -> Unit = {},
     viewModel: HomeViewModel = koinViewModel(),
     playerRepository: PlayerRepository = koinInject(),
-    actionSheetViewModel: ActionSheetViewModel = koinInject()
+    actionSheetViewModel: ActionSheetViewModel = koinInject(),
+    toastViewModel: GlobalToastViewModel = koinInject()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val activeChip = (uiState as? HomeUiState.Success)?.activeChip
+
+    LaunchedEffect(viewModel, toastViewModel) {
+        viewModel.filterFailures.collect {
+            toastViewModel.showToast("Couldn't load feed", ToastType.ERROR)
+        }
+    }
 
     BackHandler(enabled = activeChip != null) {
         viewModel.loadHomeFeed(null)
@@ -155,7 +164,6 @@ fun HomeScreen(
                         }
                     }
                 }
-                val hasBackdrop = !successState.headerBackdropUrl.isNullOrBlank()
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     HomeHeaderBackdrop(
@@ -172,9 +180,6 @@ fun HomeScreen(
                     CollapsibleHeaderLayout(
                         state = headerState,
                         scrollAlpha = scrollAlpha,
-                        canScrollProvider = {
-                            listState.canScrollForward || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-                        },
                         header = {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Box(
@@ -197,21 +202,12 @@ fun HomeScreen(
                                     onChipSelect = { chip -> viewModel.loadHomeFeed(chip) },
                                     titleProvider = { it.title },
                                     isEqual = { a, b -> a.params == b.params },
-                                    hasBackdrop = hasBackdrop
+                                    isLoading = successState.isLoadingShelves,
+                                    loadingChip = successState.pendingChip
                                 )
                             }
                         }
                     ) { contentPadding ->
-                    if (successState.isLoadingShelves) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = contentPadding.calculateTopPadding() + 32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            WaveLoader()
-                        }
-                    } else {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
@@ -350,7 +346,6 @@ fun HomeScreen(
                             }
                         }
                     }
-                }
                 }
             }
         }

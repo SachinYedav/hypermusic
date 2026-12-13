@@ -277,6 +277,14 @@ val AppIcons.ThumbsUp: ImageVector by lazy {
     )
 }
 
+val AppIcons.ThumbsUpFilled: ImageVector by lazy {
+    appFilledIcon(
+        "AppIcons.ThumbsUpFilled",
+        "M15,5.88L14,10h5.83a2,2 0 0,1 1.92,2.56l-2.33,8A2,2 0 0,1 17.5,22H4a2,2 0 0,1 -2,-2v-8a2,2 0 0,1 2,-2h2.76a2,2 0 0,0 1.79,-1.11L12,2a3.13,3.13 0 0,1 3,3.88Z",
+        "M7,10v12"
+    )
+}
+
 val AppIcons.Download: ImageVector by lazy {
     appIcon(
         "AppIcons.Download",
@@ -478,6 +486,10 @@ val AppIcons.PieChart: ImageVector by lazy {
         "M21.21,15.89A10,10 0 1,1 8,2.83",
         "M22,12A10,10 0 0,0 12,2v10z"
     )
+}
+
+val AppIcons.Gauge: ImageVector by lazy {
+    appIcon("AppIcons.Gauge", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
 }
 
 val AppIcons.Timer: ImageVector by lazy {

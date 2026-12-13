@@ -11,6 +11,7 @@ import java.io.IOException
 object NetworkClient {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .cookieJar(SessionCookieJar())
             .addInterceptor(HeadersInterceptor())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)

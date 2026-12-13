@@ -74,6 +74,7 @@ fun CategoryTile(
 @Composable
 fun CategoryCards(
     shelves: List<BrowseShelf>,
+    modifier: Modifier = Modifier,
     isLoading: Boolean = false,
     gridState: LazyGridState = rememberLazyGridState(),
     showTopShortcuts: Boolean = true,
@@ -84,7 +85,6 @@ fun CategoryCards(
         end = 16.dp,
         bottom = LocalBottomContentPadding.current
     ),
-    modifier: Modifier = Modifier,
     onCategoryPress: (String, String) -> Unit
 ) {
     val allItems = remember(shelves) {

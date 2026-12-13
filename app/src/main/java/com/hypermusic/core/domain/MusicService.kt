@@ -1,5 +1,7 @@
 package com.hypermusic.core.domain
 
+import com.hypermusic.core.model.SearchFilter
+import com.hypermusic.core.model.SearchResults
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.Track
 
@@ -12,7 +14,7 @@ interface MusicService {
         getStreamUrl(videoId, quality, extractionType).map { StreamDescriptor(it) }
     suspend fun getStreamRepresentations(videoId: String): Result<StreamRepresentations> =
         Result.failure(UnsupportedOperationException("Shared stream extraction unavailable"))
-    suspend fun search(query: String): Result<List<Track>>
+    suspend fun search(query: String, filter: SearchFilter? = null): Result<SearchResults>
     suspend fun getSearchSuggestions(query: String): Result<com.hypermusic.core.model.SearchSuggestions>
     suspend fun getExplorePage(browseId: String, countryCode: String? = null): Result<List<BrowseShelf>>
     suspend fun getAlbumDetails(browseId: String): Result<com.hypermusic.core.model.CollectionDetails>

@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.flow.first
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -57,8 +58,16 @@ class HyperMediaService : MediaSessionService() {
         super.onCreate()
         
         val dataSourceFactory = HyperDataSourceFactory(this)
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+        val progressiveFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
+        val koin = org.koin.java.KoinJavaComponent.getKoin()
+        val downloads = koin.get<com.hypermusic.core.data.repository.DownloadAvailability>()
+        val music = koin.get<com.hypermusic.core.domain.MusicService>()
+        val mediaSourceFactory = VideoPlaybackSourceFactory(progressiveFactory, dataSourceFactory, this) { request ->
+            val settings = preferencesManager.userSettingsFlow.first()
+            val quality = if (settings.dataSaverEnabled) "data_saver" else settings.streamQuality
+            resolvePlaybackSource(this, request, quality, downloads, music)
+        }
 
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -93,7 +102,6 @@ class HyperMediaService : MediaSessionService() {
             equalizerManager.attachAudioSession(exoPlayer!!.audioSessionId)
         }
 
-        val koin = org.koin.java.KoinJavaComponent.getKoin()
         coordinator = PlaybackCoordinator(applicationContext, exoPlayer!!, preferencesManager,
             koin.get(), koin.get(), playbackStateStore, koin.get(), koin.get(), localMediaRepository, koin.get())
         CompleteCopyLookup.loadFromDisk(applicationContext)

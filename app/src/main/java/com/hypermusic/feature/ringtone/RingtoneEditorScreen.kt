@@ -2,8 +2,8 @@ package com.hypermusic.feature.ringtone
 
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,7 +94,7 @@ fun RingtoneEditorScreen(onNavigateBack: () -> Unit, viewModel: RingtoneEditorVi
             viewModel.onSaveToRingtonesOnlyClicked()
         },
         onOpenSettings = {
-            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri())) }
                 .onFailure { viewModel.dismissWriteSettingsRationale(); toast.showToast("Open HyperMusic’s system settings to allow ringtone changes.") }
         })
     (state.applyResult as? RingtoneApplyResult.SavedOnly)?.takeIf { it.needsManualSelection }?.let { result ->

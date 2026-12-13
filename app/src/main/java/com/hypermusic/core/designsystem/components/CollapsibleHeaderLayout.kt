@@ -1,8 +1,5 @@
 package com.hypermusic.core.designsystem.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,7 +32,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 
@@ -50,35 +46,14 @@ class CollapsibleHeaderState {
     val headerFraction: Float
         get() = if (headerHeightPx > 0f) (-headerOffset / headerHeightPx).coerceIn(0f, 1f) else 0f
 
-    val isCollapsed: Boolean
-        get() = headerHeightPx > 0f && headerOffset <= -headerHeightPx * 0.95f
-
-    private val animatable = Animatable(0f)
-
-    fun snapOffset(newOffset: Float) {
+    internal fun snapOffset(newOffset: Float) {
         headerOffset = newOffset.coerceIn(-headerHeightPx, 0f)
-    }
-
-    suspend fun animateTo(target: Float) {
-        val clampedTarget = target.coerceIn(-headerHeightPx, 0f)
-        animatable.snapTo(headerOffset)
-        animatable.animateTo(
-            targetValue = clampedTarget,
-            animationSpec = spring(stiffness = 600f, dampingRatio = Spring.DampingRatioNoBouncy)
-        ) {
-            headerOffset = value
-        }
     }
 
     fun snapToExpanded() {
         headerOffset = 0f
     }
 
-    fun snapToCollapsed() {
-        if (headerHeightPx > 0f) {
-            headerOffset = -headerHeightPx
-        }
-    }
 }
 
 @Composable
@@ -93,7 +68,6 @@ fun CollapsibleHeaderLayout(
     headerBackground: Color = MaterialTheme.colorScheme.background,
     headerBrush: Brush? = null,
     scrollAlpha: () -> Float = { if (state.headerFraction > 0f) 1f else 0f },
-    canScrollProvider: () -> Boolean = { true },
     header: @Composable () -> Unit,
     content: @Composable (contentPadding: PaddingValues) -> Unit
 ) {
@@ -101,53 +75,16 @@ fun CollapsibleHeaderLayout(
     val statusBarHeightDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val statusBarHeightPx = with(density) { statusBarHeightDp.toPx() }
 
-    val nestedScrollConnection = remember(state, canScrollProvider) {
+    val nestedScrollConnection = remember(state) {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val delta = available.y
-                val maxCollapse = -state.headerHeightPx
-
-                if (state.headerHeightPx <= 0f) return Offset.Zero
-
-                // 1. Scrolling Down (finger dragging up, delta < 0): collapse header
-                if (delta < 0f) {
-                    if (!canScrollProvider() && state.headerOffset == 0f) {
-                        return Offset.Zero
-                    }
-                    if (state.headerOffset > maxCollapse) {
-                        val newOffset = (state.headerOffset + delta).coerceIn(maxCollapse, 0f)
-                        state.snapOffset(newOffset)
-                        return Offset.Zero
-                    }
-                }
-
-                // 2. Scrolling Up (finger dragging down, delta > 0): quick-return header
-                if (delta > 0f && state.headerOffset < 0f) {
-                    val newOffset = (state.headerOffset + delta).coerceIn(maxCollapse, 0f)
-                    state.snapOffset(newOffset)
-                    return Offset.Zero
-                }
-
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                // Move the header by the scroll distance consumed by the child.
+                if (consumed.y != 0f) state.snapOffset(state.headerOffset + consumed.y)
                 return Offset.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                val maxCollapse = -state.headerHeightPx
-                val offset = state.headerOffset
-
-                if (state.headerHeightPx <= 0f) return super.onPostFling(consumed, available)
-
-                if (offset < 0f && offset > maxCollapse) {
-                    val midPoint = maxCollapse / 2f
-                    val target = if (available.y > 300f || offset > midPoint) {
-                        0f
-                    } else {
-                        maxCollapse
-                    }
-                    state.animateTo(target)
-                }
-
-                return super.onPostFling(consumed, available)
             }
         }
     }
@@ -190,6 +127,7 @@ fun CollapsibleHeaderLayout(
                     .offset { IntOffset(0, state.headerOffset.roundToInt()) }
                     .onSizeChanged {
                         state.headerHeightPx = it.height.toFloat()
+                        state.snapOffset(state.headerOffset)
                     }
                     .drawBehind {
                         val alpha = scrollAlpha()

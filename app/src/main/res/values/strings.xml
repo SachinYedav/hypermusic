@@ -29,4 +29,5 @@
     <string name="widget_shortcut_history">History</string>
     <string name="widget_shortcut_liked">Liked Songs</string>
     <string name="widget_artwork_desc">Track artwork</string>
+    <string name="download_preparing_offline_video">Preparing offline video…</string>
 </resources>

@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -136,7 +137,7 @@ class MainActivity : ComponentActivity() {
     private fun parseShareDeepLink(uri: Uri?): ShareDeepLink? {
         if (uri == null) return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
-        val expectedHost = Uri.parse(BuildConfig.SHARE_SITE_URL).host
+        val expectedHost = BuildConfig.SHARE_SITE_URL.toUri().host
         if (!uri.host.equals(expectedHost, ignoreCase = true) || uri.userInfo != null) return null
         if (uri.port != -1 && uri.port != 443) return null
         if (uri.path != "/open" && uri.path != "/open/") return null

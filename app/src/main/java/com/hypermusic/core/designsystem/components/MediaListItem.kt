@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.theme.ShapeXs
+import com.hypermusic.core.utils.ArtworkQuality
 
 /** Media row with artwork and playback/download status. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -71,7 +73,8 @@ fun MediaListItem(
     isCompact: Boolean = false,
     isExplicit: Boolean = false,
     titleColor: Color = MaterialTheme.colorScheme.onBackground,
-    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    landscapeArtwork: Boolean = false
 ) {
     val indication = if (rippleColor != Color.Unspecified) ripple(color = rippleColor) else ripple()
     val clickModifier = if (onLongClick != null) {
@@ -111,25 +114,29 @@ fun MediaListItem(
         }
 
         val artworkShape = if (isCircular) CircleShape else ShapeXs
+        val artworkFrame = if (landscapeArtwork) Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            else Modifier.fillMaxSize()
         Box(
-            modifier = Modifier
-                .size(imageSize)
-                .clip(artworkShape)
+            modifier = Modifier.size(imageSize),
+            contentAlignment = Alignment.Center
         ) {
-            MediaArtwork(
-                imageUrl = imageUrl,
-                contentDescription = title,
-                trackType = trackType,
-                isDeviceLocal = isDeviceLocal,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (isCurrentTrack) {
-                AnimatedEQ(
-                    isPlaying = isPlaying,
-                    color = Color.White,
-                    modifier = Modifier.matchParentSize()
+            Box(modifier = artworkFrame.clip(artworkShape)) {
+                MediaArtwork(
+                    imageUrl = imageUrl,
+                    contentDescription = title,
+                    trackType = trackType,
+                    isDeviceLocal = isDeviceLocal,
+                    contentScale = ContentScale.Crop,
+                    quality = if (landscapeArtwork) ArtworkQuality.VIDEO_THUMBNAIL else ArtworkQuality.THUMBNAIL,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (isCurrentTrack) {
+                    AnimatedEQ(
+                        isPlaying = isPlaying,
+                        color = Color.White,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
             }
         }
 

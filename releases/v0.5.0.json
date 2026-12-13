@@ -1,0 +1,23 @@
+{
+  "channel": "stable",
+  "summary": "Filter Search, adjust playback speed, find your most-played tracks, and download supported podcast videos.",
+  "details": {
+    "features": [
+      "Search filters. Narrow results with the filters offered for your search. Your current results stay visible while new results load.",
+      "Playback speed. Set a speed from 0.75× to 2× for the current music or video track. Podcast speed is remembered for later listening.",
+      "Most played. Sort Library history by play count to find the tracks you listen to most."
+    ],
+    "improvements": [
+      "Smoother Home browsing. Your current feed stays visible while a selected filter loads, with a loading outline on that filter.",
+      "Release notes at a glance. Color-coded sections make features, improvements, and fixes easier to scan.",
+      "Playlist and album rows. Supported video tracks show a widescreen thumbnail while titles stay aligned.",
+      "Smaller app download. The v0.5.0 APK is about 23% smaller than v0.4.1."
+    ],
+    "fixes": [
+      "Filter errors. If a Home, Search, or queue filter can't load, a brief message appears and your current content stays visible.",
+      "Video playback. Play supported music videos and video podcast episodes in the player.",
+      "Original audio. When an original-language version is available, HyperMusic prefers it over dubbed audio.",
+      "Offline podcast video. Download supported episodes with video for offline viewing. If video isn't available, choose Download audio when audio is offered."
+    ]
+  }
+}

@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -370,8 +371,9 @@ fun LibraryScreen(
             }
         }
 
-        val displayItems = remember(rawDisplayItems, sortMode) {
+        val displayItems = remember(rawDisplayItems, activeChip, sortMode) {
             when (sortMode) {
+                MOST_PLAYED_SORT -> rawDisplayItems
                 "Alphabetical" -> rawDisplayItems.sortedBy { it.title.lowercase() }
                 else -> rawDisplayItems.sortedByDescending { it.timestamp }
             }
@@ -416,7 +418,7 @@ fun LibraryScreen(
         }
 
         var deviceTapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        var deviceTapSeq by remember { mutableStateOf(0L) }
+        var deviceTapSeq by remember { mutableLongStateOf(0L) }
 
         fun playFilteredTrack(item: LibraryDisplayItem) {
             val tracksPool = displayItems.mapNotNull { it.track }
@@ -520,9 +522,6 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize(),
             state = headerState,
             scrollAlpha = scrollAlpha,
-            canScrollProvider = {
-                listState.canScrollForward || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-            },
             header = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -568,7 +567,8 @@ fun LibraryScreen(
                     )
 
                     LibrarySortBar(
-                        currentSort = sortMode,
+                        currentSort = if (activeChip == "History" && sortMode == "Recently added") "Recently played" else sortMode,
+                        showMostPlayed = activeChip == "History",
                         onSortSelected = { viewModel.setSortMode(it) },
                         isGridView = isGridView,
                         onToggleViewMode = { viewModel.toggleViewMode() }

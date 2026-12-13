@@ -1,7 +1,7 @@
 package com.hypermusic.feature.settings.screens
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -132,7 +132,7 @@ fun AboutScreen(
                             label = "Source Code (GitHub)",
                             isExternal = true,
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.PROJECT_REPOSITORY_URL))
+                                val intent = Intent(Intent.ACTION_VIEW, BuildConfig.PROJECT_REPOSITORY_URL.toUri())
                                 context.startActivity(intent)
                             }
                         )
@@ -142,7 +142,7 @@ fun AboutScreen(
                             isExternal = true,
                             isLast = true,
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("${BuildConfig.PROJECT_REPOSITORY_URL}/issues"))
+                                val intent = Intent(Intent.ACTION_VIEW, "${BuildConfig.PROJECT_REPOSITORY_URL}/issues".toUri())
                                 context.startActivity(intent)
                             }
                         )

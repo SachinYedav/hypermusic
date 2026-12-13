@@ -64,7 +64,7 @@ fun PlayerActionChips(
         ) {
             item(key = "like") {
                 ActionChip(
-                    icon = AppIcons.ThumbsUp,
+                    icon = if (isLiked) AppIcons.ThumbsUpFilled else AppIcons.ThumbsUp,
                     label = if (isLiked) "Liked" else "Like",
                     titleText = titleText,
                     isActive = isLiked,

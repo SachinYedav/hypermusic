@@ -6,6 +6,7 @@ import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseItem
 import com.hypermusic.core.extractor.models.ExtractedSearchSuggestions
 import com.hypermusic.core.utils.Logger
+import com.hypermusic.core.model.SearchFilter
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -60,35 +61,34 @@ object SearchParser {
         }
     }
 
+    data class Result(
+        val items: List<BrowseItem>,
+        val filters: List<SearchFilter>,
+        val selectedFilter: SearchFilter?
+    )
+
     @Throws(ParsingException::class)
-    fun parseSearchResponse(jsonString: String): Array<BrowseItem> {
+    fun parseSearchResponse(jsonString: String): Result {
         val items = mutableListOf<BrowseItem>()
         try {
             val root = JSONObject(jsonString)
-
-            var contents = root.optJSONObject("contents")
-                ?.optJSONObject("tabbedSearchResultsRenderer")
-                ?.optJSONArray("tabs")
-                ?.optJSONObject(0)
-                ?.optJSONObject("tabRenderer")
-                ?.optJSONObject("content")
+            val content = root.optJSONObject("contents")
+            val tabs = content?.optJSONObject("tabbedSearchResultsRenderer")?.optJSONArray("tabs")
+            val tab = tabs?.let { entries ->
+                (0 until entries.length()).asSequence()
+                    .mapNotNull { entries.optJSONObject(it)?.optJSONObject("tabRenderer") }
+                    .firstOrNull { it.optBoolean("selected") }
+                    ?: entries.optJSONObject(0)?.optJSONObject("tabRenderer")
+            }
+            val sectionList = tab?.optJSONObject("content")
                 ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents")
-
-            if (contents == null) {
-                contents = root.optJSONObject("contents")
-                    ?.optJSONObject("twoColumnSearchResultsRenderer")
+                ?: content?.optJSONObject("twoColumnSearchResultsRenderer")
                     ?.optJSONObject("primaryContents")
                     ?.optJSONObject("sectionListRenderer")
-                    ?.optJSONArray("contents")
-            }
+                ?: content?.optJSONObject("sectionListRenderer")
+                ?: throw ParsingException("Unrecognized search response")
 
-            if (contents == null) {
-                contents = root.optJSONObject("contents")
-                    ?.optJSONObject("sectionListRenderer")
-                    ?.optJSONArray("contents")
-            }
-
+            val contents = sectionList.optJSONArray("contents")
             if (contents != null) {
                 for (i in 0 until contents.length()) {
                     val section = contents.optJSONObject(i) ?: continue
@@ -116,10 +116,26 @@ object SearchParser {
                 }
             }
 
-            Logger.i("SearchParser: Successfully extracted ${items.size} search items.")
-            return items.toTypedArray()
+            val chips = sectionList.optJSONObject("header")?.optJSONObject("chipCloudRenderer")
+                ?.optJSONArray("chips")
+            val filters = mutableListOf<SearchFilter>()
+            var selectedFilter: SearchFilter? = null
+            for (index in 0 until (chips?.length() ?: 0)) {
+                val chip = chips?.optJSONObject(index)?.optJSONObject("chipCloudChipRenderer") ?: continue
+                val endpoint = chip.optJSONObject("navigationEndpoint")?.optJSONObject("searchEndpoint")
+                    ?: continue
+                val query = (endpoint.opt("query") as? String)?.takeIf { it.isNotBlank() }
+                val params = (endpoint.opt("params") as? String)?.takeIf { it.isNotBlank() }
+                val title = JsonUtils.getTextFromContainer(chip, "text").trim()
+                if (title.isBlank() || (query == null && params == null)) continue
+                val filter = SearchFilter(title, query, params)
+                filters.add(filter)
+                if (chip.optBoolean("isSelected")) selectedFilter = filter
+            }
+            return Result(items, filters.distinctBy { it.query to it.params }, selectedFilter)
+        } catch (e: ParsingException) {
+            throw e
         } catch (e: Exception) {
-            Logger.e("SearchParser: Failed to parse search response JSON", e)
             throw ParsingException("Failed to parse search response JSON", cause = e)
         }
     }

@@ -20,14 +20,22 @@ class DownloadFinalizer(
     companion object {
         private val files = Mutex()
         private val ownedName = Regex("[A-Za-z0-9_-]+\\.[a-f0-9]{16}\\.[a-z0-9]+")
+        private val ownedVideoPart = Regex("[A-Za-z0-9_-]+\\.[a-f0-9]{16}\\.video\\.mp4")
         suspend fun <T> withExclusiveFiles(action: suspend () -> T): T = files.withLock { action() }
     }
 
-    suspend fun finish(temp: File, target: File, record: DownloadEntity, queue: DownloadQueueEntity, artwork: String?): Boolean =
+    suspend fun finish(
+        temp: File,
+        target: File,
+        record: DownloadEntity,
+        queue: DownloadQueueEntity,
+        artwork: String?,
+        videoTemp: File? = null
+    ): Boolean =
         withExclusiveFiles {
             val current = downloads.getQueueItem(record.trackId)
             if (current?.addedAt != queue.addedAt || current.status != "DOWNLOADING") return@withExclusiveFiles false
-            stage(temp, target, record, queue, artwork)
+            stage(temp, target, record, queue, artwork, videoTemp)
             val committed = downloads.completeDownload(record, target.canonicalPath, artwork, queue.addedAt)
             if (committed) receipt(target).delete()
             // A failed/paused commit keeps the receipt for recovery. It never advertises an orphan.
@@ -35,19 +43,39 @@ class DownloadFinalizer(
         }
 
     /** Stages the file and recovery receipt; the caller must hold the file lock. */
-    internal fun stage(temp: File, target: File, record: DownloadEntity, queue: DownloadQueueEntity, artwork: String?) {
+    internal fun stage(
+        temp: File, target: File, record: DownloadEntity, queue: DownloadQueueEntity,
+        artwork: String?, videoTemp: File?
+    ) {
         checkOwned(target)
-        require(temp.canonicalFile.parentFile == directory.canonicalFile)
-        if (!temp.isFile || record.sizeBytes <= 0 || temp.length() != record.sizeBytes) throw IOException("Incomplete download")
+        val videoBytes = record.videoSizeBytes
+        require((videoTemp == null) == (videoBytes == null))
+        val primaryBytes = record.sizeBytes - (videoBytes ?: 0L)
+        checkPart(temp, primaryBytes)
+        val videoTarget = if (videoTemp != null && videoBytes != null) {
+            require(record.hasVideo == true)
+            checkPart(videoTemp, videoBytes)
+            target.offlineVideoPart().also { require(it.canonicalFile.parentFile == directory.canonicalFile) }
+        } else null
         val json = JSONObject().put("version", 1).put("trackId", record.trackId)
             .put("file", target.name).put("size", record.sizeBytes).put("queuedAt", queue.addedAt)
             .put("downloadedAt", record.downloadedAt).put("mimeType", record.mimeType)
             .put("formatId", record.formatId).put("hasVideo", record.hasVideo).put("artwork", artwork)
+            .put("videoSizeBytes", videoBytes)
         val pending = receipt(target)
         val output = pending.startWrite()
         try { output.write(json.toString().toByteArray(Charsets.UTF_8)); pending.finishWrite(output) }
         catch (e: Exception) { pending.failWrite(output); throw e }
-        if (!temp.renameTo(target) || target.length() != record.sizeBytes) throw IOException("Download finalization failed")
+        if (videoTemp != null && videoTarget != null && !videoTemp.renameTo(videoTarget)) {
+            throw IOException("Video part finalization failed")
+        }
+        if (!temp.renameTo(target)) {
+            if (videoTemp != null && videoTarget != null) videoTarget.renameTo(videoTemp)
+            throw IOException("Download finalization failed")
+        }
+        if (DownloadAvailability.inspect(target, record).state != DownloadState.VALID) {
+            throw IOException("Incomplete finalized download")
+        }
     }
 
     suspend fun recover() = withExclusiveFiles {
@@ -66,26 +94,40 @@ class DownloadFinalizer(
                 target.canonicalFile.parentFile != directory.canonicalFile) { atomic.delete(); continue }
             val existing = tracks.getTrackById(id)
             val recorded = existing?.localFilePath?.let { File(it).canonicalPath } == target.canonicalPath
-            val expected = json.optLong("size")
-            val valid = DownloadAvailability.inspect(target, expected, true).state == DownloadState.VALID
-            if (recorded && downloads.getDownload(id)?.sizeBytes == expected && valid) { atomic.delete(); continue }
+            val record = DownloadEntity(
+                id, json.optLong("downloadedAt"), json.optLong("size"), "COMPLETED",
+                json.nullableString("mimeType"), json.nullableString("formatId"),
+                if (json.has("hasVideo") && !json.isNull("hasVideo")) json.optBoolean("hasVideo") else null,
+                if (json.has("videoSizeBytes") && !json.isNull("videoSizeBytes")) json.optLong("videoSizeBytes") else null
+            )
+            val parts = finalizedFiles(target, record)
+            if (parts.any { it.canonicalFile.parentFile != directory.canonicalFile }) { atomic.delete(); continue }
+            val valid = DownloadAvailability.inspect(target, record).state == DownloadState.VALID
+            if (recorded && valid && downloads.getDownload(id)?.let {
+                    it.sizeBytes == record.sizeBytes && it.videoSizeBytes == record.videoSizeBytes
+                } == true
+            ) { atomic.delete(); continue }
             val queue = downloads.getQueueItem(id)
             if (queue != null && queue.addedAt == json.optLong("queuedAt") && valid) {
-                val record = DownloadEntity(id, json.getLong("downloadedAt"), expected, "COMPLETED",
-                    json.nullableString("mimeType"), json.nullableString("formatId"),
-                    if (json.has("hasVideo") && !json.isNull("hasVideo")) json.getBoolean("hasVideo") else null)
                 val artwork = json.nullableString("artwork")?.takeIf { File(it).isFile }
                 if (downloads.completeDownload(record, target.canonicalPath, artwork, queue.addedAt, allowPending = true)) atomic.delete()
-                else retained += target.canonicalPath // A user-paused queue remains paused.
+                else retained += parts.map { it.canonicalPath } // A user-paused queue remains paused.
             } else {
-                if (!recorded && target.exists() && !target.delete()) throw IOException("Orphan download cleanup failed")
+                if (!recorded) parts.forEach {
+                    if (it.exists() && !it.delete()) throw IOException("Orphan download cleanup failed")
+                }
                 atomic.delete()
             }
         }
         // Remove unreferenced finalized files that have no recovery receipt.
-        val referenced = downloads.getAllDownloadedTrackIds().mapNotNull { tracks.getTrackById(it)?.localFilePath }
-            .map { File(it).canonicalPath }.toSet()
-        directory.listFiles().orEmpty().filter { it.isFile && ownedName.matches(it.name) }.forEach {
+        val referenced = downloads.getAllDownloadedTrackIds().flatMap { id ->
+            val path = tracks.getTrackById(id)?.localFilePath ?: return@flatMap emptyList()
+            val record = downloads.getDownload(id) ?: return@flatMap emptyList()
+            finalizedFiles(File(path), record).map { it.canonicalPath }
+        }.toSet()
+        directory.listFiles().orEmpty().filter {
+            it.isFile && (ownedName.matches(it.name) || ownedVideoPart.matches(it.name))
+        }.forEach {
             if (it.canonicalPath !in referenced && it.canonicalPath !in retained && !it.delete()) throw IOException("Orphan download cleanup failed")
         }
     }
@@ -93,6 +135,14 @@ class DownloadFinalizer(
     private fun checkOwned(file: File) {
         require(file.canonicalFile.parentFile == directory.canonicalFile && ownedName.matches(file.name))
     }
+    private fun checkPart(file: File, bytes: Long) {
+        require(file.canonicalFile.parentFile == directory.canonicalFile)
+        if (!file.isFile || bytes <= 0 || file.length() != bytes) throw IOException("Incomplete download")
+    }
+    private fun finalizedFiles(file: File, record: DownloadEntity): List<File> =
+        if (record.videoSizeBytes != null) listOf(file, file.offlineVideoPart())
+        else listOf(file)
+
     private fun receipt(file: File) = AtomicFile(File(directory, file.name + ".pending"))
     private fun JSONObject.nullableString(key: String) = if (!has(key) || isNull(key)) null else getString(key)
 }

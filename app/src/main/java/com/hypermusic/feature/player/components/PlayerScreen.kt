@@ -33,6 +33,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.runtime.LaunchedEffect
+import com.hypermusic.core.player.playbackSpeedPresets
+import com.hypermusic.feature.settings.components.SelectionOption
+import com.hypermusic.feature.settings.components.SettingsSelectionSheet
 import com.hypermusic.core.model.isDeviceOrigin
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.rememberCoroutineScope
@@ -127,6 +130,10 @@ fun PlayerScreen(
     val shuffleModeEnabled = uiState.shuffleModeEnabled
     val repeatMode = uiState.repeatMode
     val activeEntryId = currentTrack?.let { it.queueEntryId ?: it.id }
+    val speedState by playerViewModel.playbackSpeed.collectAsState()
+    val playbackSpeed = speedState.speed.takeIf { speedState.entryId == activeEntryId } ?: 1f
+    var showPlaybackSpeed by remember(activeEntryId) { mutableStateOf(false) }
+    val canChoosePlaybackSpeed = currentTrack?.let { it.queueEntryId != null && MediaActionHandler.isPlayable(it) } == true
     val isDeviceTrack = currentTrack?.isDeviceOrigin() == true
     val syncedMode = uiState.playbackMode.takeIf { !isDeviceTrack && activeEntryId != null && it.entryId == activeEntryId }
     val mode = when {
@@ -147,8 +154,8 @@ fun PlayerScreen(
             }
         )
     }
-    LaunchedEffect(syncedMode?.entryId, syncedMode?.video) {
-        if (syncedMode?.video == VideoAvailability.FAILED) {
+    LaunchedEffect(syncedMode?.entryId, syncedMode?.video, syncedMode?.effective) {
+        if (syncedMode?.video == VideoAvailability.FAILED && syncedMode.effective != PlaybackMode.VIDEO) {
             toastViewModel.showToast("Couldn't load video · Retry", ToastType.INFO)
         }
     }
@@ -565,6 +572,9 @@ fun PlayerScreen(
                 onTogglePlay = { playerViewModel.togglePlayPause() },
                 onSkipNext = { playerViewModel.skipNext() },
                 onSkipPrevious = { playerViewModel.skipPrevious() },
+                podcastSpeed = currentTrack?.takeIf { canChoosePlaybackSpeed && !isDeviceTrack && MediaActionHandler.isPodcastEpisode(it) }
+                    ?.let { playbackSpeed },
+                onOpenPlaybackSpeed = { showPlaybackSpeed = true },
                 onToggleShuffle = { playerViewModel.toggleShuffle() },
                 onToggleRepeat = { playerViewModel.toggleRepeat() }
             )
@@ -739,6 +749,11 @@ fun PlayerScreen(
         if (showPlayerMenu && currentTrack != null) {
             PlayerMenuSheet(
                 track = currentTrack,
+                playbackSpeed = playbackSpeed.takeIf { canChoosePlaybackSpeed },
+                onOpenPlaybackSpeed = {
+                    showPlayerMenu = false
+                    showPlaybackSpeed = true
+                },
                 onDismissRequest = { showPlayerMenu = false },
                 onStartMix = { track ->
                     showPlayerMenu = false
@@ -788,6 +803,20 @@ fun PlayerScreen(
                 onClearQueue = {
                     showPlayerMenu = false
                     onClearQueue()
+                }
+            )
+        }
+
+        if (showPlaybackSpeed && canChoosePlaybackSpeed && activeEntryId != null) {
+            SettingsSelectionSheet(
+                visible = true,
+                onClose = { showPlaybackSpeed = false },
+                title = "Playback speed",
+                options = remember { playbackSpeedPresets.map { SelectionOption(it.toString(), playbackSpeedLabel(it)) } },
+                selectedValue = playbackSpeed.toString(),
+                onSelect = { value ->
+                    value.toFloatOrNull()?.let { playerViewModel.setPlaybackSpeed(activeEntryId, it) }
+                    showPlaybackSpeed = false
                 }
             )
         }

@@ -1,9 +1,12 @@
 package com.hypermusic.core.player
 
+import com.hypermusic.core.data.local.entity.DownloadEntity
 import com.hypermusic.core.data.repository.AvailableDownload
+import com.hypermusic.core.data.repository.DownloadAvailability
 import com.hypermusic.core.data.repository.DownloadState
 import com.hypermusic.core.data.repository.PlaybackSnapshotCodec
 import com.hypermusic.core.data.repository.PlaybackStateSnapshot
+import com.hypermusic.core.data.repository.offlineVideoPart
 import com.hypermusic.core.data.repository.restoreQueue
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.domain.StreamDescriptor
@@ -20,9 +23,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class PlaybackModeTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
     private val audio = StreamDescriptor("https://example.test/audio?expire=4000")
     private val video = StreamDescriptor("https://example.test/video?expire=5000", hasVideo = true)
     private val audioOnly = StreamRepresentations(mapOf("normal" to audio), null)
@@ -99,6 +107,25 @@ class PlaybackModeTest {
     }
 
     @Test
+    fun offlineVideoPairRequiresBothExpectedFiles() {
+        val audioFile = files.newFile("episode.0123456789abcdef.webm").apply { writeBytes(ByteArray(4)) }
+        val videoFile = audioFile.offlineVideoPart()
+        val record = DownloadEntity("episode", 0, 10, hasVideo = true, videoSizeBytes = 6)
+
+        assertEquals(DownloadState.MISSING, DownloadAvailability.inspect(audioFile, record).state)
+        videoFile.writeBytes(ByteArray(5))
+        assertEquals(DownloadState.INCOMPLETE, DownloadAvailability.inspect(audioFile, record).state)
+
+        videoFile.writeBytes(ByteArray(6))
+        val complete = DownloadAvailability.inspect(audioFile, record)
+        assertEquals(DownloadState.VALID, complete.state)
+        assertEquals(audioFile, complete.file)
+        assertEquals(videoFile, complete.fileForVideo { error("Verified split video needs no legacy inspection") })
+        assertEquals(DownloadState.INCOMPLETE,
+            DownloadAvailability.inspect(audioFile, record.copy(status = "DOWNLOADING")).state)
+    }
+
+    @Test
     fun audioDownloadDoesNotShadowVideoAndCompleteVideoWorksOffline() = runBlocking {
         assertEquals(video.url, choosePlaybackResource(
             "video", false, true, { if (it == "audio") "audio download" else null },
@@ -133,6 +160,24 @@ class PlaybackModeTest {
             "video", true, true, { if (it == "audio") "working downloaded audio" else null },
             { Result.failure(IOException("Video failed")) }, "normal", StreamDescriptor::url
         ))
+    }
+
+    @Test
+    fun splitVideoIsPreferredRemotelyAndFallsBackToCombinedWhenNeeded() = runBlocking {
+        val split = video.copy(url = "https://example.com/split")
+        val streams = audioOnly.copy(splitVideo = split)
+        suspend fun select(candidates: StreamRepresentations, localVideo: String? = null): String =
+            choosePlaybackResource(
+                "video", true, true, { if (it == "video") localVideo else null },
+                { Result.success(candidates) }, "normal", StreamDescriptor::url,
+                { videoPart, audioPart -> "${videoPart.url}+${audioPart.url}" }
+            )
+        assertEquals("${split.url}+${audio.url}", select(streams))
+        assertEquals("${split.url}+${audio.url}", select(streams.copy(video = video)))
+        assertEquals(video.url, select(streams.copy(video = video, audio = emptyMap())))
+        assertEquals("local", select(streams, "local"))
+        val failure = runCatching { select(streams.copy(audio = emptyMap())) }.exceptionOrNull()
+        assertEquals(VideoAvailability.NO_VIDEO, (failure as VideoUnavailable).availability)
     }
 
     @Test
@@ -234,6 +279,89 @@ class PlaybackModeTest {
                 cached = audioOnly,
                 hasLocalVideo = true
             )
+        )
+    }
+
+    @Test
+    fun speculativeExtractionWaitsWhileForegroundIsActive() = runBlocking {
+        withTimeout(5_000) {
+            val playable = StreamRepresentations(mapOf("normal" to audio.copy(url = "https://example.test/a")), null)
+            val fgStarted = CompletableDeferred<Unit>()
+            val fgFinish = CompletableDeferred<Unit>()
+            val speculativeEntered = CompletableDeferred<Unit>()
+            val fgId = UUID.randomUUID().toString()
+            val specId = UUID.randomUUID().toString()
+            val music = extractionService { id ->
+                if (id == fgId) {
+                    fgStarted.complete(Unit)
+                    fgFinish.await()
+                } else {
+                    speculativeEntered.complete(Unit)
+                }
+                Result.success(playable)
+            }
+            val fg = async { StreamResolutionCoordinator.resolveRepresentations(fgId, music, checkVideo = false) }
+            fgStarted.await()
+            val spec = async(start = CoroutineStart.UNDISPATCHED) {
+                StreamResolutionCoordinator.resolveRepresentations(specId, music, checkVideo = false, prefetch = true)
+            }
+            kotlinx.coroutines.yield()
+            assertFalse(speculativeEntered.isCompleted)
+            fgFinish.complete(Unit)
+            assertTrue(fg.await().isSuccess)
+            assertTrue(spec.await().isSuccess)
+            assertTrue(speculativeEntered.isCompleted)
+        }
+    }
+
+    @Test
+    fun foregroundExtractionsAreNotBlockedByActiveDownload() = runBlocking {
+        withTimeout(5_000) {
+            val playable = StreamRepresentations(mapOf("normal" to audio.copy(url = "https://example.test/fg")), null)
+            val dlStarted = CompletableDeferred<Unit>()
+            val dlFinish = CompletableDeferred<Unit>()
+            val fg1Started = CompletableDeferred<Unit>()
+            val fg1Finish = CompletableDeferred<Unit>()
+            val fg2Entered = CompletableDeferred<Unit>()
+            val dlId = UUID.randomUUID().toString()
+            val fg1Id = UUID.randomUUID().toString()
+            val fg2Id = UUID.randomUUID().toString()
+            val music = extractionService { id ->
+                when (id) {
+                    dlId -> { dlStarted.complete(Unit); dlFinish.await() }
+                    fg1Id -> { fg1Started.complete(Unit); fg1Finish.await() }
+                    fg2Id -> fg2Entered.complete(Unit)
+                }
+                Result.success(playable)
+            }
+            val dl = async { StreamResolutionCoordinator.resolveRepresentations(dlId, music, checkVideo = false, backgroundDownload = true) }
+            dlStarted.await()
+            val fg1 = async { StreamResolutionCoordinator.resolveRepresentations(fg1Id, music, checkVideo = false) }
+            fg1Started.await()
+            val fg2 = async { StreamResolutionCoordinator.resolveRepresentations(fg2Id, music, checkVideo = false) }
+            fg2Entered.await()
+            fg1Finish.complete(Unit)
+            dlFinish.complete(Unit)
+            assertTrue(fg2.await().isSuccess)
+            assertTrue(fg1.await().isSuccess)
+            assertTrue(dl.await().isSuccess)
+        }
+    }
+
+    @Test
+    fun botCheckErrorsClassifySeparatelyFromExpiredUrls() {
+        val botCause = IOException(
+            "Video source resolution failed",
+            org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException("Sign in to confirm you're not a bot")
+        )
+        val captchaCause = org.schabi.newpipe.extractor.exceptions.ReCaptchaException("captcha", "https://example.test")
+        assertEquals(
+            PlaybackFailure.BOT_CHECK,
+            PlaybackFailure.classify(androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED, botCause)
+        )
+        assertEquals(
+            PlaybackFailure.BOT_CHECK,
+            PlaybackFailure.classify(androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED, captchaCause)
         )
     }
 

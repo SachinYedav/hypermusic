@@ -1,7 +1,7 @@
 {
   "privacy": {
     "title": "Privacy Policy",
-    "lastUpdated": "November 24, 2026",
+    "lastUpdated": "December 13, 2026",
     "sections": [
       {
         "title": "This website",
@@ -20,7 +20,7 @@
       {
         "title": "Search, streaming, and lyrics",
         "paragraphs": [
-          "Online searches and suggestions send search text to YouTube Music. Streaming and discovery contact YouTube, YouTube Music, and their media servers. Artwork can be loaded from remote image servers. These services receive network information such as your IP address and request headers.",
+          "Online searches and suggestions send search text to YouTube Music. When you select a search filter, that choice is sent with the search request. Streaming and discovery contact YouTube, YouTube Music, and their media servers. Artwork can be loaded from remote image servers. These services receive network information such as your IP address and request headers. For YouTube service requests, the app may temporarily keep session cookies in memory and reuse them for later requests; these cookies are not saved as part of your local library.",
           "Lyrics lookups can send a track title, artist, and available duration to LRCLIB, including for tracks stored on your device. For online tracks, the app can use YouTube Music lyrics as a fallback. When you request a translation, the app sends the lyrics text and target language to Google Translate.",
           "These providers handle requests on their own services. Google's Privacy Policy explains its data practices for services such as YouTube, YouTube Music, and Google Translate. LRCLIB handles lyric lookup requests separately from HyperMusic."
         ]

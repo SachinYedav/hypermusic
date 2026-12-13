@@ -67,7 +67,8 @@ class PlayerContentRepositoryTest {
                 Result.success(HomeContinuationData(emptyList(), null))
             override suspend fun getStreamUrl(videoId: String, quality: String, extractionType: String) =
                 Result.failure<String>(UnsupportedOperationException())
-            override suspend fun search(query: String) = Result.success(emptyList<Track>())
+            override suspend fun search(query: String, filter: com.hypermusic.core.model.SearchFilter?) =
+            Result.success(com.hypermusic.core.model.SearchResults(emptyList()))
             override suspend fun getSearchSuggestions(query: String) = Result.success(SearchSuggestions())
             override suspend fun getExplorePage(browseId: String, countryCode: String?) = Result.success(emptyList<BrowseShelf>())
             override suspend fun getAlbumDetails(browseId: String) = Result.failure<CollectionDetails>(UnsupportedOperationException())

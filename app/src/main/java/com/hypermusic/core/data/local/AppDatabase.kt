@@ -25,7 +25,7 @@ import com.hypermusic.core.data.local.entity.*
         DiscoveryCacheEntity::class,
         EpisodeProgressEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +41,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun episodeProgressDao(): EpisodeProgressDao
 
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE DownloadQueue ADD COLUMN audioOnly INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE Downloads ADD COLUMN videoSizeBytes INTEGER")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""

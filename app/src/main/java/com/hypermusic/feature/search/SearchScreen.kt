@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.hypermusic.core.designsystem.components.EmptyStateView
 import com.hypermusic.core.designsystem.components.ErrorStateView
 import com.hypermusic.core.designsystem.components.ScreenWrapper
+import com.hypermusic.core.designsystem.components.AppFilterChipsRow
 import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.Search
@@ -128,10 +130,10 @@ fun SearchScreen(
                 type = ToastType.ERROR,
                 primaryAction = ToastAction("Install") {
                     try {
-                        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.googlequicksearchbox"))
+                        val marketIntent = Intent(Intent.ACTION_VIEW, "market://details?id=com.google.android.googlequicksearchbox".toUri())
                         context.startActivity(marketIntent)
                     } catch (e: Exception) {
-                        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox"))
+                        val webIntent = Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox".toUri())
                         context.startActivity(webIntent)
                     }
                 },
@@ -179,6 +181,14 @@ fun SearchScreen(
         focusManager.clearFocus()
     }
 
+    androidx.compose.runtime.LaunchedEffect(viewModel, toastViewModel) {
+        viewModel.filterFailures.collect {
+            toastViewModel.showToast("Couldn't load results", ToastType.ERROR)
+        }
+    }
+
+    val filterHeader = (uiState as? SearchUiState.Success)
+        ?.takeIf { !(isFocused && query.length >= 2) && it.filters.isNotEmpty() }
     val suggestionsListState = rememberLazyListState()
     val resultsListState = rememberLazyListState()
     val categoryGridState = rememberLazyGridState()
@@ -220,6 +230,18 @@ fun SearchScreen(
                 },
                 focusRequester = focusRequester
             )
+
+            if (filterHeader != null) {
+                AppFilterChipsRow(
+                    chips = filterHeader.filters,
+                    activeChip = filterHeader.activeFilter,
+                    onChipSelect = viewModel::selectFilter,
+                    titleProvider = { it.title },
+                    isEqual = { a, b -> a.query == b.query && a.params == b.params },
+                    isLoading = filterHeader.isFiltering,
+                    loadingChip = filterHeader.pendingFilter
+                )
+            }
 
             if (dividerAlpha > 0f) {
                 HorizontalDivider(
@@ -324,7 +346,11 @@ fun SearchScreen(
                             }
                         }
                         is SearchUiState.Success -> {
-                            val results = (uiState as SearchUiState.Success).results
+                            val state = uiState as SearchUiState.Success
+                            val results = state.results
+                            androidx.compose.runtime.LaunchedEffect(state.query, state.activeFilter) {
+                                if (results.isNotEmpty()) resultsListState.scrollToItem(0)
+                            }
                             if (results.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     EmptyStateView(

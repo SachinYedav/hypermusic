@@ -22,10 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hypermusic.R
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.data.local.entity.DownloadQueueWithTrack
 import com.hypermusic.core.data.repository.DownloadRepository
@@ -41,6 +43,7 @@ fun DownloadScreen(
     preferencesManager: com.hypermusic.core.datastore.PreferencesManager = koinInject()
 ) {
     val queueItems by downloadRepository.getQueueItemsWithTracks().collectAsState(initial = emptyList())
+    val preparingOfflineVideo by downloadRepository.preparingOfflineVideo.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val userSettings by preferencesManager.userSettingsFlow.collectAsState(initial = com.hypermusic.core.model.UserSettings())
@@ -242,6 +245,7 @@ fun DownloadScreen(
                         key = { it.queueEntity.id }
                     ) { item ->
                         DownloadQueueItemCard(
+                            isPreparingVideo = (item.queueEntity.id to item.queueEntity.addedAt) in preparingOfflineVideo,
                             item = item,
                             isWaitingForWifi = isWaitingForWifi,
                             onPause = {
@@ -252,6 +256,11 @@ fun DownloadScreen(
                             onResume = {
                                 coroutineScope.launch {
                                     downloadRepository.resumeDownload(item.queueEntity.trackId)
+                                }
+                            },
+                            onDownloadAudio = {
+                                coroutineScope.launch {
+                                    downloadRepository.downloadAudioInstead(item.queueEntity.trackId)
                                 }
                             },
                             onCancel = {
@@ -272,8 +281,10 @@ fun DownloadScreen(
 fun DownloadQueueItemCard(
     item: DownloadQueueWithTrack,
     isWaitingForWifi: Boolean = false,
+    isPreparingVideo: Boolean = false,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onDownloadAudio: () -> Unit,
     onCancel: () -> Unit
 ) {
     val track = item.track
@@ -324,7 +335,19 @@ fun DownloadQueueItemCard(
             
             Spacer(modifier = Modifier.height(4.dp))
             
-            if (entity.status == "DOWNLOADING") {
+            if (entity.status == "DOWNLOADING" && isPreparingVideo) {
+                Text(
+                    text = stringResource(R.string.download_preparing_offline_video),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                )
+            } else if (entity.status == "DOWNLOADING") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator(
                         progress = { progressPercent },
@@ -345,7 +368,9 @@ fun DownloadQueueItemCard(
                     )
                 }
             } else {
-                val statusText = if (entity.status == "PENDING") {
+                val statusText = if (entity.status == "VIDEO_UNAVAILABLE") {
+                    "Video unavailable"
+                } else if (entity.status == "PENDING") {
                     if (isWaitingForWifi) "Waiting for Wi-Fi" else "Queued"
                 } else {
                     entity.status.lowercase().replaceFirstChar { it.uppercase() }
@@ -364,7 +389,11 @@ fun DownloadQueueItemCard(
         Spacer(modifier = Modifier.width(12.dp))
         
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (entity.status == "FAILED") {
+            if (entity.status == "VIDEO_UNAVAILABLE") {
+                androidx.compose.material3.TextButton(onClick = onDownloadAudio) {
+                    Text("Download audio")
+                }
+            } else if (entity.status == "FAILED") {
                 IconButton(
                     onClick = onResume,
                     modifier = Modifier.size(36.dp)

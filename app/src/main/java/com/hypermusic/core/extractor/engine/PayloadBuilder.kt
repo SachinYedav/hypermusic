@@ -17,10 +17,11 @@ object PayloadBuilder {
         return context
     }
 
-    fun buildSearchPayload(query: String, hl: String = "en", gl: String = "IN"): String {
+    fun buildSearchPayload(query: String, hl: String = "en", gl: String = "IN", params: String? = null): String {
         val payload = JSONObject()
         payload.put("context", buildContext(hl, gl))
         payload.put("query", query)
+        if (params != null) payload.put("params", params)
         return payload.toString()
     }
 

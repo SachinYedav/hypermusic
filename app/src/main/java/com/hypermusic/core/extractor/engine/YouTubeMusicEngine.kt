@@ -2,13 +2,13 @@ package com.hypermusic.core.extractor.engine
 
 import com.hypermusic.core.extractor.errors.EngineException
 import com.hypermusic.core.extractor.errors.ExtractorException
-import com.hypermusic.core.extractor.models.BrowseItem
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.ExtractedLyrics
 import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.models.WatchNextResult
 import com.hypermusic.core.extractor.network.NetworkClient
 import com.hypermusic.core.utils.Logger
+import com.hypermusic.core.extractor.parsers.SearchParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -33,11 +33,11 @@ object YouTubeMusicEngine {
         NewPipe.init(NewPipeDownloader.instance, Localization.DEFAULT)
     }
 
-    fun search(query: String, hl: String = "en", gl: String = "IN"): Array<BrowseItem> {
+    suspend fun search(query: String, hl: String, gl: String, params: String?): SearchParser.Result {
         return try {
             Logger.d("Engine: Searching for '$query'")
 
-            val payload = PayloadBuilder.buildSearchPayload(query, hl, gl)
+            val payload = PayloadBuilder.buildSearchPayload(query, hl, gl, params)
             val requestBody = payload.toRequestBody(JSON_MEDIA_TYPE)
 
             val request = Request.Builder()
@@ -46,11 +46,14 @@ object YouTubeMusicEngine {
                 .post(requestBody)
                 .build()
 
-            val response = NetworkClient.executeSync(request)
-            val responseBody = response.body?.string() ?: throw EngineException("Empty response body")
+            val responseBody = NetworkClient.executeAsync(request).use {
+                it.body?.string() ?: throw EngineException("Empty response body")
+            }
 
             Logger.d("Engine: Successfully fetched search response, parsing now...")
-            return Parsers.parseSearchResponse(responseBody)
+            Parsers.parseSearchResponse(responseBody)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ExtractorException) {
             throw e
         } catch (e: Exception) {
@@ -99,17 +102,30 @@ object YouTubeMusicEngine {
             }
         }
         val video = StreamSelector.progressiveVideo(info.videoStreams)?.let { describeStream(it, true) }
+        val splitVideo = if (audio.isNotEmpty()) {
+            StreamSelector.splitVideo(info.videoOnlyStreams)?.let { describeStream(it, true) }
+        } else null
         return com.hypermusic.core.domain.StreamRepresentations(
             audio, video,
             videoChecked = info.errors.none { it.message == "Couldn't get video streams" },
-            hasUnsupportedVideo = video == null && (info.videoStreams.isNotEmpty() || info.videoOnlyStreams.isNotEmpty())
+            hasUnsupportedVideo = video == null && splitVideo == null &&
+                (info.videoStreams.isNotEmpty() || info.videoOnlyStreams.isNotEmpty()),
+            splitVideo = splitVideo
         )
     }
 
     /** Maps the selected stream to transport metadata. */
-    private fun describeStream(stream: org.schabi.newpipe.extractor.stream.Stream, video: Boolean, bitrate: Int? = null) =
-        com.hypermusic.core.domain.StreamDescriptor(stream.content, stream.id, stream.format?.mimeType,
-            stream.format?.suffix, bitrate, video)
+    private fun describeStream(stream: org.schabi.newpipe.extractor.stream.Stream, video: Boolean, bitrate: Int? = null):
+        com.hypermusic.core.domain.StreamDescriptor {
+        val audio = stream as? org.schabi.newpipe.extractor.stream.AudioStream
+        return com.hypermusic.core.domain.StreamDescriptor(
+            stream.content, stream.id, stream.format?.mimeType, stream.format?.suffix, bitrate, video,
+            audioTrackId = audio?.audioTrackId,
+            isAlternateAudio = audio?.audioTrackType?.let {
+                it != org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL
+            } == true
+        )
+    }
 
     private fun fetchBrowse(
         browseId: String,

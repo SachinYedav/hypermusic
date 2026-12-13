@@ -3,6 +3,7 @@ package com.hypermusic.core.player
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.*
 import androidx.media3.datasource.cache.*
@@ -22,14 +23,15 @@ data class ResolvedSource(val uri: Uri, val cacheKey: String?, val local: Boolea
     val representation: com.hypermusic.core.domain.StreamDescriptor? = null,
     val isCacheOnly: Boolean = false,
     val cachedLength: Long? = null,
-    val completeCopyType: String? = null) {
+    val completeCopyType: String? = null,
+    val splitAudio: ResolvedSource? = null) {
     companion object {
         fun localFile(file: File) = ResolvedSource(Uri.fromFile(file), null, true, file.length(), file.lastModified())
         fun cacheOnly(request: Uri, cacheKey: String, totalLength: Long, type: String) =
             ResolvedSource(request, cacheKey, false, isCacheOnly = true, cachedLength = totalLength, completeCopyType = type)
-        fun remote(url: String): ResolvedSource = ResolvedSource(Uri.parse(url), remoteKey(url), false)
+        fun remote(url: String): ResolvedSource = ResolvedSource(url.toUri(), remoteKey(url), false)
         fun remote(source: com.hypermusic.core.domain.StreamDescriptor): ResolvedSource =
-            ResolvedSource(Uri.parse(source.url), remoteKey(source.url), false, representation = source)
+            ResolvedSource(source.url.toUri(), remoteKey(source.url), false, representation = source)
         fun remoteKey(url: String): String = "hyper:" + MessageDigest.getInstance("SHA-256")
             .digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
@@ -49,7 +51,8 @@ internal class VideoUnavailable(val availability: VideoAvailability) : IOExcepti
 /** Chooses a compatible resource without changing the current player or downloading alternate bytes. */
 internal suspend fun resolvePlaybackSource(
     context: Context, request: Uri, quality: String, downloads: DownloadAvailability, music: MusicService,
-    prefetch: Boolean = false
+    prefetch: Boolean = false,
+    allowSplit: Boolean = true
 ): ResolvedSource {
     val id = request.host ?: throw IOException("Missing media identity")
     val video = request.pathSegments.firstOrNull() == "video"
@@ -58,7 +61,13 @@ internal suspend fun resolvePlaybackSource(
     val download = downloads.find(id)
     fun localSource(wanted: String): ResolvedSource? {
         val file = if (wanted == "video") download.fileForVideo() else download.file
-        if (file != null) return ResolvedSource.localFile(file)
+        if (file != null) {
+            if (wanted != "video" || download.splitVideoFile == null) return ResolvedSource.localFile(file)
+            if (allowSplit) {
+                val audio = checkNotNull(download.file)
+                return ResolvedSource.localFile(file).copy(splitAudio = ResolvedSource.localFile(audio))
+            }
+        }
         val copy = CompleteCopyLookup.compatible(id, wanted, quality, context) ?: return null
         return ResolvedSource.cacheOnly(request, copy.cacheKey, copy.totalLength, wanted)
     }
@@ -71,7 +80,10 @@ internal suspend fun resolvePlaybackSource(
             StreamResolutionCoordinator.resolveRepresentations(id, music, checkVideo = video, prefetch = prefetch)
         },
         quality = quality,
-        toRemoteSource = { ResolvedSource.remote(it) }
+        toRemoteSource = { ResolvedSource.remote(it) },
+        toSplitSource = if (allowSplit) { video, audio ->
+            ResolvedSource.remote(video).copy(splitAudio = ResolvedSource.remote(audio), cacheKey = null)
+        } else null
     )
 }
 
@@ -82,7 +94,8 @@ internal suspend fun <T : Any> choosePlaybackResource(
     localSource: (String) -> T?,
     remote: suspend () -> Result<com.hypermusic.core.domain.StreamRepresentations>,
     quality: String,
-    toRemoteSource: (com.hypermusic.core.domain.StreamDescriptor) -> T
+    toRemoteSource: (com.hypermusic.core.domain.StreamDescriptor) -> T,
+    toSplitSource: ((com.hypermusic.core.domain.StreamDescriptor, com.hypermusic.core.domain.StreamDescriptor) -> T)? = null
 ): T {
     localSource(type)?.let { return it }
     val video = type == "video"
@@ -95,6 +108,11 @@ internal suspend fun <T : Any> choosePlaybackResource(
     val streams = remote().getOrElse {
         if (it is kotlinx.coroutines.CancellationException) throw it
         return fallback ?: throw it
+    }
+    if (video && toSplitSource != null) {
+        val splitVideo = streams.splitVideo
+        val audio = streams.selectAudio(quality)
+        if (splitVideo != null && audio != null) return toSplitSource(splitVideo, audio)
     }
     streams.select(quality, type)?.let { return toRemoteSource(it) }
     fallback?.let { return it }
@@ -114,7 +132,8 @@ class HyperDataSource(
     private val context: Context,
     private val preferences: PreferencesManager,
     private val music: MusicService,
-    private val downloads: DownloadAvailability
+    private val downloads: DownloadAvailability,
+    private val resolvedRequest: Pair<Uri, ResolvedSource>? = null
 ) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
     private var opened: DataSource? = null
@@ -139,7 +158,9 @@ class HyperDataSource(
         cacheOnly = false
         openedGeneration = CompleteCopyLookup.generation
 
-        val source = if (request.scheme != "hyper") ResolvedSource(request, null, true) else {
+        val source = if (request.scheme != "hyper") {
+            resolvedRequest?.takeIf { it.first == request }?.second ?: ResolvedSource(request, null, true)
+        } else {
             val id = request.host ?: throw IOException("Missing media identity")
             val type = request.pathSegments.firstOrNull() ?: "audio"
             val settings = runBlocking { preferences.userSettingsFlow.first() }
@@ -151,7 +172,8 @@ class HyperDataSource(
 
             if (pinnedRequest != request || pinned == null) {
                 val selected = try {
-                    runBlocking { resolvePlaybackSource(context, request, quality, downloads, music) }
+                    resolvedRequest?.takeIf { it.first == request }?.second
+                        ?: runBlocking { resolvePlaybackSource(context, request, quality, downloads, music, allowSplit = false) }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw java.io.InterruptedIOException("Stream resolution interrupted").apply { initCause(e) }
@@ -253,9 +275,10 @@ class HyperDataSource(
     }
 
     companion object {
-        fun upstreamFactory(context: Context) = DefaultDataSource.Factory(context,
-            DefaultHttpDataSource.Factory().setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000)
-                .setAllowCrossProtocolRedirects(false))
+        fun upstreamFactory(context: Context) = DefaultDataSource.Factory(
+            context,
+            DataSource.Factory { ClientMatchedHttpDataSource() }
+        )
         fun cacheFactory(context: Context) = CacheDataSource.Factory()
             .setCache(HyperCache.getInstance(context))
             .setUpstreamDataSourceFactory(upstreamFactory(context))
@@ -264,6 +287,51 @@ class HyperDataSource(
         fun cacheOnlyFactory(context: Context) = CacheDataSource.Factory()
             .setCache(HyperCache.getInstance(context))
             .setFlags(0)
+    }
+}
+
+private class ClientMatchedHttpDataSource : DataSource {
+    private val listeners = mutableListOf<TransferListener>()
+    private var delegate: DefaultHttpDataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        listeners += transferListener
+        delegate?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val userAgent = com.hypermusic.core.extractor.engine.StreamHttpHeaders.userAgentForStream(dataSpec.uri.toString())
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(8_000)
+            .setAllowCrossProtocolRedirects(false)
+            .createDataSource()
+        listeners.forEach(http::addTransferListener)
+        delegate = http
+        return try {
+            http.open(dataSpec)
+        } catch (t: Throwable) {
+            runCatching { http.close() }
+            delegate = null
+            throw t
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        delegate?.read(buffer, offset, length) ?: -1
+
+    override fun getUri(): Uri? = delegate?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        delegate?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            delegate?.close()
+        } finally {
+            delegate = null
+        }
     }
 }
 
@@ -297,4 +365,8 @@ class HyperDataSourceFactory(
     private val downloads: DownloadAvailability = getKoin().get()
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource = HyperDataSource(context.applicationContext, preferences, music, downloads)
+
+    internal fun forResolved(request: Uri, source: ResolvedSource): DataSource.Factory = DataSource.Factory {
+        HyperDataSource(context.applicationContext, preferences, music, downloads, request to source)
+    }
 }
