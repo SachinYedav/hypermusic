@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import com.hypermusic.core.designsystem.theme.AccentPurple
 import com.hypermusic.core.designsystem.theme.ShapeXs
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeMd
@@ -87,13 +86,13 @@ fun PlaylistSelectorSheet(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(ShapeXs)
-                                .background(AccentPurple.copy(alpha = 0.2f)),
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = AppIcons.Plus,
                                 contentDescription = "New Playlist",
-                                tint = AccentPurple
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         
@@ -103,7 +102,7 @@ fun PlaylistSelectorSheet(
                             text = "New Playlist",
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = AccentPurple
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         )
                     }
@@ -236,8 +235,8 @@ fun CreatePlaylistDialog(
                 modifier = Modifier.fillMaxWidth(),
                 shape = ShapeMd,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentPurple,
-                    focusedLabelColor = AccentPurple
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    focusedLabelColor = MaterialTheme.colorScheme.primary
                 )
             )
         },
@@ -254,7 +253,7 @@ fun CreatePlaylistDialog(
                     "Create",
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = FontWeight.Bold,
-                        color = AccentPurple
+                        color = MaterialTheme.colorScheme.primary
                     )
                 )
             }

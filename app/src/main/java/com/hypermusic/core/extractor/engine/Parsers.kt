@@ -44,6 +44,9 @@ object Parsers {
     fun parseArtistProfile(jsonString: String): ArtistProfile =
         ArtistParser.parseArtistProfile(jsonString)
 
+    fun parseArtistAvatar(jsonString: String): String? =
+        ArtistParser.parseArtistAvatar(jsonString)
+
     @Throws(ParsingException::class)
     fun parsePodcastDetails(jsonString: String): PodcastShowDetails =
         PodcastParser.parsePodcastDetails(jsonString)
@@ -65,6 +68,10 @@ object Parsers {
     @Throws(ParsingException::class)
     fun parseLyrics(jsonString: String): ExtractedLyrics? =
         LyricsParser.parseLyrics(jsonString)
+
+    @Throws(ParsingException::class)
+    fun parseSongCredits(jsonString: String, videoId: String): com.hypermusic.core.model.SongCredits? =
+        SongCreditsParser.parseSongCredits(jsonString, videoId)
 
     @Throws(ParsingException::class)
     fun parseRelated(jsonString: String): Array<BrowseShelf> =

@@ -66,8 +66,8 @@ fun SavedEpisodesScreen(
     var episodeToDeleteDownload by remember { mutableStateOf<Track?>(null) }
     episodeToDeleteDownload?.let { targetTrack ->
         AppConfirmationModal(
-            title = "Remove Download?",
-            message = "Are you sure you want to delete this downloaded episode from your device storage?",
+            title = "Remove download?",
+            message = "This downloaded episode will be deleted from device storage.",
             confirmText = "Delete",
             isDestructive = true,
             onConfirm = {
@@ -107,7 +107,7 @@ fun SavedEpisodesScreen(
 
     val context = LocalContext.current
     val firstEpisodeArtwork = episodeTracks.firstOrNull()?.artwork
-    val dominantColor = rememberDominantColor(context, firstEpisodeArtwork, Color(0xFF8B5CF6))
+    val dominantColor = rememberDominantColor(context, firstEpisodeArtwork, PodcastEpisodesGradient.first())
 
     val collapseThresholdPx = with(density) { 110.dp.toPx() }
 

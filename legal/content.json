@@ -1,7 +1,7 @@
 {
   "privacy": {
     "title": "Privacy Policy",
-    "lastUpdated": "December 13, 2026",
+    "lastUpdated": "December 19, 2026",
     "sections": [
       {
         "title": "This website",
@@ -14,7 +14,7 @@
       {
         "title": "Your Android library and backups",
         "paragraphs": [
-          "HyperMusic stores playlists, liked tracks, listening history, preferences, and downloaded tracks on your device. There are no HyperMusic accounts or app-managed library cloud sync. Android backup is enabled. Eligible app data may be backed up or restored according to your device settings and Android's backup behavior."
+          "HyperMusic stores playlists, liked tracks, listening history, listening statistics, recap completion state, Speed Dial pins and dismissals, search history, sound search history, preferences, and downloaded tracks on your device. There are no HyperMusic accounts or app-managed library cloud sync. Android backup is enabled. Eligible app data may be backed up or restored according to your device settings and Android's backup behavior."
         ]
       },
       {
@@ -26,9 +26,10 @@
         ]
       },
       {
-        "title": "Voice search",
+        "title": "Voice search and song recognition",
         "paragraphs": [
-          "When you use voice search, HyperMusic requests microphone permission if needed and opens Android's speech recognizer. The recognizer may process audio remotely depending on the provider. HyperMusic receives the recognized text and submits it to YouTube Music as a search query."
+          "When you use voice search, HyperMusic requests microphone permission if needed and uses Android's speech recognition service (with the system speech popup as a fallback). The recognition provider may process audio remotely. HyperMusic receives the recognized text and submits it to YouTube Music as a search query.",
+          "When you use song recognition, HyperMusic requests microphone permission if needed and converts captured ambient audio into an acoustic signature on your device. Raw audio is not uploaded or saved. HyperMusic sends the encoded signature, sample duration, timestamp, random request IDs, and language and region settings to Shazam's discovery service using a separate HTTP client without YouTube-specific cookies or interceptors, and with an empty geolocation field. Shazam receives network information such as your IP address and request headers and handles requests under its own privacy practices. When a match is found, HyperMusic may send the track title and artist to YouTube Music to find a playable result and save the recognized song to your local sound search history."
         ]
       },
       {
@@ -40,8 +41,8 @@
       {
         "title": "Permissions and data removal",
         "paragraphs": [
-          "Media permission lets HyperMusic find and play audio on your device. Notification and foreground-service permissions support playback and downloads. Review or revoke permissions in Android Settings.",
-          "Storage Management lets you clear the cache, listening history, or downloads. To remove all local app data, use Clear storage for HyperMusic in Android Settings. This removes data from the installed copy. Android backup and restore are managed separately."
+          "Media permission lets HyperMusic find and play audio on your device. Microphone permission supports voice search and song recognition. Notification and foreground-service permissions support playback and downloads. Review or revoke permissions in Android Settings.",
+          "Storage Management lets you clear the cache, listening history (along with related listening statistics, recap completion state, and dismissed Speed Dial suggestions), search and sound search history, or downloads. To remove all local app data, use Clear storage for HyperMusic in Android Settings. This removes data from the installed copy. Android backup and restore are managed separately."
         ]
       },
       {

@@ -27,10 +27,9 @@ import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.feature.settings.StorageManagementViewModel
 import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.designsystem.theme.ShapeSm
+import com.hypermusic.core.designsystem.theme.AccentBlue
+import com.hypermusic.core.designsystem.theme.DarkGreen
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
-import com.hypermusic.core.designsystem.theme.DownloadsGreen
-import com.hypermusic.core.designsystem.theme.StorageCacheBlue
-import com.hypermusic.core.designsystem.theme.StorageDatabaseSlate
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,6 +46,7 @@ fun StorageManagementScreen(
 
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showClearSearchHistoryDialog by remember { mutableStateOf(false) }
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
@@ -130,9 +130,9 @@ fun StorageManagementScreen(
                         val cacheWeight = if (appTotal > 0) (uiState.cacheSizeRaw.toFloat() / appTotal).coerceIn(0f, 1f) else 0f
                         val databaseWeight = if (appTotal > 0) (uiState.databaseSizeRaw.toFloat() / appTotal).coerceIn(0f, 1f) else 0f
 
-                        val downloadsColor = DownloadsGreen
-                        val cacheColor = StorageCacheBlue
-                        val databaseColor = StorageDatabaseSlate
+                        val downloadsColor = DarkGreen
+                        val cacheColor = AccentBlue
+                        val databaseColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         val emptyColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
 
                         Box(
@@ -249,10 +249,20 @@ fun StorageManagementScreen(
 
                         StorageItemCard(
                             title = "Playback History",
-                            subtitle = "Listening history and podcast resume progress",
+                            subtitle = "Listening history, stats, and podcast resume progress",
                             size = uiState.historyCount,
                             icon = AppIcons.History,
                             onClearClick = { showClearHistoryDialog = true }
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        StorageItemCard(
+                            title = "Search & Sound History",
+                            subtitle = "Recent searches and recognized songs history",
+                            size = uiState.searchHistoryCount,
+                            icon = AppIcons.Search,
+                            onClearClick = { showClearSearchHistoryDialog = true }
                         )
                     }
                 }
@@ -262,8 +272,9 @@ fun StorageManagementScreen(
 
     if (showClearCacheDialog) {
         AppConfirmationModal(
-            title = "Clear Cache",
-            message = "This will free up space by removing cached images, streams, and discovery recommendations. They will be fetched again when needed.",
+            title = "Clear cache?",
+            message = "Cached images, audio streams, and discovery feeds will be removed.",
+            confirmText = "Clear cache",
             onConfirm = {
                 viewModel.clearCache()
                 showClearCacheDialog = false
@@ -274,8 +285,10 @@ fun StorageManagementScreen(
 
     if (showClearHistoryDialog) {
         AppConfirmationModal(
-            title = "Clear History",
-            message = "This will permanently remove your listening history and podcast playback progress. It cannot be undone.",
+            title = "Clear history?",
+            message = "Your listening history, stats, and episode progress will be permanently cleared.",
+            confirmText = "Clear history",
+            isDestructive = true,
             onConfirm = {
                 viewModel.clearHistory()
                 showClearHistoryDialog = false
@@ -284,10 +297,25 @@ fun StorageManagementScreen(
         )
     }
 
+    if (showClearSearchHistoryDialog) {
+        AppConfirmationModal(
+            title = "Clear search history?",
+            message = "Your saved searches and sound search history will be permanently cleared.",
+            confirmText = "Clear search history",
+            onConfirm = {
+                viewModel.clearSearchHistory()
+                showClearSearchHistoryDialog = false
+            },
+            onDismiss = { showClearSearchHistoryDialog = false }
+        )
+    }
+
     if (showClearDownloadsDialog) {
         AppConfirmationModal(
-            title = "Remove All Downloads",
-            message = "This will delete all offline audio and video files. Are you sure you want to proceed?",
+            title = "Remove all downloads?",
+            message = "All downloaded audio and video files will be deleted from this device.",
+            confirmText = "Remove all",
+            isDestructive = true,
             onConfirm = {
                 viewModel.clearDownloads()
                 showClearDownloadsDialog = false

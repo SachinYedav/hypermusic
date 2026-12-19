@@ -349,6 +349,32 @@ fun ArtistScreen(
                 )
 
                 val context = LocalContext.current
+                val successDetails = (uiState as? ArtistUiState.Success)?.details
+                if (!isUserProfile && successDetails != null) {
+                    val isPinnedToSpeedDial by remember(viewModel.artistId) {
+                        actionSheetViewModel.isPinnedToSpeedDialFlow(viewModel.artistId)
+                    }.collectAsState(initial = false)
+                    IconButton(onClick = {
+                        actionSheetViewModel.toggleSpeedDialPin(
+                            track = com.hypermusic.core.model.Track(
+                                id = viewModel.artistId,
+                                title = successDetails.title,
+                                artist = "Artist",
+                                artwork = successDetails.artworkUrl,
+                                trackType = "artist",
+                                radioEndpoint = successDetails.radioEndpoint
+                            ),
+                            isPinned = isPinnedToSpeedDial,
+                            closeSheetOnDone = false
+                        )
+                    }) {
+                        Icon(
+                            imageVector = if (isPinnedToSpeedDial) AppIcons.PinOff else AppIcons.Pin,
+                            contentDescription = if (isPinnedToSpeedDial) "Unpin from Speed dial" else "Pin to Speed dial",
+                            tint = topBarTint
+                        )
+                    }
+                }
                 IconButton(onClick = { 
                     if (uiState is ArtistUiState.Success) {
                         val details = (uiState as ArtistUiState.Success).details
@@ -395,7 +421,7 @@ fun ArtistInfoSection(
                 fontSize = 28.sp,
                 lineHeight = 34.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -403,7 +429,7 @@ fun ArtistInfoSection(
                 Text(
                     text = details.subtitle,
                     fontSize = 14.sp,
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

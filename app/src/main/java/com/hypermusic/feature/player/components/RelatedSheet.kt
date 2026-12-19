@@ -2,6 +2,8 @@ package com.hypermusic.feature.player.components
 
 import com.hypermusic.core.player.PlaybackSource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,25 +22,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.AudioWaveform
-import com.hypermusic.core.designsystem.icon.X
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.core.player.RelatedUiState
@@ -103,7 +102,11 @@ fun RelatedSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 0.dp),
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onCloseClick() }
+                        .padding(top = 10.dp, bottom = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -114,37 +117,6 @@ fun RelatedSheet(
                             .background(onSurfaceColor.copy(alpha = 0.2f))
                     )
                 }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Related",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = onSurfaceColor,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onCloseClick) {
-                        Icon(
-                            imageVector = AppIcons.X,
-                            contentDescription = "Close Related",
-                            modifier = Modifier.size(24.dp),
-                            tint = onSurfaceColor
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                    color = onSurfaceColor.copy(alpha = 0.08f)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
 
                 when (relatedState) {
                     is RelatedUiState.Loading -> {
@@ -175,13 +147,15 @@ fun RelatedSheet(
                             relatedState.shelves.filter { it.type != "artist_bio" && it.items.isNotEmpty() }
                         }
                         val bioShelf = androidx.compose.runtime.remember(relatedState.shelves) {
-                            relatedState.shelves.firstOrNull { it.type == "artist_bio" && !it.description.isNullOrBlank() }
+                            relatedState.shelves.firstOrNull {
+                                it.type == "artist_bio" && (!it.description.isNullOrBlank() || !it.descriptionRuns.isNullOrEmpty())
+                            }
                         }
 
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                top = 16.dp,
+                                top = 10.dp,
                                 bottom = bottomPadding + 40.dp
                             )
                         ) {

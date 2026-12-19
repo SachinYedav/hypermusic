@@ -53,8 +53,8 @@ android {
         applicationId = "com.hypermusic"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0"
         buildConfigField("String", "PROJECT_REPOSITORY_URL", "\"https://github.com/SachinYedav/hypermusic\"")
         buildConfigField("String", "SHARE_SITE_URL", "\"$shareSiteUrl\"")
         manifestPlaceholders["hypermusicShareHost"] = shareSiteHost
@@ -190,6 +190,7 @@ dependencies {
 
     // Networking & Extractor Engine
     implementation(libs.okhttp)
+    implementation(libs.songprint)
 
     implementation(libs.newpipe.extractor)
 

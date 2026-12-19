@@ -59,6 +59,7 @@ fun PlayerSheet(
     hideChrome: Boolean = false,
     onNavigateToEqualizer: () -> Unit = {},
     onOpenRingtoneEditor: (Track) -> Unit = {},
+    onViewSongCredits: (Track) -> Unit = {},
     bottomBar: @Composable (Modifier) -> Unit = {}
 ) {
     val currentTrack by playerRepository.currentTrack.collectAsState()
@@ -302,6 +303,7 @@ fun PlayerSheet(
                         },
                         onNavigateToEqualizer = onNavigateToEqualizer,
                         onOpenRingtoneEditor = onOpenRingtoneEditor,
+                        onViewSongCredits = onViewSongCredits,
                         onNavigateToCollection = { type, id, title, subtitle, artworkUrl ->
                             navController?.navigateToCollection(type, id, title, subtitle, artworkUrl)
                         }

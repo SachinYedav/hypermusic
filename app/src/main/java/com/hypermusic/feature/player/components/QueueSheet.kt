@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.hypermusic.core.designsystem.components.MediaArtwork
+import com.hypermusic.core.designsystem.components.MediaSubtitleText
+import com.hypermusic.core.designsystem.components.formatCompactTrackDuration
 import com.hypermusic.core.designsystem.theme.RadiusLg
 import com.hypermusic.core.designsystem.theme.ShapeHandle
 import com.hypermusic.core.designsystem.theme.ShapeSm
@@ -670,7 +672,7 @@ fun TrackItemUI(
                     Modifier
                 }
             )
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val isVideoThumbnail = track.isVideoCapable()
@@ -706,30 +708,45 @@ fun TrackItemUI(
         }
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Bold,
-                        color = colors.titleText
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = colors.titleText
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val artistText = track.artist.trim().ifEmpty {
+                track.artists.orEmpty().mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.joinToString(", ")
+            }
+            val durationLabel = track.duration?.takeIf { it > 0L }?.let(::formatCompactTrackDuration)
+            val subtitleText = listOfNotNull(
+                artistText.takeIf { it.isNotEmpty() },
+                durationLabel
+            ).joinToString(" • ")
+            if (subtitleText.isNotEmpty() || track.isExplicitContent) {
+                Spacer(modifier = Modifier.height(2.dp))
+                MediaSubtitleText(
+                    text = subtitleText,
+                    isExplicit = track.isExplicitContent,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.bodyText
                 )
             }
-            com.hypermusic.core.designsystem.components.MediaSubtitleText(
-                text = track.artist,
-                isExplicit = track.isExplicitContent,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.bodyText
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = dragHandleModifier.size(40.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = ReorderHandleIcon,
+                contentDescription = "Reorder",
+                tint = colors.titleText.copy(alpha = 0.75f),
+                modifier = Modifier.size(24.dp)
             )
         }
-        Icon(
-            imageVector = ReorderHandleIcon,
-            contentDescription = "Reorder",
-            tint = colors.titleText.copy(alpha = 0.75f),
-            modifier = dragHandleModifier.size(24.dp)
-        )
     }
 }
 

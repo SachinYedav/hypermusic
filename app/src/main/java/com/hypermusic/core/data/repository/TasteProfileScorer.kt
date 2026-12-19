@@ -1,11 +1,16 @@
 package com.hypermusic.core.data.repository
 
 import com.hypermusic.core.data.local.dao.TrackSignalRow
+import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
+import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
+import com.hypermusic.core.data.local.entity.SpeedDialItemEntity
+import com.hypermusic.core.data.local.entity.SpeedDialStatus
 import com.hypermusic.core.data.mapper.toDomain
+import com.hypermusic.core.data.mapper.toDomainTrack
 import com.hypermusic.core.model.ArtistDetails
 import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.BrowseShelf
@@ -18,7 +23,6 @@ import kotlin.math.min
 
 data class TrackSignal(
     val track: Track,
-    val primaryArtistId: String?,
     val playCount: Int,
     val lastPlayedAt: Long,
     val totalListenTimeMs: Long,
@@ -37,9 +41,13 @@ data class ScoredArtistSeed(
     val score: Double
 )
 
+data class SpeedDialBuildResult(
+    val shelf: BrowseShelf?,
+    val pinnedIds: Set<String>
+)
+
 fun TrackSignalRow.toTrackSignal(): TrackSignal = TrackSignal(
     track = track.toDomain().copy(lastPlayedAt = lastPlayedAt),
-    primaryArtistId = track.artistId,
     playCount = playCount,
     lastPlayedAt = lastPlayedAt,
     totalListenTimeMs = totalListenTimeMs,
@@ -177,7 +185,7 @@ object TasteProfileScorer {
             val track = signal.track
             if (!isMusicSeedCandidate(track)) continue
 
-            val artistPairs = collectTrackArtists(track, signal.primaryArtistId)
+            val artistPairs = collectTrackArtists(track)
             if (artistPairs.isEmpty()) continue
 
             val trackListenValue = min(signal.playCount.coerceAtLeast(0), 10) * 1.0 +
@@ -219,15 +227,10 @@ object TasteProfileScorer {
             .take(limit)
     }
 
-    private fun collectTrackArtists(track: Track, fallbackArtistId: String?): List<Pair<String, String>> {
-        val credits = track.artists.normalizedArtistCredits()
-        val structured = credits.filterNot { it.isUserProfile }.map { it.id to it.name }
-        if (structured.isNotEmpty()) return structured
-
-        val fallback = fallbackArtistId?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
-        return if (credits.any { it.id == fallback && it.isUserProfile }) emptyList()
-        else listOf(fallback to track.artist)
-    }
+    private fun collectTrackArtists(track: Track): List<Pair<String, String>> =
+        track.artists.normalizedArtistCredits()
+            .filterNot { it.isUserProfile }
+            .map { it.id to it.name }
 
     private fun recencyTier(timestampMs: Long, nowMs: Long): Double {
         if (timestampMs <= 0L) return 0.0
@@ -793,6 +796,316 @@ object TasteProfileScorer {
             type = "collection_cards",
             items = shows
         )
+    }
+
+    private enum class SpeedDialPool { TRACK, COLLECTION, ARTIST }
+
+    private data class SpeedDialCandidate(
+        val track: Track,
+        val score: Double,
+        val pool: SpeedDialPool
+    )
+
+    /** Builds the mixed-media Speed Dial shelf by merging pinned entries with auto-scored candidates. */
+    fun buildSpeedDialShelf(
+        speedDialEntries: List<SpeedDialItemEntity> = emptyList(),
+        trackSignals: List<TrackSignal>,
+        likedTracks: List<Track>,
+        followedArtists: List<ArtistEntity>,
+        recentCollections: List<RecentCollectionEntity>,
+        savedPlaylists: List<PlaylistEntity> = emptyList(),
+        savedAlbums: List<AlbumEntity> = emptyList(),
+        savedPodcasts: List<PodcastEntity> = emptyList(),
+        precomputedTrackSeeds: List<ScoredTrackSeed>? = null,
+        precomputedArtistSeeds: List<ScoredArtistSeed>? = null,
+        decodePreviewTracks: (String) -> List<Track> = { emptyList() },
+        allowExplicit: Boolean = true,
+        nowMs: Long,
+        maxItems: Int = 26,
+        maxAutoItems: Int = 19
+    ): SpeedDialBuildResult {
+        if (maxItems <= 0) return SpeedDialBuildResult(null, emptySet())
+
+        val savedPlaylistsById = savedPlaylists.associateBy { it.playlistId }
+        val savedAlbumsById = savedAlbums.associateBy { it.albumId }
+        val savedPodcastsById = savedPodcasts.associateBy { it.podcastId }
+
+        val pinnedEntries = speedDialEntries
+            .asSequence()
+            .filter { it.status == SpeedDialStatus.PINNED && it.itemId.isNotBlank() }
+            .sortedWith(compareBy<SpeedDialItemEntity> { it.position }.thenByDescending { it.updatedAt })
+            .toList()
+
+        val dismissedIds = speedDialEntries
+            .asSequence()
+            .filter { it.status == SpeedDialStatus.DISMISSED && it.itemId.isNotBlank() }
+            .mapTo(mutableSetOf()) { it.itemId }
+
+        val pinnedTracks = pinnedEntries.mapNotNull { entry ->
+            if (!allowExplicit && entry.isExplicit) return@mapNotNull null
+            val restored = entry.toDomainTrack()
+            if (restored.isDeviceOrigin()) return@mapNotNull null
+
+            when (restored.trackType) {
+                "playlist" -> {
+                    val saved = savedPlaylistsById[restored.id]
+                    restored.copy(
+                        title = saved?.name?.takeIf { it.isNotBlank() } ?: restored.title,
+                        artwork = saved?.artworkUrl?.takeIf { it.isNotBlank() } ?: restored.artwork,
+                        previewTracks = null
+                    )
+                }
+                "album" -> {
+                    val saved = savedAlbumsById[restored.id]
+                    restored.copy(
+                        title = saved?.title?.takeIf { it.isNotBlank() } ?: restored.title,
+                        artwork = saved?.artworkUrl?.takeIf { it.isNotBlank() } ?: restored.artwork,
+                        previewTracks = null
+                    )
+                }
+                "podcast", "podcast_show" -> {
+                    val saved = savedPodcastsById[restored.id]
+                    restored.copy(
+                        title = saved?.title?.takeIf { it.isNotBlank() } ?: restored.title,
+                        artwork = saved?.artworkUrl?.takeIf { it.isNotBlank() } ?: restored.artwork,
+                        trackType = "podcast",
+                        previewTracks = null
+                    )
+                }
+                else -> restored
+            }
+        }
+            .distinctBy { it.id }
+            .take(maxItems)
+
+        val pinnedIds = pinnedTracks.mapTo(mutableSetOf()) { it.id }
+        val excludedIds = pinnedIds + dismissedIds
+
+        val permittedSignals = if (allowExplicit) trackSignals else trackSignals.filterNot { it.track.isExplicitContent }
+        val permittedLiked = if (allowExplicit) likedTracks else likedTracks.filterNot { it.isExplicitContent }
+
+        val trackSeeds = precomputedTrackSeeds ?: scoreTrackSeeds(
+            signals = permittedSignals,
+            likedTracks = permittedLiked,
+            nowMs = nowMs,
+            limit = maxItems
+        )
+        val trackCandidates = trackSeeds
+            .asSequence()
+            .filter {
+                it.track.id !in excludedIds &&
+                    isMusicSeedCandidate(it.track) &&
+                    (allowExplicit || !it.track.isExplicitContent)
+            }
+            .map { SpeedDialCandidate(it.track, it.score, SpeedDialPool.TRACK) }
+            .toList()
+
+        val collectionCandidates = buildCollectionSpeedDialCandidates(
+            recentCollections = recentCollections,
+            savedPlaylists = savedPlaylists,
+            savedAlbums = savedAlbums,
+            savedPodcasts = savedPodcasts,
+            excludedIds = excludedIds,
+            decodePreviewTracks = decodePreviewTracks,
+            allowExplicit = allowExplicit,
+            nowMs = nowMs
+        )
+
+        val followedOrVisitedArtistIds = buildSet {
+            followedArtists.forEach { if (it.artistId.isNotBlank()) add(it.artistId) }
+            recentCollections.forEach { if (it.type == "artist" && it.id.isNotBlank()) add(it.id) }
+        }
+
+        val artistCandidates = if (followedOrVisitedArtistIds.isEmpty()) {
+            emptyList()
+        } else {
+            val artistSeeds = precomputedArtistSeeds ?: scoreArtistSeeds(
+                signals = permittedSignals,
+                followedArtists = followedArtists,
+                recentCollections = recentCollections,
+                nowMs = nowMs,
+                limit = 12
+            )
+            artistSeeds
+                .asSequence()
+                .filter { it.id in followedOrVisitedArtistIds && it.id !in excludedIds && it.name.isNotBlank() }
+                .map { seed ->
+                    SpeedDialCandidate(
+                        track = Track(
+                            id = seed.id,
+                            title = seed.name,
+                            artist = "Artist",
+                            artwork = seed.avatarUrl,
+                            trackType = "artist"
+                        ),
+                        score = seed.score * 0.75,
+                        pool = SpeedDialPool.ARTIST
+                    )
+                }
+                .toList()
+        }
+
+        val totalAutoCount = trackCandidates.size + collectionCandidates.size + artistCandidates.size
+        val rawTotal = minOf(maxItems, pinnedTracks.size + totalAutoCount)
+        if (pinnedTracks.isEmpty() && rawTotal < 5) {
+            return SpeedDialBuildResult(null, emptySet())
+        }
+
+        val effectiveMaxTotal = if (pinnedTracks.size > maxAutoItems) {
+            maxItems
+        } else {
+            minOf(maxItems, maxAutoItems.coerceAtLeast(0))
+        }
+        val targetTotal = minOf(rawTotal, effectiveMaxTotal)
+        val autoNeeded = (targetTotal - pinnedTracks.size).coerceAtLeast(0)
+        val autoTracks = selectDiverseSpeedDialCandidates(
+            trackCandidates = trackCandidates,
+            collectionCandidates = collectionCandidates,
+            artistCandidates = artistCandidates,
+            limit = autoNeeded
+        )
+
+        val finalItems = (pinnedTracks + autoTracks).distinctBy { it.id }.take(maxItems)
+        if (finalItems.isEmpty()) return SpeedDialBuildResult(null, emptySet())
+
+        return SpeedDialBuildResult(
+            shelf = BrowseShelf(
+                id = "local_speed_dial",
+                title = "Speed dial",
+                type = "speed_dial",
+                items = finalItems
+            ),
+            pinnedIds = pinnedIds
+        )
+    }
+
+    private fun buildCollectionSpeedDialCandidates(
+        recentCollections: List<RecentCollectionEntity>,
+        savedPlaylists: List<PlaylistEntity>,
+        savedAlbums: List<AlbumEntity>,
+        savedPodcasts: List<PodcastEntity>,
+        excludedIds: Set<String>,
+        decodePreviewTracks: (String) -> List<Track>,
+        allowExplicit: Boolean,
+        nowMs: Long
+    ): List<SpeedDialCandidate> {
+        val recentById = recentCollections
+            .filter { it.type in setOf("album", "playlist", "podcast", "podcast_show") && it.id.isNotBlank() }
+            .associateBy { it.id }
+        val savedPlaylistsById = savedPlaylists.associateBy { it.playlistId }
+        val savedAlbumsById = savedAlbums.associateBy { it.albumId }
+        val savedPodcastsById = savedPodcasts.associateBy { it.podcastId }
+
+        return recentById.entries.asSequence()
+            .filter { (id, _) -> id !in excludedIds }
+            .mapNotNull { (id, recent) ->
+                val playlist = savedPlaylistsById[id]
+                val album = savedAlbumsById[id]
+                val podcast = savedPodcastsById[id]
+
+                val normalizedType = if (recent.type == "podcast_show") "podcast" else recent.type
+                val title = when {
+                    !playlist?.name.isNullOrBlank() -> playlist!!.name
+                    !album?.title.isNullOrBlank() -> album!!.title
+                    !podcast?.title.isNullOrBlank() -> podcast!!.title
+                    recent.title.isNotBlank() -> recent.title
+                    else -> return@mapNotNull null
+                }
+                val subtitle = recent.subtitle?.takeIf { it.isNotBlank() }
+                    ?: album?.artistName?.takeIf { it.isNotBlank() }
+                    ?: podcast?.author?.takeIf { it.isNotBlank() }
+                    ?: playlist?.description?.takeIf { it.isNotBlank() }
+                    ?: when (normalizedType) {
+                        "album" -> "Album"
+                        "podcast" -> "Podcast"
+                        else -> "Playlist"
+                    }
+
+                if (!allowExplicit) {
+                    val rawPreview = recent.previewTracksJson?.let(decodePreviewTracks).orEmpty()
+                    if (rawPreview.isNotEmpty() && rawPreview.none { !it.isExplicitContent }) {
+                        return@mapNotNull null
+                    }
+                }
+
+                val artwork = playlist?.artworkUrl?.takeIf { it.isNotBlank() }
+                    ?: album?.artworkUrl?.takeIf { it.isNotBlank() }
+                    ?: podcast?.artworkUrl?.takeIf { it.isNotBlank() }
+                    ?: recent.artworkUrl?.takeIf { it.isNotBlank() }
+
+                val isSaved = playlist != null || album != null || podcast != null
+                val latestAt = maxOf(
+                    recent.lastVisitedAt,
+                    playlist?.updatedAt ?: 0L,
+                    album?.savedAt ?: 0L,
+                    podcast?.savedAt ?: 0L
+                )
+                val visits = min(recent.visitCount.coerceAtLeast(0), 15)
+                val score = (visits * 3.0) +
+                    (recencyTier(latestAt, nowMs) * 2.0) +
+                    (if (isSaved) 8.0 else 0.0) +
+                    (if (!artwork.isNullOrBlank()) 1.0 else 0.0)
+
+                SpeedDialCandidate(
+                    track = Track(
+                        id = id,
+                        title = title,
+                        artist = subtitle,
+                        artwork = artwork,
+                        trackType = normalizedType
+                    ),
+                    score = score,
+                    pool = SpeedDialPool.COLLECTION
+                )
+            }
+            .sortedWith(compareByDescending<SpeedDialCandidate> { it.score }.thenBy { it.track.id })
+            .toList()
+    }
+
+    private fun selectDiverseSpeedDialCandidates(
+        trackCandidates: List<SpeedDialCandidate>,
+        collectionCandidates: List<SpeedDialCandidate>,
+        artistCandidates: List<SpeedDialCandidate>,
+        limit: Int
+    ): List<Track> {
+        if (limit <= 0) return emptyList()
+
+        val selected = mutableListOf<SpeedDialCandidate>()
+        val seenIds = mutableSetOf<String>()
+
+        fun takeUpTo(candidates: List<SpeedDialCandidate>, quota: Int) {
+            var added = 0
+            for (candidate in candidates) {
+                if (added >= quota || selected.size >= limit) break
+                if (seenIds.add(candidate.track.id)) {
+                    selected.add(candidate)
+                    added++
+                }
+            }
+        }
+
+        val trackQuota = maxOf(1, (limit * 5 + 4) / 9)
+        val collectionQuota = if (limit >= 2) maxOf(1, limit / 3) else 0
+        val artistQuota = (limit - trackQuota - collectionQuota).coerceAtLeast(0)
+
+        takeUpTo(trackCandidates, trackQuota)
+        takeUpTo(collectionCandidates, collectionQuota)
+        takeUpTo(artistCandidates, artistQuota)
+
+        if (selected.size < limit) {
+            val remaining = (trackCandidates + collectionCandidates + artistCandidates)
+                .asSequence()
+                .filter { it.track.id !in seenIds }
+                .sortedWith(compareByDescending<SpeedDialCandidate> { it.score }.thenBy { it.track.id })
+            for (candidate in remaining) {
+                if (selected.size >= limit) break
+                if (seenIds.add(candidate.track.id)) {
+                    selected.add(candidate)
+                }
+            }
+        }
+
+        return selected.map { it.track }
     }
 
     private fun countLabel(count: Int, singular: String): String =

@@ -120,10 +120,7 @@ class MainActivity : ComponentActivity() {
                 "library"
             }
             WidgetActions.ACTION_OPEN_EXPLORE -> "search"
-            WidgetActions.ACTION_OPEN_HISTORY -> {
-                navigationEventBus.setLibraryFilter("History")
-                "library"
-            }
+            WidgetActions.ACTION_OPEN_HISTORY -> "history"
             WidgetActions.ACTION_OPEN_LIKED_SONGS -> "liked_songs"
             else -> null
         }

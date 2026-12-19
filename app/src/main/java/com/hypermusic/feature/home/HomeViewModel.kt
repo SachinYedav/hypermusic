@@ -3,15 +3,19 @@ package com.hypermusic.feature.home
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
+import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
+import com.hypermusic.core.data.local.entity.SpeedDialItemEntity
 import com.hypermusic.core.data.repository.DiscoveryRepository
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.data.repository.ScoredArtistSeed
 import com.hypermusic.core.data.repository.ScoredTrackSeed
+import com.hypermusic.core.data.repository.StatsRepository
 import com.hypermusic.core.data.repository.TasteProfileScorer
 import com.hypermusic.core.data.repository.TrackSignal
 import com.hypermusic.core.data.repository.toTrackSignal
@@ -19,12 +23,18 @@ import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.FilterChip
+import com.hypermusic.core.model.HomeRecapBanner
+import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.canStartMusicMix
+import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.player.PlayerRepository
+import com.hypermusic.core.player.QueuePlacement
 import com.hypermusic.core.utils.ErrorClassifier
 import com.hypermusic.core.utils.FriendlyError
 import com.hypermusic.core.utils.Logger
+import com.hypermusic.feature.shared.utils.MediaActionHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +43,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -65,7 +77,8 @@ sealed interface HomeUiState {
         val isExhausted: Boolean = continuationToken == null,
         val consecutiveEmptyPages: Int = 0,
         val shelves: List<BrowseShelf> = remoteShelves,
-        val continuationFailedAfter: Int? = null
+        val continuationFailedAfter: Int? = null,
+        val speedDialPinnedIds: Set<String> = emptySet()
     ) : HomeUiState
 
     @Immutable
@@ -76,8 +89,9 @@ class HomeViewModel(
     private val musicService: MusicService,
     private val localMediaRepository: LocalMediaRepository,
     private val discoveryRepository: DiscoveryRepository,
-    preferencesManager: PreferencesManager,
-    private val downloadRepository: DownloadRepository? = null
+    private val preferencesManager: PreferencesManager,
+    private val downloadRepository: DownloadRepository? = null,
+    private val statsRepository: StatsRepository? = null
 ) : ViewModel() {
 
     private data class SignalSnapshot(
@@ -104,7 +118,9 @@ class HomeViewModel(
     private data class LibraryInputs(
         val liked: List<Track>,
         val downloaded: List<Track>,
-        val savedEpisodes: List<Track>
+        val savedEpisodes: List<Track>,
+        val playlists: List<PlaylistEntity>,
+        val albums: List<AlbumEntity>
     )
 
     private data class DiscoverySelection(
@@ -118,6 +134,7 @@ class HomeViewModel(
 
     private data class LocalComputation(
         val localShelves: List<BrowseShelf>,
+        val speedDialPinnedIds: Set<String>,
         val snapshot: SignalSnapshot,
         val seedSignature: String,
         val selection: DiscoverySelection
@@ -129,6 +146,18 @@ class HomeViewModel(
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    val recapBanner: StateFlow<HomeRecapBanner?> =
+        (statsRepository?.observeActiveHomeRecapBanner() ?: flowOf(null))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = null
+            )
+
+    fun refreshHomeRecap() {
+        statsRepository?.refreshHomeRecapBanner()
+    }
+
     private val feedCache = mutableMapOf<String?, HomeUiState.Success>()
 
     private var fetchJob: Job? = null
@@ -136,6 +165,7 @@ class HomeViewModel(
     private val discoveryWork = HomeDiscoveryWork(viewModelScope)
     private var requestedChip: FilterChip? = null
     private var localShelves: List<BrowseShelf> = emptyList()
+    private var speedDialPinnedIds: Set<String> = emptySet()
     private var discoveryShelves: List<BrowseShelf> = emptyList()
     private var latestSnapshot: SignalSnapshot? = null
     private val firstLocalSnapshotReady = CompletableDeferred<Unit>()
@@ -151,16 +181,25 @@ class HomeViewModel(
             .distinctUntilChanged()
 
         viewModelScope.launch {
-            var previousHistoryIds: List<Long>? = null
-            var previousHistoryTracks: List<Track>? = null
+            var previousRawHistoryStamp: List<Long>? = null
+            var previousPlayAgainStamp: List<Long>? = null
+            var previousPlayAgainTracks: List<Track>? = null
             var previousCollections: List<RecentCollectionEntity>? = null
             var previousLikes: List<Track>? = null
             var previousDownloads: List<Track>? = null
             var previousSavedEpisodes: List<Track>? = null
+            var previousPlaylists: List<PlaylistEntity>? = null
+            var previousAlbums: List<AlbumEntity>? = null
             var previousArtists: List<ArtistEntity>? = null
             var previousKeepListening: List<EpisodeProgressEntity>? = null
             var previousPodcasts: List<PodcastEntity>? = null
+            var previousSpeedDialEntries: List<SpeedDialItemEntity>? = null
             var previousAllowExplicit: Boolean? = null
+            var previousSignalCount = 0
+            var speedDialInitialized = false
+            var lastSpeedDialRefreshStamp = -1L
+            var speedDialShelf: BrowseShelf? = null
+            var currentPinnedIds: Set<String> = emptySet()
             var playAgain: BrowseShelf? = null
             var jumpBackIn: BrowseShelf? = null
             var libraryBanners: BrowseShelf? = null
@@ -183,7 +222,14 @@ class HomeViewModel(
                 (downloadRepository?.getAllDownloadedTracks()?.onStart { emit(emptyList()) } ?: flowOf(emptyList()))
                     .distinctUntilChanged(),
                 localMediaRepository.getSavedEpisodeTracks().distinctUntilChanged(),
+                localMediaRepository.getAllPlaylists().distinctUntilChanged(),
+                localMediaRepository.getAllAlbums().distinctUntilChanged(),
                 ::LibraryInputs
+            )
+            val speedDialRefreshFlow = combine(
+                localMediaRepository.observeSpeedDialEntries().distinctUntilChanged(),
+                localShelfRefresh,
+                ::Pair
             )
 
             combine(
@@ -191,8 +237,8 @@ class HomeViewModel(
                 libraryFlow,
                 localeFlow,
                 discoveryRepository.generationFlow,
-                localShelfRefresh
-            ) { activity, library, localeKey, cacheEpoch, _ ->
+                speedDialRefreshFlow
+            ) { activity, library, localeKey, cacheEpoch, (speedDialEntries, refreshStamp) ->
                 val signalRows = activity.signalRows
                 val collections = activity.collections
                 val artists = activity.artists
@@ -201,16 +247,78 @@ class HomeViewModel(
                 val liked = library.liked
                 val downloaded = library.downloaded
                 val savedEpisodes = library.savedEpisodes
+                val playlists = library.playlists
+                val albums = library.albums
                 val allowExplicit = localeKey.substringAfterLast('|').toBooleanStrictOrNull() ?: true
                 val explicitChanged = previousAllowExplicit != allowExplicit
 
                 val signals = signalRows.map { it.toTrackSignal() }
                 val permittedSignals = if (allowExplicit) signals else signals.filter { !it.track.isExplicitContent }
                 val musicSignals = permittedSignals.filter { TasteProfileScorer.isMusicSeedCandidate(it.track) }
-                val recentTracks = musicSignals.take(10).map { it.track }
-                val historyStamp = musicSignals.take(10).map { it.lastPlayedAt }
+                val permittedLiked = if (allowExplicit) liked else liked.filterNot { it.isExplicitContent }
+                val now = System.currentTimeMillis()
+                val rawHistoryStamp = musicSignals.take(10).map { it.lastPlayedAt }
+                val listenUpdated = previousRawHistoryStamp != rawHistoryStamp || explicitChanged
+                val collectionsChanged = previousCollections != collections
 
-                if (previousHistoryIds != historyStamp || previousHistoryTracks != recentTracks || explicitChanged) {
+                val allTrackSeeds = TasteProfileScorer.scoreTrackSeeds(permittedSignals, permittedLiked, now, limit = 26)
+                val allArtistSeeds = TasteProfileScorer.scoreArtistSeeds(
+                    signals = permittedSignals,
+                    followedArtists = artists,
+                    recentCollections = collections,
+                    nowMs = now,
+                    limit = 12
+                )
+
+                val pinnedLibraryChanged = currentPinnedIds.isNotEmpty() && (
+                    (previousPlaylists != playlists && playlists.any { it.playlistId in currentPinnedIds }) ||
+                        (previousAlbums != albums && albums.any { it.albumId in currentPinnedIds }) ||
+                        (previousPodcasts != podcasts && podcasts.any { it.podcastId in currentPinnedIds })
+                    )
+                val historyReduced = signalRows.size < previousSignalCount
+
+                val shouldRebuildSpeedDial = !speedDialInitialized ||
+                    speedDialShelf == null ||
+                    previousSpeedDialEntries != speedDialEntries ||
+                    lastSpeedDialRefreshStamp != refreshStamp ||
+                    explicitChanged ||
+                    historyReduced ||
+                    pinnedLibraryChanged
+
+                if (shouldRebuildSpeedDial) {
+                    val speedDialResult = TasteProfileScorer.buildSpeedDialShelf(
+                        speedDialEntries = speedDialEntries,
+                        trackSignals = permittedSignals,
+                        likedTracks = permittedLiked,
+                        followedArtists = artists,
+                        recentCollections = collections,
+                        savedPlaylists = playlists,
+                        savedAlbums = albums,
+                        savedPodcasts = podcasts,
+                        precomputedTrackSeeds = allTrackSeeds,
+                        precomputedArtistSeeds = allArtistSeeds,
+                        decodePreviewTracks = { json ->
+                            previewCache.getOrPut(json) { LocalMediaRepository.deserializePreviewTracks(json) }
+                        },
+                        allowExplicit = allowExplicit,
+                        nowMs = now
+                    )
+                    speedDialShelf = speedDialResult.shelf
+                    currentPinnedIds = speedDialResult.pinnedIds
+                    speedDialInitialized = true
+                    lastSpeedDialRefreshStamp = refreshStamp
+                }
+
+                val speedDialIds = speedDialShelf?.items?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+                val recentTracks = musicSignals
+                    .asSequence()
+                    .map { it.track }
+                    .filter { it.id !in speedDialIds }
+                    .take(10)
+                    .toList()
+                val playAgainStamp = recentTracks.map { it.lastPlayedAt ?: 0L }
+
+                if (previousPlayAgainStamp != playAgainStamp || previousPlayAgainTracks != recentTracks || explicitChanged) {
                     playAgain = recentTracks.takeIf { it.size >= 3 }?.let(::createPlayAgainShelf)
                 }
 
@@ -221,7 +329,6 @@ class HomeViewModel(
                     )
                 }
 
-                val collectionsChanged = previousCollections != collections
                 if (collectionsChanged || explicitChanged) {
                     if (collectionsChanged) {
                         val activePreviews = collections.mapNotNull { it.previewTracksJson }.toSet()
@@ -235,7 +342,6 @@ class HomeViewModel(
                         allowExplicit = allowExplicit
                     )
                 }
-                val permittedLiked = if (allowExplicit) liked else liked.filterNot { it.isExplicitContent }
                 val permittedDownloads = if (allowExplicit) downloaded else downloaded.filterNot { it.isExplicitContent }
                 val permittedSavedEpisodes = if (allowExplicit) savedEpisodes else savedEpisodes.filterNot { it.isExplicitContent }
                 if (previousLikes != liked || previousDownloads != downloaded || previousSavedEpisodes != savedEpisodes || explicitChanged) {
@@ -247,8 +353,6 @@ class HomeViewModel(
                     )
                 }
 
-                val now = System.currentTimeMillis()
-                val listenUpdated = previousHistoryIds != historyStamp || explicitChanged
                 if (collectionsChanged || previousArtists != artists || listenUpdated || now >= artistScoresValidUntil) {
                     favoriteArtists = buildFavoriteArtistsShelf(collections, artists, permittedSignals, now)
                     artistScoresValidUntil = nextArtistScoreChange(collections, artists, now)
@@ -264,26 +368,25 @@ class HomeViewModel(
                     )
                 }
 
-                previousHistoryIds = historyStamp
-                previousHistoryTracks = recentTracks
+                previousRawHistoryStamp = rawHistoryStamp
+                previousPlayAgainStamp = playAgainStamp
+                previousPlayAgainTracks = recentTracks
+                previousSignalCount = signalRows.size
                 previousCollections = collections
                 previousLikes = liked
                 previousDownloads = downloaded
                 previousSavedEpisodes = savedEpisodes
+                previousPlaylists = playlists
+                previousAlbums = albums
                 previousArtists = artists
                 previousKeepListening = keepListeningEpisodes
                 previousPodcasts = podcasts
+                previousSpeedDialEntries = speedDialEntries
                 previousAllowExplicit = allowExplicit
 
                 val playAgainIds = playAgain?.items?.map { it.id }?.toSet() ?: emptySet()
-                val trackSeeds = TasteProfileScorer.scoreTrackSeeds(permittedSignals, permittedLiked, now, limit = 8)
-                val artistSeeds = TasteProfileScorer.scoreArtistSeeds(
-                    signals = permittedSignals,
-                    followedArtists = artists,
-                    recentCollections = collections,
-                    nowMs = now,
-                    limit = 8
-                )
+                val trackSeeds = allTrackSeeds.take(8)
+                val artistSeeds = allArtistSeeds.take(8)
                 val topTrack = trackSeeds.firstOrNull()?.track?.id.orEmpty()
                 val topArtists = artistSeeds.take(2).joinToString(",") { it.id }
                 val signature = "$topTrack|$topArtists|$localeKey|$cacheEpoch"
@@ -301,6 +404,7 @@ class HomeViewModel(
 
                 LocalComputation(
                     localShelves = listOfNotNull(
+                        speedDialShelf,
                         playAgain,
                         jumpBackIn,
                         libraryBanners,
@@ -308,6 +412,7 @@ class HomeViewModel(
                         keepListening,
                         podcastShows
                     ),
+                    speedDialPinnedIds = currentPinnedIds,
                     snapshot = SignalSnapshot(
                         trackSignals = permittedSignals,
                         likedTracks = permittedLiked,
@@ -331,6 +436,7 @@ class HomeViewModel(
                 val localeChanged = lastLocaleKey != null && lastLocaleKey != computed.snapshot.localeKey
                 lastLocaleKey = computed.snapshot.localeKey
                 localShelves = computed.localShelves
+                speedDialPinnedIds = computed.speedDialPinnedIds
                 latestSnapshot = computed.snapshot
                 firstLocalSnapshotReady.complete(Unit)
 
@@ -453,6 +559,80 @@ class HomeViewModel(
         }
     }
 
+    fun playSpeedDialQuickMix(
+        shelfItems: List<Track>,
+        playerRepository: PlayerRepository,
+        isOnline: Boolean
+    ) {
+        val currentTrackId = playerRepository.currentTrack.value?.id
+        val snapshotTracks = buildList {
+            latestSnapshot?.scoredTrackSeeds?.forEach { add(it.track) }
+            latestSnapshot?.trackSignals?.forEach { add(it.track) }
+            latestSnapshot?.likedTracks?.forEach { add(it) }
+        }
+        val candidates = (shelfItems + snapshotTracks)
+            .asSequence()
+            .filter {
+                MediaActionHandler.isPlayable(it) &&
+                    TasteProfileScorer.isMusicSeedCandidate(it) &&
+                    !it.isDeviceOrigin()
+            }
+            .distinctBy { it.id }
+            .toList()
+
+        val pickPool = candidates
+            .filterNot { it.id == currentTrackId }
+            .ifEmpty { candidates }
+            .take(12)
+
+        val seed = pickPool.randomOrNull()
+        if (seed != null) {
+            if (isOnline && seed.canStartMusicMix()) {
+                playerRepository.startMix(
+                    title = "Quick mix",
+                    endpoint = RadioEndpoint.track(seed.id),
+                    seed = seed,
+                    fallbackTracks = candidates.shuffled()
+                )
+            } else {
+                playerRepository.playTracksShuffled(
+                    tracks = candidates.ifEmpty { listOf(seed) },
+                    source = PlaybackSource(PlaybackSource.Kind.SHELF, "Quick mix", "local_speed_dial"),
+                    requireOfflineWhenDisconnected = true
+                )
+            }
+            return
+        }
+
+        val collection = shelfItems
+            .filter {
+                MediaActionHandler.isAlbum(it) ||
+                    MediaActionHandler.isPlaylist(it) ||
+                    MediaActionHandler.isPodcastShow(it)
+            }
+            .randomOrNull()
+        if (collection != null) {
+            val kind = when {
+                MediaActionHandler.isPodcastShow(collection) -> PlaybackSource.Kind.SHOW
+                MediaActionHandler.isAlbum(collection) -> PlaybackSource.Kind.ALBUM
+                else -> PlaybackSource.Kind.PLAYLIST
+            }
+            playerRepository.queueCollection(
+                source = PlaybackSource(kind, collection.title, collection.id),
+                placement = QueuePlacement.SHUFFLE,
+                requireOfflineWhenDisconnected = true
+            )
+            return
+        }
+
+        val artistWithMix = shelfItems
+            .filter { MediaActionHandler.isArtist(it) && it.radioEndpoint != null }
+            .randomOrNull()
+        if (artistWithMix != null && isOnline) {
+            playerRepository.startMix(artistWithMix.title, artistWithMix.radioEndpoint!!)
+        }
+    }
+
     fun playLibraryCollection(id: String, playerRepository: PlayerRepository) {
         val snapshot = latestSnapshot ?: return
         when (id) {
@@ -483,7 +663,8 @@ class HomeViewModel(
             requestedChip = requestedChip,
             cachedDefaultState = feedCache[null],
             localShelves = localShelves,
-            discoveryShelves = discoveryShelves
+            discoveryShelves = discoveryShelves,
+            speedDialPinnedIds = speedDialPinnedIds
         )
         if (nextState != _uiState.value) {
             _uiState.value = nextState
@@ -515,7 +696,7 @@ class HomeViewModel(
         if (!forceRefresh) {
             val cached = feedCache[cacheKey]
             if (cached != null) {
-                _uiState.value = cached.withPersonalization(localShelves, discoveryShelves)
+                _uiState.value = cached.withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
                 return
             }
         }
@@ -550,7 +731,7 @@ class HomeViewModel(
                 )
 
                 feedCache[cacheKey] = newState
-                _uiState.value = newState.withPersonalization(localShelves, discoveryShelves)
+                _uiState.value = newState.withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
 
                 if (chip == null && newState.remoteShelves.size < PREFETCH_SHELF_THRESHOLD) {
                     loadContinuation(prefetch = true)
@@ -570,7 +751,7 @@ class HomeViewModel(
                         chips = cachedDefault?.chips.orEmpty().ifEmpty { currentChips },
                         headerBackdropUrl = cachedDefault?.headerBackdropUrl,
                         continuationFailedAfter = cachedDefault?.continuationFailedAfter
-                    ).withPersonalization(localShelves, discoveryShelves)
+                    ).withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
                 } else null
                 if (fallback != null && fallback.shelves.isNotEmpty()) {
                     _uiState.value = fallback
@@ -605,7 +786,7 @@ class HomeViewModel(
                     isLoadingMore = false,
                     continuationError = true,
                     continuationFailedAfter = active.continuationFailedAfter ?: active.remoteShelves.size
-                ).withPersonalization(localShelves, discoveryShelves)
+                ).withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
                 return@launch
             }
 
@@ -624,7 +805,7 @@ class HomeViewModel(
                 continuationFailedAfter = active.continuationFailedAfter
             )
             feedCache[active.activeChip?.params] = next
-            _uiState.value = next.withPersonalization(localShelves, discoveryShelves)
+            _uiState.value = next.withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
         }
     }
 
@@ -643,7 +824,7 @@ class HomeViewModel(
         val listenCountsByArtist = mutableMapOf<String, Int>()
         for (signal in signals) {
             if (!TasteProfileScorer.isMusicSeedCandidate(signal.track)) continue
-            val ids = signal.track.artists.orEmpty().map { it.id } + listOfNotNull(signal.primaryArtistId)
+            val ids = signal.track.artists.orEmpty().map { it.id }
             ids.distinct().forEach { artistId ->
                 if (artistId in allArtistIds) {
                     listenCountsByArtist[artistId] = listenCountsByArtist.getOrDefault(artistId, 0) + signal.playCount
@@ -749,12 +930,14 @@ class HomeViewModel(
 
         private fun HomeUiState.Success.withPersonalization(
             localShelves: List<BrowseShelf>,
-            discoveryShelves: List<BrowseShelf>
+            discoveryShelves: List<BrowseShelf>,
+            speedDialPinnedIds: Set<String> = emptySet()
         ): HomeUiState.Success {
             if (activeChip != null) return this
 
             val local = localShelves.associateBy { it.id }
             val personalized = listOfNotNull(
+                local["local_speed_dial"],
                 local["local_play_again"],
                 discoveryShelves.firstOrNull { it.id == "home_daily_discover" },
                 discoveryShelves.firstOrNull { it.id.startsWith("home_seed_track:") },
@@ -778,7 +961,11 @@ class HomeViewModel(
                 }
                 addAll(remoteShelves.subList(pairedCount, remoteShelves.size))
             }
-            return if (shelves == visible) this else copy(shelves = visible)
+            return if (shelves == visible && this.speedDialPinnedIds == speedDialPinnedIds) {
+                this
+            } else {
+                copy(shelves = visible, speedDialPinnedIds = speedDialPinnedIds)
+            }
         }
 
         internal fun reducePersonalizedState(
@@ -786,19 +973,20 @@ class HomeViewModel(
             requestedChip: FilterChip?,
             cachedDefaultState: HomeUiState.Success?,
             localShelves: List<BrowseShelf>,
-            discoveryShelves: List<BrowseShelf>
+            discoveryShelves: List<BrowseShelf>,
+            speedDialPinnedIds: Set<String> = emptySet()
         ): HomeUiState {
             if (requestedChip != null || currentState is HomeUiState.Loading) return currentState
             if (currentState is HomeUiState.Success) {
                 if (currentState.isLoadingShelves) return currentState
-                return currentState.withPersonalization(localShelves, discoveryShelves)
+                return currentState.withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
             }
 
             val base = cachedDefaultState ?: HomeUiState.Success(
                 remoteShelves = emptyList(),
                 chips = emptyList()
             )
-            val recovered = base.withPersonalization(localShelves, discoveryShelves)
+            val recovered = base.withPersonalization(localShelves, discoveryShelves, speedDialPinnedIds)
             return if (recovered.shelves.isEmpty()) currentState else recovered
         }
     }

@@ -119,4 +119,38 @@ object ArtistParser {
             throw ParsingException("Failed to parse Artist Profile", cause = e)
         }
     }
+
+    /** Extracts a compact square/circle artist avatar from a lightweight browse response. */
+    fun parseArtistAvatar(jsonString: String): String? {
+        return try {
+            val root = JSONObject(jsonString)
+            val header = root.optJSONObject("header")
+            val candidateArrays = listOfNotNull(
+                header?.optJSONObject("musicVisualHeaderRenderer")
+                    ?.optJSONObject("foregroundThumbnail")
+                    ?.optJSONObject("musicThumbnailRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONArray("thumbnails"),
+                root.optJSONObject("microformat")
+                    ?.optJSONObject("microformatDataRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONArray("thumbnails"),
+                header?.optJSONObject("musicVisualHeaderRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONObject("musicThumbnailRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONArray("thumbnails"),
+                header?.optJSONObject("musicImmersiveHeaderRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONObject("musicThumbnailRenderer")
+                    ?.optJSONObject("thumbnail")
+                    ?.optJSONArray("thumbnails")
+            )
+            candidateArrays.firstNotNullOfOrNull { thumbs ->
+                JsonUtils.extractArtworkFromThumbnails(thumbs).takeIf { it.isNotEmpty() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

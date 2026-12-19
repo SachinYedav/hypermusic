@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,8 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,13 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hypermusic.core.designsystem.components.AppDropdownMenu
+import com.hypermusic.core.designsystem.components.AppDropdownMenuItem
+import com.hypermusic.core.designsystem.components.BlurredArtworkImage
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.ArrowLeft
-import com.hypermusic.core.designsystem.icon.Check
 import com.hypermusic.core.designsystem.icon.ChevronRight
 import com.hypermusic.core.designsystem.icon.Languages
 import com.hypermusic.core.designsystem.icon.Lyrics
@@ -67,7 +68,6 @@ import com.hypermusic.core.designsystem.theme.DarkTextMuted
 import com.hypermusic.core.designsystem.theme.RadiusLg
 import com.hypermusic.core.designsystem.theme.ShapeFull
 import com.hypermusic.core.designsystem.theme.ShapeHandle
-import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.designsystem.theme.ShapeSm
 
 enum class LyricsViewMode {
@@ -124,12 +124,6 @@ fun LyricsSheet(
         }
     }
 
-    val backgroundModifier = if (colors != null) {
-        Modifier.background(colors.gradientMid)
-    } else {
-        Modifier.background(DarkBackground)
-    }
-
     val displayLines: List<DisplayLyricLine> = remember(lyricsState) {
         if (lyricsState is LyricsUiState.Success) {
             val lyrics = lyricsState.lyrics
@@ -155,13 +149,20 @@ fun LyricsSheet(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(topStart = RadiusLg, topEnd = RadiusLg))
-            .then(backgroundModifier)
     ) {
+        LyricsBlurredBackground(
+            artworkUrl = track?.artwork,
+            modifier = Modifier.matchParentSize()
+        )
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 0.dp),
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onCloseClick() }
+                    .padding(top = 10.dp, bottom = if (viewMode == LyricsViewMode.NORMAL) 10.dp else 0.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -173,133 +174,112 @@ fun LyricsSheet(
                 )
             }
 
-            when (viewMode) {
-                LyricsViewMode.NORMAL -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Lyrics",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = DarkText,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = onCloseClick) {
-                            Icon(
-                                imageVector = AppIcons.X,
-                                contentDescription = "Close Lyrics",
-                                modifier = Modifier.size(24.dp),
-                                tint = DarkText
-                            )
+            if (viewMode != LyricsViewMode.NORMAL) {
+                when (viewMode) {
+                    LyricsViewMode.NORMAL -> Unit
+                    LyricsViewMode.SELECTING -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Select up to 5 lines",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DarkText
+                                )
+                                Text(
+                                    text = when {
+                                        selectedIndices.isEmpty() -> "Tap any line to start a verse quote"
+                                        selectedIndices.size == 5 -> "Maximum verse length reached"
+                                        else -> "Tap highlighted lines to expand quote"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DarkTextMuted
+                                )
+                            }
+
+                            Surface(
+                                shape = ShapeFull,
+                                color = if (selectedIndices.isNotEmpty()) DarkText.copy(alpha = 0.16f) else DarkText.copy(alpha = 0.08f),
+                                modifier = Modifier.padding(end = 8.dp)
+                            ) {
+                                Text(
+                                    text = "${selectedIndices.size}/5",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkText,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    selectedIndices.clear()
+                                    viewMode = LyricsViewMode.NORMAL
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.X,
+                                    contentDescription = "Cancel Selection",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = DarkText
+                                )
+                            }
                         }
                     }
-                }
-                LyricsViewMode.SELECTING -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Select up to 5 lines",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DarkText
-                            )
-                            Text(
-                                text = when {
-                                    selectedIndices.isEmpty() -> "Tap any line to start a verse quote"
-                                    selectedIndices.size == 5 -> "Maximum verse length reached"
-                                    else -> "Tap highlighted lines to expand quote"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DarkTextMuted
-                            )
-                        }
-
-                        Surface(
-                            shape = ShapeFull,
-                            color = if (selectedIndices.isNotEmpty()) DarkText.copy(alpha = 0.16f) else DarkText.copy(alpha = 0.08f),
-                            modifier = Modifier.padding(end = 8.dp)
+                    LyricsViewMode.SHARE_PREVIEW -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(onClick = { viewMode = LyricsViewMode.SELECTING }) {
+                                Icon(
+                                    imageVector = AppIcons.ArrowLeft,
+                                    contentDescription = "Back to selection",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = DarkText
+                                )
+                            }
+
                             Text(
-                                text = "${selectedIndices.size}/5",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Share Lyrics Card",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.weight(1f)
                             )
-                        }
 
-                        IconButton(
-                            onClick = {
-                                selectedIndices.clear()
-                                viewMode = LyricsViewMode.NORMAL
+                            IconButton(
+                                onClick = {
+                                    selectedIndices.clear()
+                                    viewMode = LyricsViewMode.NORMAL
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.X,
+                                    contentDescription = "Close",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = DarkText
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.X,
-                                contentDescription = "Cancel Selection",
-                                modifier = Modifier.size(24.dp),
-                                tint = DarkText
-                            )
                         }
                     }
                 }
-                LyricsViewMode.SHARE_PREVIEW -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { viewMode = LyricsViewMode.SELECTING }) {
-                            Icon(
-                                imageVector = AppIcons.ArrowLeft,
-                                contentDescription = "Back to selection",
-                                modifier = Modifier.size(24.dp),
-                                tint = DarkText
-                            )
-                        }
 
-                        Text(
-                            text = "Share Lyrics Card",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = DarkText,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        IconButton(
-                            onClick = {
-                                selectedIndices.clear()
-                                viewMode = LyricsViewMode.NORMAL
-                            }
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.X,
-                                contentDescription = "Close",
-                                modifier = Modifier.size(24.dp),
-                                tint = DarkText
-                            )
-                        }
-                    }
-                }
+                HorizontalDivider(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    color = DarkText.copy(alpha = 0.08f)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
-
-            HorizontalDivider(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                color = DarkText.copy(alpha = 0.08f)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
 
             when (viewMode) {
                 LyricsViewMode.NORMAL -> {
@@ -511,41 +491,23 @@ fun LyricsSheet(
                                             }
                                         }
 
-                                        DropdownMenu(
+                                        AppDropdownMenu(
                                             expanded = isTranslateMenuExpanded,
                                             onDismissRequest = { isTranslateMenuExpanded = false },
-                                            shape = ShapeMd,
-                                            modifier = Modifier
-                                                .widthIn(min = 200.dp)
-                                                .heightIn(max = 380.dp)
-                                                .background(DarkSurface)
+                                            minWidth = 200.dp,
+                                            containerColor = DarkSurface
                                         ) {
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Off (Original Lyrics)",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = if (!isTranslationEnabled) FontWeight.Bold else FontWeight.Normal,
-                                                        color = DarkText
-                                                    )
-                                                },
-                                                trailingIcon = if (!isTranslationEnabled) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = AppIcons.Check,
-                                                            contentDescription = null,
-                                                            tint = DarkText,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-                                                } else null,
+                                            AppDropdownMenuItem(
+                                                label = "Off (Original Lyrics)",
+                                                isSelected = !isTranslationEnabled,
+                                                activeColor = DarkText,
+                                                inactiveColor = DarkText,
                                                 onClick = {
                                                     if (isTranslationEnabled) {
                                                         onToggleTranslation()
                                                     }
                                                     isTranslateMenuExpanded = false
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                                                }
                                             )
                                             HorizontalDivider(
                                                 modifier = Modifier.padding(vertical = 4.dp),
@@ -553,33 +515,18 @@ fun LyricsSheet(
                                             )
                                             SUPPORTED_LANGUAGES.forEach { (code, name) ->
                                                 val isCurrent = isTranslationEnabled && code == targetTranslationLang
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = "$name (${code.uppercase()})",
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                                            color = DarkText
-                                                        )
-                                                    },
-                                                    trailingIcon = if (isCurrent) {
-                                                        {
-                                                            Icon(
-                                                                imageVector = AppIcons.Check,
-                                                                contentDescription = null,
-                                                                tint = DarkText,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    } else null,
+                                                AppDropdownMenuItem(
+                                                    label = "$name (${code.uppercase()})",
+                                                    isSelected = isCurrent,
+                                                    activeColor = DarkText,
+                                                    inactiveColor = DarkText,
                                                     onClick = {
                                                         onSelectTranslationLanguage(code)
                                                         if (!isTranslationEnabled) {
                                                             onToggleTranslation()
                                                         }
                                                         isTranslateMenuExpanded = false
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                                                    }
                                                 )
                                             }
                                         }
@@ -834,5 +781,31 @@ fun LyricsSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LyricsBlurredBackground(
+    artworkUrl: String?,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.background(DarkBackground)) {
+        BlurredArtworkImage(
+            artworkUrl = artworkUrl,
+            blurRadius = 56.dp
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.56f),
+                            Color.Black.copy(alpha = 0.64f),
+                            Color.Black.copy(alpha = 0.76f)
+                        )
+                    )
+                )
+        )
     }
 }

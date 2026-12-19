@@ -12,6 +12,7 @@ fun TrackResultCard(
     track: Track,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
@@ -34,7 +35,8 @@ fun TrackResultCard(
                 count ?: "Profile"
             }
         }
-        else -> track.artist.ifBlank { null }
+        else -> track.subtitleOverride?.takeIf { it.isNotBlank() }
+            ?: track.artist.ifBlank { null }
             ?: track.trackType?.replaceFirstChar { it.uppercase() }
             ?: ""
     }
@@ -44,6 +46,7 @@ fun TrackResultCard(
         subtitle = subtitle,
         imageUrl = track.artwork,
         onClick = onClick,
+        onLongClick = onLongClick,
         onMoreClick = onMoreClick,
         trackId = track.id,
         trackType = track.trackType,

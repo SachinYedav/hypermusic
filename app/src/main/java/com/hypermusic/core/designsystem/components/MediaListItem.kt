@@ -1,6 +1,7 @@
 package com.hypermusic.core.designsystem.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -278,6 +280,39 @@ fun MediaDownloadIndicator(
             contentDescription = null,
             tint = tint,
             modifier = modifier
+        )
+    }
+}
+
+/** Formats positive seconds as `M:SS` or `H:MM:SS` for track subtitles. */
+fun formatCompactTrackDuration(seconds: Long): String {
+    val safeSeconds = seconds.coerceAtLeast(0L)
+    val hours = safeSeconds / 3600L
+    val mins = (safeSeconds % 3600L) / 60L
+    val secs = safeSeconds % 60L
+    val secStr = secs.toString().padStart(2, '0')
+    return if (hours > 0L) {
+        "$hours:${mins.toString().padStart(2, '0')}:$secStr"
+    } else {
+        "$mins:$secStr"
+    }
+}
+
+/** Pins each chronological bucket header below the screen top bar while rows scroll underneath. */
+@OptIn(ExperimentalFoundationApi::class)
+fun LazyListScope.stickyDateSectionHeader(title: String) {
+    stickyHeader(key = "hdr_$title", contentType = "header") {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         )
     }
 }

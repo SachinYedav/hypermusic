@@ -5,6 +5,7 @@ import com.hypermusic.core.data.local.AppDatabase
 import com.hypermusic.core.data.local.dao.DownloadDao
 import com.hypermusic.core.data.local.dao.HistoryDao
 import com.hypermusic.core.data.local.dao.TrackDao
+import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.lyrics.LyricsDiskCache
 import com.hypermusic.core.player.HyperCache
 import com.hypermusic.core.player.StreamUrlCache
@@ -19,7 +20,8 @@ data class StorageSizes(
     val databaseSize: Long,
     val totalDeviceStorage: Long,
     val freeDeviceStorage: Long,
-    val historyCount: Int
+    val historyCount: Int,
+    val searchHistoryCount: Int = 0
 )
 
 class StorageMaintenanceRepository(
@@ -31,7 +33,8 @@ class StorageMaintenanceRepository(
     private val lyricsDiskCache: LyricsDiskCache = LyricsDiskCache(context),
     private val historyWriter: PlaybackHistoryWriter,
     private val ringtoneTempRegistry: RingtoneTempRegistry,
-    private val discoveryRepository: DiscoveryRepository? = null
+    private val discoveryRepository: DiscoveryRepository? = null,
+    private val preferencesManager: PreferencesManager? = null
 ) {
 
     suspend fun getStorageSizes(): StorageSizes = withContext(Dispatchers.IO) {
@@ -39,6 +42,7 @@ class StorageMaintenanceRepository(
         val downloadsSize = getDownloadsSize()
         val databaseSize = getDatabaseSize()
         val historyCount = historyDao.getHistoryCount() + appDatabase.episodeProgressDao().getAdditionalHistoryCount()
+        val searchHistoryCount = appDatabase.searchHistoryDao().getCount() + appDatabase.recognitionHistoryDao().getCount()
 
         val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
         val blockSize = stat.blockSizeLong
@@ -54,7 +58,8 @@ class StorageMaintenanceRepository(
             databaseSize = databaseSize,
             totalDeviceStorage = totalDeviceStorage,
             freeDeviceStorage = freeDeviceStorage,
-            historyCount = historyCount
+            historyCount = historyCount,
+            searchHistoryCount = searchHistoryCount
         )
     }
 
@@ -153,8 +158,22 @@ class StorageMaintenanceRepository(
     suspend fun clearHistory() = withContext(Dispatchers.IO) {
         historyWriter.clear()
         try {
+            appDatabase.speedDialDao().clearDismissed()
+        } catch (_: Exception) {}
+        try {
+            preferencesManager?.clearRecapStates()
+        } catch (_: Exception) {}
+        try {
             discoveryRepository?.clearCache()
         } catch (_: Exception) {}
+        try {
+            appDatabase.openHelper.writableDatabase.execSQL("VACUUM")
+        } catch (_: Exception) {}
+    }
+
+    suspend fun clearSearchHistory() = withContext(Dispatchers.IO) {
+        appDatabase.searchHistoryDao().clearAll()
+        appDatabase.recognitionHistoryDao().clearAll()
         try {
             appDatabase.openHelper.writableDatabase.execSQL("VACUUM")
         } catch (_: Exception) {}

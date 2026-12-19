@@ -127,15 +127,20 @@ object ColorExtractor {
         synchronized(colorCache) { colorCache.put(imageUrl, colors) }
     }
 
-    suspend fun extractFromUrl(context: Context, imageUrl: String?): DynamicColors? = withContext(Dispatchers.IO) {
+    suspend fun extractFromUrl(
+        context: Context,
+        imageUrl: String?,
+        quality: ArtworkQuality = ArtworkQuality.THUMBNAIL,
+        sampleSizePx: Int = 128
+    ): DynamicColors? = withContext(Dispatchers.IO) {
         if (imageUrl.isNullOrEmpty()) return@withContext null
         getCachedColors(imageUrl)?.let { return@withContext it }
 
         try {
-            val resolvedUrl = ArtworkUrlResolver.resolveUrl(imageUrl, ArtworkQuality.THUMBNAIL)
+            val resolvedUrl = ArtworkUrlResolver.resolveUrl(imageUrl, quality)
             val request = ImageRequest.Builder(context)
                 .data(resolvedUrl)
-                .size(128, 128)
+                .size(sampleSizePx, sampleSizePx)
                 .allowHardware(false) // Disable hardware bitmaps for Palette to work
                 .build()
 
@@ -329,4 +334,39 @@ fun rememberDynamicColors(
             bodyText = targetColors.bodyText
         )
     }
+}
+
+@Composable
+fun rememberCardBackdropColors(
+    context: Context,
+    imageUrl: String?,
+    defaultBackground: Color = Color.DarkGray
+): DynamicColors {
+    val cached = remember(imageUrl, defaultBackground) {
+        ColorExtractor.getCachedColors(imageUrl)
+            ?: DynamicColors(defaultBackground, Color.White, Color(0xB3FFFFFF))
+    }
+    var colors by remember(imageUrl, defaultBackground) { mutableStateOf(cached) }
+
+    LaunchedEffect(imageUrl) {
+        if (imageUrl.isNullOrEmpty()) {
+            colors = DynamicColors(defaultBackground, Color.White, Color(0xB3FFFFFF))
+            return@LaunchedEffect
+        }
+        ColorExtractor.getCachedColors(imageUrl)?.let {
+            colors = it
+            return@LaunchedEffect
+        }
+        val extracted = ColorExtractor.extractFromUrl(
+            context = context,
+            imageUrl = imageUrl,
+            quality = ArtworkQuality.CARD,
+            sampleSizePx = 48
+        )
+        if (extracted != null) {
+            colors = extracted
+        }
+    }
+
+    return colors
 }

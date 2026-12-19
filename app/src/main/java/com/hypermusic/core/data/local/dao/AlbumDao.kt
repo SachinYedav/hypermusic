@@ -4,6 +4,7 @@ import androidx.room.*
 import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.AlbumTrackCrossRef
 import com.hypermusic.core.data.local.entity.AlbumWithTracks
+import com.hypermusic.core.data.local.entity.TrackEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -26,4 +27,15 @@ interface AlbumDao {
     @Transaction
     @Query("SELECT * FROM Albums WHERE albumId = :albumId")
     fun getAlbumWithTracks(albumId: String): Flow<AlbumWithTracks?>
+
+    @Query("SELECT * FROM Albums WHERE albumId = :albumId LIMIT 1")
+    fun observeAlbum(albumId: String): Flow<AlbumEntity?>
+
+    @Query("""
+        SELECT Tracks.* FROM AlbumTracks
+        INNER JOIN Tracks ON Tracks.id = AlbumTracks.trackId
+        WHERE AlbumTracks.albumId = :albumId
+        ORDER BY AlbumTracks.position ASC
+    """)
+    fun observeOrderedTracks(albumId: String): Flow<List<TrackEntity>>
 }

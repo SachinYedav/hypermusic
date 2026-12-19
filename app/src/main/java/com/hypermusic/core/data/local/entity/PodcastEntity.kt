@@ -11,6 +11,7 @@ data class PodcastEntity(
     val title: String,
     val author: String,
     val authorId: String? = null,
+    val authorIsUserProfile: Boolean = false,
     val artworkUrl: String? = null,
     val episodeCount: Int = 0,
     val savedAt: Long = System.currentTimeMillis()

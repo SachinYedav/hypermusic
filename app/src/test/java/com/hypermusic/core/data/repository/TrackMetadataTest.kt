@@ -1,15 +1,21 @@
 package com.hypermusic.core.data.repository
 
+import com.hypermusic.core.data.local.dao.ResolvedPlaybackEvent
 import com.hypermusic.core.data.local.dao.TrackDao
 import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
 import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
 import com.hypermusic.core.data.local.entity.SavedEpisodeWithTrack
 import com.hypermusic.core.data.local.entity.TrackEntity
+import com.hypermusic.core.data.mapper.encodeArtistsJson
 import com.hypermusic.core.data.mapper.metadataTypeHint
 import com.hypermusic.core.data.mapper.toDomain
+import com.hypermusic.core.data.mapper.toDomainTrack
 import com.hypermusic.core.data.mapper.toEntity
 import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.canOpenAlbum
+import com.hypermusic.core.model.canOpenArtist
+import com.hypermusic.core.model.canViewSongCredits
 import com.hypermusic.core.model.isVideoCapable
 import com.hypermusic.core.model.normalizedArtistCredits
 import kotlinx.coroutines.flow.Flow
@@ -124,6 +130,88 @@ class TrackMetadataTest {
         assertEquals(refresh, refresh.preserveKnownExplicit(null))
     }
 
+    @Test
+    fun legacyTrackAndPlaybackEntitiesRecoverSingleArtistFromArtistId() {
+        val canonicalEntity = track.copy(artists = listOf(ArtistInfo("UC0WP5P-ufpRfjbN6OWwLB4g", "The Weeknd"))).toEntity()
+        assertNull(canonicalEntity.artistId)
+        assertEquals(
+            listOf(ArtistInfo("UC0WP5P-ufpRfjbN6OWwLB4g", "The Weeknd")),
+            canonicalEntity.toDomain().artists
+        )
+
+        val legacyTrack = TrackEntity(
+            id = "track_legacy",
+            title = "Alone Again",
+            artist = "The Weeknd",
+            artistId = "UC0WP5P-ufpRfjbN6OWwLB4g",
+            artistsJson = null
+        ).toDomain()
+        assertEquals(listOf(ArtistInfo("UC0WP5P-ufpRfjbN6OWwLB4g", "The Weeknd")), legacyTrack.artists)
+
+        val unlinkedTrack = TrackEntity(
+            id = "track_unlinked",
+            title = "Local Cut",
+            artist = "Unknown",
+            artistId = null,
+            artistsJson = null
+        ).toDomain()
+        assertNull(unlinkedTrack.artists)
+
+        val legacyEventTrack = ResolvedPlaybackEvent(
+            sessionId = "session_1",
+            trackId = "track_legacy",
+            title = "Alone Again",
+            artist = "The Weeknd",
+            artistId = "UC0WP5P-ufpRfjbN6OWwLB4g",
+            artistsJson = null,
+            startedAt = 100L,
+            endedAt = 200L,
+            listenedMs = 100L
+        ).toDomainTrack()
+        assertEquals(listOf(ArtistInfo("UC0WP5P-ufpRfjbN6OWwLB4g", "The Weeknd")), legacyEventTrack.artists)
+    }
+
+    @Test
+    fun trackActionCapabilityGatesAndHasSongCreditsPersistence() = runBlocking {
+        assertTrue(track.copy(albumId = "MPREb123").canOpenAlbum())
+        assertFalse(track.copy(albumId = null).canOpenAlbum())
+        assertFalse(track.copy(albumId = "   ").canOpenAlbum())
+        assertFalse(track.copy(albumId = "MPSPshow1").canOpenAlbum())
+        assertFalse(track.copy(albumId = "MPREb123", isDeviceLocal = true).canOpenAlbum())
+        assertFalse(track.copy(albumId = "MPREb123", trackType = "podcast_episode").canOpenAlbum())
+
+        assertTrue(track.copy(artists = listOf(ArtistInfo("UC123", "Artist"))).canOpenArtist())
+        assertFalse(track.copy(artists = null).canOpenArtist())
+        assertFalse(track.copy(artists = listOf(ArtistInfo("  ", "Artist"))).canOpenArtist())
+
+        assertTrue(track.copy(trackType = "song", hasSongCredits = null).canViewSongCredits())
+        assertFalse(track.copy(trackType = "song", hasSongCredits = false).canViewSongCredits())
+        assertFalse(track.copy(trackType = "video", hasSongCredits = null).canViewSongCredits())
+        assertTrue(track.copy(trackType = "video", hasSongCredits = true).canViewSongCredits())
+        assertFalse(track.copy(trackType = "podcast_episode", hasSongCredits = true).canViewSongCredits())
+        assertFalse(track.copy(trackType = "song", isDeviceLocal = true, hasSongCredits = true).canViewSongCredits())
+
+        val dao = MetadataDao()
+        dao.save(track.copy(hasSongCredits = false))
+        assertEquals(false, dao.stored?.hasSongCredits)
+        dao.save(track.copy(title = "Refreshed", hasSongCredits = null))
+        assertEquals(false, dao.stored?.hasSongCredits)
+        assertEquals(false, dao.stored?.toDomain()?.hasSongCredits)
+
+        val resolvedEvent = ResolvedPlaybackEvent(
+            sessionId = "s1",
+            trackId = track.id,
+            title = track.title,
+            artist = track.artist,
+            artistsJson = encodeArtistsJson(track.artists),
+            startedAt = 10L,
+            endedAt = 30L,
+            listenedMs = 20L,
+            hasSongCredits = true
+        )
+        assertEquals(true, resolvedEvent.toDomainTrack().hasSongCredits)
+    }
+
     private class MetadataDao : TrackDao {
         var stored: TrackEntity? = null
             private set
@@ -141,14 +229,16 @@ class TrackMetadataTest {
         override suspend fun getTrackById(trackId: String): TrackEntity? = stored
 
         override suspend fun enrichMetadata(
-            id: String, title: String, artist: String, artistId: String?, album: String?, albumId: String?,
-            artists: String?, duration: Int?, artwork: String?, type: String?, isExplicit: Boolean
+            id: String, title: String, artist: String, album: String?, albumId: String?,
+            artists: String?, duration: Int?, artwork: String?, type: String?, isExplicit: Boolean,
+            hasSongCredits: Boolean?
         ) {
             lastTypeHint = type
             val previous = requireNotNull(stored)
             stored = previous.copy(
                 title = title,
-                artistsJson = artists ?: previous.artistsJson
+                artistsJson = artists ?: previous.artistsJson,
+                hasSongCredits = hasSongCredits ?: previous.hasSongCredits
             )
         }
 

@@ -37,11 +37,11 @@ class TasteProfileScorerTest {
     fun trackScoringExcludesDeviceAndPodcastCandidatesAndCapsRunawayCounts() {
         val now = 1_000_000_000L
         val signals = listOf(
-            TrackSignal(song("content://media/external/audio/1"), null, 50, now, 999_000L, true),
-            TrackSignal(song("ep1", type = "podcast_episode"), null, 30, now, 600_000L, true),
-            TrackSignal(song("MPSP123", type = null), null, 10, now, 300_000L, false),
-            TrackSignal(song("looped"), "UC_A0000000001", 500, now - 10 * 24 * 3600_000L, 10_000_000L, false),
-            TrackSignal(song("fresh_favorite"), "UC_B0000000001", 20, now - 1000L, 45 * 60_000L, true)
+            TrackSignal(song("content://media/external/audio/1"), 50, now, 999_000L, true),
+            TrackSignal(song("ep1", type = "podcast_episode"), 30, now, 600_000L, true),
+            TrackSignal(song("MPSP123", type = null), 10, now, 300_000L, false),
+            TrackSignal(song("looped"), 500, now - 10 * 24 * 3600_000L, 10_000_000L, false),
+            TrackSignal(song("fresh_favorite"), 20, now - 1000L, 45 * 60_000L, true)
         )
 
         val ranked = TasteProfileScorer.scoreTrackSeeds(signals, likedTracks = emptyList(), nowMs = now)
@@ -63,9 +63,9 @@ class TasteProfileScorerTest {
     fun artistScoringHandlesMissingIdsAndCombinesListensWithFollows() {
         val now = 1_000_000_000L
         val signals = listOf(
-            TrackSignal(song("t1", artistId = null), primaryArtistId = null, playCount = 5, lastPlayedAt = now, totalListenTimeMs = 600_000L, isLiked = true),
-            TrackSignal(song("t2", artistId = "UCvalidchannel01", artistName = "Listened Hero"), primaryArtistId = "UCvalidchannel01", playCount = 8, lastPlayedAt = now, totalListenTimeMs = 1_200_000L, isLiked = true),
-            TrackSignal(song("t3", artistId = "UCvalidchannel01", artistName = "Listened Hero"), primaryArtistId = "UCvalidchannel01", playCount = 4, lastPlayedAt = now, totalListenTimeMs = 600_000L, isLiked = false)
+            TrackSignal(song("t1", artistId = null), playCount = 5, lastPlayedAt = now, totalListenTimeMs = 600_000L, isLiked = true),
+            TrackSignal(song("t2", artistId = "UCvalidchannel01", artistName = "Listened Hero"), playCount = 8, lastPlayedAt = now, totalListenTimeMs = 1_200_000L, isLiked = true),
+            TrackSignal(song("t3", artistId = "UCvalidchannel01", artistName = "Listened Hero"), playCount = 4, lastPlayedAt = now, totalListenTimeMs = 600_000L, isLiked = false)
         )
         val followed = listOf(ArtistEntity("UCfollowedonly01", "Followed Artist", savedAt = now - 20 * 24 * 3600_000L))
         val visits = listOf(RecentCollectionEntity("UCvisited000001", "artist", "Visited Artist", visitCount = 1, lastVisitedAt = now - 20 * 24 * 3600_000L))
@@ -77,14 +77,14 @@ class TasteProfileScorerTest {
     }
 
     @Test
-    fun artistScoringExcludesProfileCreditsAndTheirPrimaryIdFallback() {
+    fun artistScoringExcludesProfileCredits() {
         val now = 1_000_000_000L
         val profile = ArtistInfo("UCprofile123456", "Creator", isUserProfile = true)
         val musicArtist = ArtistInfo("UCmusic123456", "Musical Artist")
         val profileOnly = song("profile_only").copy(artists = listOf(profile.copy(isUserProfile = false), profile))
         val mixed = song("mixed").copy(artists = listOf(profile, musicArtist))
         val signals = listOf(profileOnly, mixed).map {
-            TrackSignal(it, profile.id, 8, now, 600_000L, true)
+            TrackSignal(it, 8, now, 600_000L, true)
         }
 
         val ranked = TasteProfileScorer.scoreArtistSeeds(signals, emptyList(), emptyList(), nowMs = now)

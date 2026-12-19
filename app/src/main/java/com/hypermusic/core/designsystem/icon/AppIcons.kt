@@ -137,37 +137,6 @@ val AppIcons.Rewind: ImageVector by lazy {
     )
 }
 
-val AppIcons.SeekToNext: ImageVector get() = AppIcons.SkipForward
-val AppIcons.SeekToPrevious: ImageVector get() = AppIcons.SkipBack
-
-val AppIcons.SeekToBackward: ImageVector by lazy {
-    appIcon(
-        "AppIcons.SeekToBackward",
-        "M3,12a9,9 0 1,0 9,-9a9.75,9.75 0 0,0 -6.74,2.74L3,8",
-        "M3,3v5h5",
-        "M8.5,11l1,-1v4",
-        "M12.5,11a1.5,1.5 0 0,1 3,0v2a1.5,1.5 0 0,1 -3,0Z"
-    )
-}
-
-val AppIcons.SeekToForward: ImageVector by lazy {
-    appIcon(
-        "AppIcons.SeekToForward",
-        "M21,12a9,9 0 1,1 -9,-9c2.52,0 4.93,1 6.74,2.74L21,8",
-        "M21,3v5h-5",
-        "M8.5,11l1,-1v4",
-        "M12.5,11a1.5,1.5 0 0,1 3,0v2a1.5,1.5 0 0,1 -3,0Z"
-    )
-}
-
-val AppIcons.RotateCw: ImageVector by lazy {
-    appIcon(
-        "AppIcons.RotateCw",
-        "M21,12a9,9 0 1,1 -9,-9c2.52,0 4.93,1 6.74,2.74L21,8",
-        "M21,3v5h-5"
-    )
-}
-
 val AppIcons.Shuffle: ImageVector by lazy {
     appIcon(
         "AppIcons.Shuffle",
@@ -285,15 +254,6 @@ val AppIcons.ThumbsUpFilled: ImageVector by lazy {
     )
 }
 
-val AppIcons.Download: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Download",
-        "M12,15V3",
-        "M21,15v4a2,2 0 0,1 -2,2H5a2,2 0 0,1 -2,-2v-4",
-        "m7,10l5,5l5,-5"
-    )
-}
-
 val AppIcons.BookmarkPlus: ImageVector by lazy {
     appIcon(
         "AppIcons.BookmarkPlus",
@@ -361,15 +321,6 @@ val AppIcons.Trash2: ImageVector by lazy {
         "M19,6v14a2,2 0 0,1 -2,2H7a2,2 0 0,1 -2,-2V6",
         "M3,6h18",
         "M8,6V4a2,2 0 0,1 2,-2h4a2,2 0 0,1 2,2v2"
-    )
-}
-
-val AppIcons.FolderPlus: ImageVector by lazy {
-    appIcon(
-        "AppIcons.FolderPlus",
-        "M12,10v6",
-        "M9,13h6",
-        "M20,20a2,2 0 0,0 2,-2V8a2,2 0 0,0 -2,-2h-7.9a2,2 0 0,1 -1.69,-0.9L9.6,3.9A2,2 0 0,0 7.93,3H4a2,2 0 0,0 -2,2v13a2,2 0 0,0 2,2Z"
     )
 }
 
@@ -480,14 +431,6 @@ val AppIcons.Wifi: ImageVector by lazy {
     )
 }
 
-val AppIcons.PieChart: ImageVector by lazy {
-    appIcon(
-        "AppIcons.PieChart",
-        "M21.21,15.89A10,10 0 1,1 8,2.83",
-        "M22,12A10,10 0 0,0 12,2v10z"
-    )
-}
-
 val AppIcons.Gauge: ImageVector by lazy {
     appIcon("AppIcons.Gauge", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
 }
@@ -537,14 +480,6 @@ val AppIcons.BookOpen: ImageVector by lazy {
     )
 }
 
-val AppIcons.Terminal: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Terminal",
-        "M12,19h8",
-        "m4,17l6,-6l-6,-6"
-    )
-}
-
 val AppIcons.Bug: ImageVector by lazy {
     appIcon(
         "AppIcons.Bug",
@@ -562,27 +497,19 @@ val AppIcons.Bug: ImageVector by lazy {
     )
 }
 
-val AppIcons.Palette: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Palette",
-        "M12,22a1,1 0 0,1 0,-20a10,9 0 0,1 10,9a5,5 0 0,1 -5,5h-2.25a1.75,1.75 0 0,0 -1.4,2.8l0.3,0.4a1.75,1.75 0 0,1 -1.4,2.8Z"
-    )
-}
-
-val AppIcons.Globe: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Globe",
-        "M22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 22,12Z",
-        "M12,2a14.5,14.5 0 0,0 0,20a14.5,14.5 0 0,0 0,-20",
-        "M2,12h20"
-    )
-}
-
 val AppIcons.ArrowLeft: ImageVector by lazy {
     appIcon(
         "AppIcons.ArrowLeft",
         "m12,19l-7,-7l7,-7",
         "M19,12H5"
+    )
+}
+
+val AppIcons.ArrowUpLeft: ImageVector by lazy {
+    appIcon(
+        "AppIcons.ArrowUpLeft",
+        "M7,17V7h10",
+        "M17,17L7,7"
     )
 }
 
@@ -644,29 +571,12 @@ val AppIcons.ArrowDownToLine: ImageVector by lazy {
     )
 }
 
-val AppIcons.MonitorSmartphone: ImageVector by lazy {
-    appIcon(
-        "AppIcons.MonitorSmartphone",
-        "M18,8V6a2,2 0 0,0 -2,-2H4a2,2 0 0,0 -2,2v7a2,2 0 0,0 2,2h8",
-        "M10,19v-4",
-        "M7,19h5",
-        "M18,12h2a2,2 0 0,1 2,2v6a2,2 0 0,1 -2,2h-2a2,2 0 0,1 -2,-2v-6a2,2 0 0,1 2,-2z"
-    )
-}
-
 val AppIcons.LayoutTemplate: ImageVector by lazy {
     appIcon(
         "AppIcons.LayoutTemplate",
         "M4,3h16a1,1 0 0,1 1,1v5a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1V4a1,1 0 0,1 1,-1z",
         "M4,14h7a1,1 0 0,1 1,1v5a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1v-5a1,1 0 0,1 1,-1z",
         "M17,14h3a1,1 0 0,1 1,1v5a1,1 0 0,1 -1,1h-3a1,1 0 0,1 -1,-1v-5a1,1 0 0,1 1,-1z"
-    )
-}
-
-val AppIcons.Home: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Home",
-        "M9,21v-8a1,1 0 0,1 1,-1h4a1,1 0 0,1 1,1v8h6v-11a2,2 0 0,0 -0.709,-1.528l-7,-6a2,2 0 0,0 -2.582,0l-7,6A2,2 0 0,0 3,10v11z"
     )
 }
 
@@ -685,14 +595,6 @@ val AppIcons.Library: ImageVector by lazy {
         "M12,6v14",
         "M8,8v12",
         "M4,4v16"
-    )
-}
-
-val AppIcons.Settings: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Settings",
-        "M12.22,2h-0.44a2,2 0 0,0 -2,2v0.18a2,2 0 0,1 -1,1.73l-0.43,0.25a2,2 0 0,1 -2,0l-0.15,-0.08a2,2 0 0,0 -2.73,0.73l-0.22,0.38a2,2 0 0,0 0.73,2.73l0.15,0.1a2,2 0 0,1 1,1.72v0.51a2,2 0 0,1 -1,1.74l-0.15,0.09a2,2 0 0,0 -0.73,2.73l0.22,0.38a2,2 0 0,0 2.73,0.73l0.15,-0.08a2,2 0 0,1 2,0l0.43,0.25a2,2 0 0,1 1,1.73V20a2,2 0 0,0 2,2h0.44a2,2 0 0,0 2,-2v-0.18a2,2 0 0,1 1,-1.73l0.43,-0.25a2,2 0 0,1 2,0l0.15,0.08a2,2 0 0,0 2.73,-0.73l0.22,-0.39a2,2 0 0,0 -0.73,-2.73l-0.15,-0.08a2,2 0 0,1 -1,-1.74v-0.5a2,2 0 0,1 1,-1.74l0.15,-0.09a2,2 0 0,0 0.73,-2.73l-0.22,-0.38a2,2 0 0,0 -2.73,-0.73l-0.15,0.08a2,2 0 0,1 -2,0l-0.43,-0.25a2,2 0 0,1 -1,-1.73V4a2,2 0 0,0 -2,-2z",
-        "M12,8a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z"
     )
 }
 
@@ -786,18 +688,6 @@ val AppIcons.Music: ImageVector by lazy {
     )
 }
 
-val AppIcons.GripVertical: ImageVector by lazy {
-    appFilledIcon(
-        "AppIcons.GripVertical",
-        "M10,12 A1,1 0 1,1 8,12 A1,1 0 1,1 10,12 Z",
-        "M10,5 A1,1 0 1,1 8,5 A1,1 0 1,1 10,5 Z",
-        "M10,19 A1,1 0 1,1 8,19 A1,1 0 1,1 10,19 Z",
-        "M16,12 A1,1 0 1,1 14,12 A1,1 0 1,1 16,12 Z",
-        "M16,5 A1,1 0 1,1 14,5 A1,1 0 1,1 16,5 Z",
-        "M16,19 A1,1 0 1,1 14,19 A1,1 0 1,1 16,19 Z"
-    )
-}
-
 val AppIcons.Languages: ImageVector by lazy {
     appIcon(
         "AppIcons.Languages",
@@ -818,15 +708,6 @@ val AppIcons.MapPin: ImageVector by lazy {
     )
 }
 
-val AppIcons.Menu: ImageVector by lazy {
-    appIcon(
-        "AppIcons.Menu",
-        "M4,12L20,12",
-        "M4,6L20,6",
-        "M4,18L20,18"
-    )
-}
-
 val AppIcons.ReorderHandle: ImageVector by lazy {
     ImageVector.Builder(
         name = "AppIcons.ReorderHandle",
@@ -844,9 +725,6 @@ val AppIcons.ReorderHandle: ImageVector by lazy {
         )
     }.build()
 }
-
-val AppIcons.ReorderHandleIcon: ImageVector
-    get() = AppIcons.ReorderHandle
 
 val AppIcons.TabHomeOutline: ImageVector by lazy {
     appIcon(
@@ -987,15 +865,33 @@ val AppIcons.UserCheck: ImageVector by lazy {
     )
 }
 
+val AppIcons.Users: ImageVector by lazy {
+    appIcon(
+        "AppIcons.Users",
+        "M16,21v-2a4,4 0 0,0 -4,-4H6a4,4 0 0,0 -4,4v2",
+        "M9,11A4,4 0 1,0 9,3a4,4 0 0,0 0,8z",
+        "M22,21v-2a4,4 0 0,0 -3,-3.87",
+        "M16,3.13a4,4 0 0,1 0,7.75"
+    )
+}
+
+val AppIcons.ArtistNote: ImageVector by lazy {
+    appIcon(
+        "AppIcons.ArtistNote",
+        "M2,21v-2a4,4 0 0,1 4,-4h6",
+        "M9,11A4,4 0 1,0 9,3a4,4 0 0,0 0,8z",
+        "M17,21A2,2 0 1,0 17,17a2,2 0 0,0 0,4z",
+        "M19,19V11l3,2"
+    )
+}
+
 val AppIcons.AudioLines: ImageVector by lazy {
     appIcon(
         "AppIcons.AudioLines",
-        "M2,10v3",
-        "M6,6v11",
-        "M10,3v18",
-        "M14,8v7",
-        "M18,5v14",
-        "M22,10v3"
+        "M4,10v4",
+        "M9,6v12",
+        "M15,3v18",
+        "M20,9v6"
     )
 }
 
@@ -1075,3 +971,59 @@ val AppIcons.ListRestart: ImageVector by lazy {
 }
 
 val AppIcons.PersistentQueue: ImageVector get() = AppIcons.ListRestart
+
+val AppIcons.Pin: ImageVector by lazy {
+    appIcon(
+        "AppIcons.Pin",
+        "M12,17v5",
+        "M9,10.76a2,2 0 0,1 -1.11,1.79l-1.78,0.9A2,2 0 0,0 5,15.24V16a1,1 0 0,0 1,1h12a1,1 0 0,0 1,-1v-0.76a2,2 0 0,0 -1.11,-1.79l-1.78,-0.9A2,2 0 0,1 15,10.76V7a1,1 0 0,1 1,-1 2,2 0 0,0 0,-4H8a2,2 0 0,0 0,4 1,1 0 0,1 1,1z"
+    )
+}
+
+val AppIcons.PinOff: ImageVector by lazy {
+    appIcon(
+        "AppIcons.PinOff",
+        "M12,17v5",
+        "M15,9.34V7a1,1 0 0,1 1,-1 2,2 0 0,0 0,-4H7.89",
+        "M2,2l20,20",
+        "M9,9v1.76a2,2 0 0,1 -1.11,1.79l-1.78,0.9A2,2 0 0,0 5,15.24V16a1,1 0 0,0 1,1h11"
+    )
+}
+
+val AppIcons.EyeOff: ImageVector by lazy {
+    appIcon(
+        "AppIcons.EyeOff",
+        "M10.733,5.076a10.744,10.744 0 0,1 11.205,6.575 1,1 0 0,1 0,0.696 10.747,10.747 0 0,1 -1.444,2.49",
+        "M14.084,14.158a3,3 0 0,1 -4.242,-4.242",
+        "M17.479,17.499a10.75,10.75 0 0,1 -15.417,-5.151 1,1 0 0,1 0,-0.696 10.75,10.75 0 0,1 4.446,-5.143",
+        "m2,2l20,20"
+    )
+}
+
+val AppIcons.Calendar: ImageVector by lazy {
+    appIcon(
+        "AppIcons.Calendar",
+        "M8,2v4",
+        "M16,2v4",
+        "M3,10h18",
+        "M5,4h14a2,2 0 0,1 2,2v14a2,2 0 0,1 -2,2H5a2,2 0 0,1 -2,-2V6a2,2 0 0,1 2,-2z"
+    )
+}
+
+val AppIcons.Volume2: ImageVector by lazy {
+    appIcon(
+        "AppIcons.Volume2",
+        "M11,5L6,9H2v6h4l5,4V5z",
+        "M15.54,8.46a5,5 0 0,1 0,7.07",
+        "M19.07,4.93a10,10 0 0,1 0,14.14"
+    )
+}
+
+val AppIcons.VolumeX: ImageVector by lazy {
+    appIcon(
+        "AppIcons.VolumeX",
+        "M11,5L6,9H2v6h4l5,4V5z",
+        "M22,9l-6,6",
+        "M16,9l6,6"
+    )
+}

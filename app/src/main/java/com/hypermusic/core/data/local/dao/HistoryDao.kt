@@ -65,16 +65,6 @@ interface HistoryDao {
     fun getRecentHistory(limit: Int = 20): Flow<List<HistoryTrackItem>>
 
     @Query("""
-        SELECT Tracks.*, PlaybackHistory.lastPlayedAt AS lastPlayedAt
-        FROM Tracks
-        INNER JOIN PlaybackHistory ON Tracks.id = PlaybackHistory.trackId
-        WHERE PlaybackHistory.playCount > 0
-        ORDER BY PlaybackHistory.playCount DESC, PlaybackHistory.lastPlayedAt DESC, Tracks.id ASC
-        LIMIT :limit
-    """)
-    fun getMostPlayedHistory(limit: Int = 20): Flow<List<HistoryTrackItem>>
-
-    @Query("""
         SELECT Tracks.*, PlaybackHistory.playCount AS playCount,
                PlaybackHistory.lastPlayedAt AS lastPlayedAt,
                PlaybackHistory.totalListenTimeMs AS totalListenTimeMs
@@ -84,6 +74,17 @@ interface HistoryDao {
         LIMIT :limit
     """)
     fun getTrackSignals(limit: Int = 150): Flow<List<TrackSignalRow>>
+
+    @Query("""
+        SELECT Tracks.*, PlaybackHistory.playCount AS playCount,
+               PlaybackHistory.lastPlayedAt AS lastPlayedAt,
+               PlaybackHistory.totalListenTimeMs AS totalListenTimeMs
+        FROM Tracks
+        INNER JOIN PlaybackHistory ON Tracks.id = PlaybackHistory.trackId
+        WHERE PlaybackHistory.playCount > 0 OR PlaybackHistory.totalListenTimeMs > 0
+        ORDER BY PlaybackHistory.playCount DESC, PlaybackHistory.totalListenTimeMs DESC
+    """)
+    fun observeAllTrackSignals(): Flow<List<TrackSignalRow>>
 
     @Query("SELECT COUNT(*) FROM PlaybackHistory")
     suspend fun getHistoryCount(): Int

@@ -1,5 +1,6 @@
 package com.hypermusic.core.extractor.engine
 
+import com.hypermusic.core.extractor.common.JsonUtils
 import com.hypermusic.core.extractor.errors.EngineException
 import com.hypermusic.core.extractor.errors.ExtractorException
 import com.hypermusic.core.extractor.models.BrowseShelf
@@ -10,9 +11,11 @@ import com.hypermusic.core.extractor.network.NetworkClient
 import com.hypermusic.core.utils.Logger
 import com.hypermusic.core.extractor.parsers.SearchParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -26,8 +29,15 @@ object YouTubeMusicEngine {
     private const val BASE_URL = "https://music.youtube.com/youtubei/v1"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+    private const val ARTIST_AVATAR_FIELDS =
+        "microformat.microformatDataRenderer.thumbnail,header.musicImmersiveHeaderRenderer.title,header.musicVisualHeaderRenderer(title,foregroundThumbnail)"
+
     private val lyricsBrowseIdCache = BoundedLruCache<String, String>(200)
     private val relatedBrowseIdCache = BoundedLruCache<String, String>(200)
+    private val songCreditsCache = BoundedLruCache<String, com.hypermusic.core.model.SongCredits>(200)
+    private val artistAvatarCache = BoundedLruCache<String, String>(500)
+    private val artistAvatarMissingCache = BoundedLruCache<String, Boolean>(250)
+    private val inFlightArtistAvatars = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     init {
         NewPipe.init(NewPipeDownloader.instance, Localization.DEFAULT)
@@ -153,14 +163,23 @@ object YouTubeMusicEngine {
         params: String? = null,
         hl: String = "en",
         gl: String = "IN",
-        formDataValues: List<String>? = null
+        formDataValues: List<String>? = null,
+        fields: String? = null
     ): String {
         val effectiveGl = if (gl == "ZZ") "US" else gl
         val payload = PayloadBuilder.buildBrowsePayload(browseId, params, hl, effectiveGl, formDataValues)
         val requestBody = payload.toRequestBody(JSON_MEDIA_TYPE)
+        val url = "$BASE_URL/browse".toHttpUrl().newBuilder()
+            .addQueryParameter("alt", "json")
+            .addQueryParameter("hl", hl)
+            .addQueryParameter("gl", effectiveGl)
+            .apply {
+                if (!fields.isNullOrBlank()) addQueryParameter("fields", fields)
+            }
+            .build()
 
         val request = Request.Builder()
-            .url("$BASE_URL/browse?alt=json&hl=$hl&gl=$effectiveGl")
+            .url(url)
             .header("Accept-Language", "$hl-$effectiveGl,$hl;q=0.9")
             .post(requestBody)
             .build()
@@ -324,6 +343,51 @@ object YouTubeMusicEngine {
         }
     }
 
+    fun peekCachedArtistAvatar(artistId: String?): String? {
+        val cleanId = artistId?.trim()?.takeIf { JsonUtils.isNavigableArtistProfileId(it) } ?: return null
+        return artistAvatarCache[cleanId]
+    }
+
+    /** Fetches only artist thumbnail/header fields via InnerTube `fields` projection. */
+    suspend fun getArtistAvatar(artistId: String, hl: String = "en", gl: String = "IN"): String? {
+        val cleanId = artistId.trim()
+        if (!JsonUtils.isNavigableArtistProfileId(cleanId)) return null
+        artistAvatarCache[cleanId]?.let { return it }
+        if (artistAvatarMissingCache[cleanId] == true) return null
+
+        val created = CompletableDeferred<String?>()
+        val existing = inFlightArtistAvatars.putIfAbsent(cleanId, created)
+        if (existing != null) {
+            return existing.await()
+        }
+
+        return try {
+            val responseBody = fetchBrowseAsync(
+                browseId = cleanId,
+                hl = hl,
+                gl = gl,
+                fields = ARTIST_AVATAR_FIELDS
+            )
+            val avatarUrl = Parsers.parseArtistAvatar(responseBody)?.takeIf { it.isNotBlank() }
+            if (avatarUrl != null) {
+                artistAvatarCache[cleanId] = avatarUrl
+            } else {
+                artistAvatarMissingCache[cleanId] = true
+            }
+            created.complete(avatarUrl)
+            avatarUrl
+        } catch (e: CancellationException) {
+            created.complete(null)
+            throw e
+        } catch (e: Exception) {
+            Logger.w("Engine: Failed to fetch artist avatar for $cleanId", e)
+            created.complete(null)
+            null
+        } finally {
+            inFlightArtistAvatars.remove(cleanId, created)
+        }
+    }
+
     fun getExplorePage(
         browseId: String,
         hl: String = "en",
@@ -419,6 +483,33 @@ object YouTubeMusicEngine {
         } catch (e: Exception) {
             Logger.w("Engine: Failed to get lyrics for $videoId", e)
             throw e
+        }
+    }
+
+    /** Returns live track credits dialog details for [videoId], or null when absent. */
+    suspend fun getSongCredits(
+        videoId: String,
+        hl: String = "en",
+        gl: String = "IN"
+    ): com.hypermusic.core.model.SongCredits? {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return null
+        val cacheKey = "$cleanId|$hl|$gl"
+        songCreditsCache[cacheKey]?.let { return it }
+
+        return try {
+            Logger.d("Engine: Fetching song credits for '$cleanId'")
+            val responseBody = fetchBrowseAsync("MPTC$cleanId", hl = hl, gl = gl)
+            Parsers.parseSongCredits(responseBody, cleanId)?.also { credits ->
+                songCreditsCache[cacheKey] = credits
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExtractorException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w("Engine: Failed to get song credits for $cleanId", e)
+            throw EngineException("Failed to fetch song credits for track: $cleanId", e)
         }
     }
 

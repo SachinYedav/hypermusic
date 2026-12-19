@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -29,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -355,20 +357,11 @@ private fun SearchAndPlayPreview(state: WidgetPlaybackState) {
                             .clip(ShapeMd)
                     )
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(ShapeMd)
-                            .background(Color(0xFF201F25)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_default_artwork),
-                            contentDescription = null,
-                            tint = Color(0xFF7E7D8A),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    WidgetDefaultArtworkPlaceholder(
+                        modifier = Modifier.size(48.dp),
+                        shape = ShapeMd,
+                        iconSize = 22.dp
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(10.dp))
@@ -491,20 +484,11 @@ private fun CapsulePreview(state: WidgetPlaybackState) {
                         .clip(CircleShape)
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF201F25)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_default_artwork),
-                        contentDescription = null,
-                        tint = Color(0xFF7E7D8A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                WidgetDefaultArtworkPlaceholder(
+                    modifier = Modifier.size(38.dp),
+                    shape = CircleShape,
+                    iconSize = 18.dp
+                )
             }
 
             Spacer(modifier = Modifier.width(10.dp))
@@ -570,20 +554,11 @@ private fun RecommendedPreview(state: WidgetPlaybackState) {
                             .clip(ShapeMd)
                     )
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(ShapeMd)
-                            .background(Color(0xFF201F25)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_default_artwork),
-                            contentDescription = null,
-                            tint = Color(0xFF7E7D8A),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                    WidgetDefaultArtworkPlaceholder(
+                        modifier = Modifier.size(52.dp),
+                        shape = ShapeMd,
+                        iconSize = 24.dp
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(10.dp))
@@ -699,19 +674,10 @@ private fun LargePlayerPreview(state: WidgetPlaybackState) {
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF201F25)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_default_artwork),
-                        contentDescription = null,
-                        tint = Color(0xFF7E7D8A),
-                        modifier = Modifier.size(60.dp)
-                    )
-                }
+                WidgetDefaultArtworkPlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    iconSize = 60.dp
+                )
             }
         }
 
@@ -794,5 +760,28 @@ private fun LargePlayerPreview(state: WidgetPlaybackState) {
                 modifier = Modifier.size(20.dp)
             )
         }
+    }
+}
+
+private val WidgetPlaceholderContainerColor = Color(0xFF201F25)
+private val WidgetPlaceholderIconTint = Color(0xFF7E7D8A)
+
+@Composable
+private fun WidgetDefaultArtworkPlaceholder(
+    modifier: Modifier = Modifier,
+    shape: Shape? = null,
+    iconSize: Dp
+) {
+    val clippedModifier = if (shape != null) modifier.clip(shape) else modifier
+    Box(
+        modifier = clippedModifier.background(WidgetPlaceholderContainerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_default_artwork),
+            contentDescription = null,
+            tint = WidgetPlaceholderIconTint,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }

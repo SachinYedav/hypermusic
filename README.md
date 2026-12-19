@@ -11,7 +11,7 @@ A modern, privacy-focused, native Android music streaming and local playback cli
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-7F52FF.svg?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4.svg?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/jetpack/compose)
 
-[GitHub Releases](https://github.com/SachinYedav/hypermusic/releases) · [Features](#features) · [Build from Source](#build-from-source) · [Website](web/README.md) · [Privacy](#privacy--transparency) · [Disclaimer](#disclaimer)
+[GitHub Releases](https://github.com/SachinYedav/hypermusic/releases) · [Features](#features) · [Build from Source](#build-from-source) · [Website](https://gethypermusic.vercel.app) · [Privacy](#privacy--transparency) · [Disclaimer](#disclaimer)
 
 </div>
 
@@ -23,26 +23,51 @@ A modern, privacy-focused, native Android music streaming and local playback cli
 
 ---
 
+## Installation
+
+<p>
+  <a href="https://gethypermusic.vercel.app/download"><img src="assets/readme-badges/official-website.svg" alt="Get the APK from the official HyperMusic website" width="250" height="70"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/SachinYedav/hypermusic/releases"><img src="assets/readme-badges/github-releases.svg" alt="Browse HyperMusic releases on GitHub" width="250" height="70"></a>
+</p>
+
+Use the website for the latest APK and installation steps, or browse GitHub Releases for published versions.
+
+---
+
 ## Features
+
+### Discovery & Search
+- **Personalized Home** — Find music recommendations based on listening activity, liked tracks and favorite artists. Resume unfinished podcast episodes or return to recent collections from Home.
+- **Speed Dial** — Pin songs, music videos, albums, playlists, artists, and podcasts for quick access on Home, alongside smart suggestions and a Quick Mix card.
+- **Search filters** — Narrow results with the filters available for each search.
+- **Voice Search & Song Recognition** — Search with spoken queries or identify music playing nearby.
+- **Search History** — Revisit recent text searches and recognized songs, and manage them from Search history screens.
+- **Start Mix** — Start a mix from supported tracks, artists, albums or playlists, then use available queue filters to tune recommendations.
 
 ### Playback & Audio
 - **No In-App Ads** — No banner ads, advertising pop-ups or app-inserted commercials.
 - **Configurable Audio Tiers** — Select between Data Saver, Standard (~128 kbps), and High quality profiles for streaming and downloads, dynamically matched against source Opus and AAC streams.
-- **Podcasts & Video Switching** — Listen to podcasts and switch to video for supported content. Video playback prefers progressive MP4 streams at 360p/480p with audio, rather than high-resolution video-only streams.
+- **Audio and Video Playback** — Switch between listening and watching when a compatible version is available for a track or podcast episode.
+- **Playback Speed** — Adjust speed for music and video, with podcast speed remembered for later listening.
 - **Audio Effects** — Built-in multi-band equalizer with Bass Boost and Virtualizer, utilizing native Android audio effects where supported by your device hardware.
 - **Sleep Timer** — Stop playback after 15, 30, 45 or 60 minutes, or at the end of the current track.
+- **Ringtone Editor** — Trim and preview a clip of up to 40 seconds from supported downloaded tracks or device audio, then save it or set it as your phone ringtone.
 
 ### Lyrics & Interface
 - **Synchronized Lyrics** — Line-synced lyrics with auto-scrolling and plain-text fallback when available. Lyrics lookups use LRCLIB with YouTube fallback; lyric translation uses Google Translate.
+- **Sharing** — Share links for songs, videos, albums, playlists, artists, creators and podcasts, plus lyric lines or cards. Supported Android links open in HyperMusic.
+- **Song Credits** — View available track contributors and jump to credited artist pages from supported tracks.
 - **Themes & Player Colors** — Light and dark themes, artwork-driven player glows, and Android 13+ themed launcher icons where supported and enabled by the launcher.
 - **Home Screen Widgets** — Four distinct Android home-screen widget variants (Search & Play, Capsule, Recommended, and Large Player) for immediate playback control.
 - **Launcher Quick Actions** — App icon shortcuts for instant one-tap navigation to Search, Playlists, Liked Songs, and History.
 
 ### Library & Offline
-- **Background Downloads** — Offline downloads with background queue processing powered by Android WorkManager.
+- **Background Downloads** — Download supported tracks and podcast episodes for offline playback. Supported podcast episodes can include video; choose audio if video is unavailable and audio is offered.
 - **Local Audio Playback** — Scan, browse, and play on-device audio files stored in your device's music folders directly within the app.
 - **Comprehensive Library Management** — Create and organize playlists, manage favorite tracks, explore listening history, and reorder playback queues.
-- **Storage & Cache Control** — Inspect storage usage and clear cache, listening history or downloaded tracks from the storage manager.
+- **Listening Statistics & History** — Track plays, listening time, streaks, top songs/artists/albums, and yearly recaps, alongside a dedicated History screen grouped by date with Songs and Podcasts filters.
+- **Storage & Cache Control** — Inspect storage usage and clear cache, listening history, search and sound search history, or downloaded tracks from the storage manager.
 
 ---
 
@@ -122,6 +147,7 @@ The Android project lives at the repository root. See the [website README](web/R
 - **App Analytics** — HyperMusic does not integrate an app analytics or advertising SDK. External services handle requests according to their own policies.
 - **External Network Endpoints**:
   - **YouTube Music / InnerTube:** Required to query search suggestions, song catalogs, radio queues, artist metadata, and media audio/video streams.
+  - **Shazam (`amp.shazam.com`):** Receives compact acoustic constellation signatures (never raw microphone audio recordings) solely when the user triggers Song Recognition to identify playing music.
   - **LRCLIB:** Queried using song metadata, including title, artist and duration, to fetch synchronized or plain-text lyrics.
   - **Google Translate:** Receives lyrics text when lyric translation is requested.
   - **GitHub:** The app reads the project's [release feed](public/releases.json) to check for updates.
@@ -147,6 +173,7 @@ HyperMusic is an independently maintained open-source project.
 HyperMusic is built upon the invaluable contributions of the open-source community:
 
 - **[Team NewPipe](https://github.com/TeamNewPipe/NewPipeExtractor)** — For the `NewPipeExtractor` engine powering YouTube stream resolution under the GNU GPLv3 license.
+- **[Songprint](https://github.com/hitenpatel/songprint)** — For pure-Kotlin acoustic fingerprinting powering Song Recognition under the MIT License.
 - **[LRCLIB](https://lrclib.net)** — For the public lyric database powering synchronized lyrics.
 - **[Lucide Icons](https://lucide.dev)** — For the clean and consistent icon set powering the application's UI under the ISC License (with Feather-derived icons under MIT).
 - **Library Authors** — For Jetpack Compose, Media3, Koin, Coil, OkHttp, Room and other dependencies. Dependency license information is available inside the app under **Settings → About → Open Source Licenses**.

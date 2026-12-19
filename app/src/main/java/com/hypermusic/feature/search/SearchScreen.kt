@@ -17,12 +17,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -41,12 +47,15 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.unit.dp
+import com.hypermusic.core.data.local.entity.SearchHistoryEntity
+import com.hypermusic.core.designsystem.components.AppConfirmationModal
 import com.hypermusic.core.designsystem.components.EmptyStateView
 import com.hypermusic.core.designsystem.components.ErrorStateView
 import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.components.AppFilterChipsRow
 import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.icon.AppIcons
+import com.hypermusic.core.designsystem.icon.History
 import com.hypermusic.core.designsystem.icon.Search
 import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.player.QueuePlacement
@@ -82,6 +91,7 @@ fun SearchScreen(
     val suggestions = screenState.suggestions
     val isFocused = screenState.isFocused
     val query by viewModel.searchQuery.collectAsState()
+    val recentHistory by viewModel.recentHistory.collectAsState()
     val currentTrack by playerRepository.currentTrack.collectAsState()
     val isPlaying by playerRepository.isPlaying.collectAsState()
     val downloadQueue by downloadRepository.downloadQueue.collectAsState()
@@ -90,6 +100,16 @@ fun SearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
+    var pendingMicFeature by rememberSaveable { mutableStateOf<PendingMicFeature?>(null) }
+    var pendingRemoveHistoryEntry by remember { mutableStateOf<SearchHistoryEntity?>(null) }
+    val pendingRecognitionQuery by navigationEventBus.recognitionSearchQuery.collectAsState()
+    val systemVoiceSearchTrigger by navigationEventBus.systemVoiceSearchTrigger.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(pendingRecognitionQuery) {
+        val targetQuery = pendingRecognitionQuery ?: return@LaunchedEffect
+        navigationEventBus.consumeRecognitionSearchQuery()
+        viewModel.onQueryChange(targetQuery)
+        viewModel.submitSearch(targetQuery)
+    }
 
     androidx.compose.runtime.LaunchedEffect(autoFocusTrigger) {
         if (autoFocusTrigger > 0L) {
@@ -117,7 +137,7 @@ fun SearchScreen(
         }
     }
 
-    val startSpeechRecognition = {
+    val systemVoiceFallback = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         }
@@ -145,15 +165,33 @@ fun SearchScreen(
         }
     }
 
+    androidx.compose.runtime.LaunchedEffect(systemVoiceSearchTrigger) {
+        if (systemVoiceSearchTrigger > 0L) {
+            navigationEventBus.consumeSystemVoiceSearch()
+            systemVoiceFallback()
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
+        val requestedFeature = pendingMicFeature
+        pendingMicFeature = null
         if (isGranted) {
-            startSpeechRecognition()
+            when (requestedFeature) {
+                PendingMicFeature.VOICE_SEARCH -> navigationEventBus.openVoiceSearch()
+                PendingMicFeature.SONG_RECOGNITION -> navigationEventBus.openSongRecognition()
+                null -> Unit
+            }
         } else {
+            val rationale = if (requestedFeature == PendingMicFeature.SONG_RECOGNITION) {
+                "Song recognition needs microphone access to identify music playing nearby. Please grant permission in App Settings."
+            } else {
+                "Voice search needs microphone access to listen to song queries. Please grant permission in App Settings."
+            }
             toastViewModel.showAlertCard(
                 title = "Microphone Access Required",
-                message = "Voice search needs microphone access to listen to song queries. Please grant permission in App Settings.",
+                message = rationale,
                 type = ToastType.INFO,
                 primaryAction = ToastAction("Open Settings") {
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -168,10 +206,13 @@ fun SearchScreen(
         }
     }
 
-    fun launchVoiceSearch() {
+    fun launchWithMicPermission(feature: PendingMicFeature, onGranted: () -> Unit) {
+        keyboardController?.hide()
+        focusManager.clearFocus()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startSpeechRecognition()
+            onGranted()
         } else {
+            pendingMicFeature = feature
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -187,16 +228,18 @@ fun SearchScreen(
         }
     }
 
+    val trimmedQuery = query.trim()
+    val isShowingSuggestionsOverlay = isFocused && (trimmedQuery.length >= 2 || recentHistory.isNotEmpty())
     val filterHeader = (uiState as? SearchUiState.Success)
-        ?.takeIf { !(isFocused && query.length >= 2) && it.filters.isNotEmpty() }
+        ?.takeIf { !isShowingSuggestionsOverlay && it.filters.isNotEmpty() }
     val suggestionsListState = rememberLazyListState()
     val resultsListState = rememberLazyListState()
     val categoryGridState = rememberLazyGridState()
 
-    val isScrolled by remember(uiState, isFocused, query) {
+    val isScrolled by remember(uiState, isShowingSuggestionsOverlay) {
         derivedStateOf {
             when {
-                isFocused && query.length >= 2 ->
+                isShowingSuggestionsOverlay ->
                     suggestionsListState.firstVisibleItemIndex > 0 || suggestionsListState.firstVisibleItemScrollOffset > 0
                 uiState is SearchUiState.Success ->
                     resultsListState.firstVisibleItemIndex > 0 || resultsListState.firstVisibleItemScrollOffset > 0
@@ -222,7 +265,16 @@ fun SearchScreen(
                 onQueryChange = { viewModel.onQueryChange(it) },
                 onSubmit = { viewModel.submitSearch(query) },
                 onClear = { viewModel.onQueryChange("") },
-                onMicPress = { launchVoiceSearch() },
+                onMicPress = {
+                    launchWithMicPermission(PendingMicFeature.VOICE_SEARCH) {
+                        navigationEventBus.openVoiceSearch()
+                    }
+                },
+                onRecognizePress = {
+                    launchWithMicPermission(PendingMicFeature.SONG_RECOGNITION) {
+                        navigationEventBus.openSongRecognition()
+                    }
+                },
                 onFocusChange = { viewModel.setFocused(it) },
                 onCancel = {
                     viewModel.cancelSearch()
@@ -252,13 +304,67 @@ fun SearchScreen(
                 )
             }
 
+            fun openMediaResult(
+                track: com.hypermusic.core.model.Track,
+                shelfItems: List<com.hypermusic.core.model.Track>? = null
+            ) {
+                com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
+                    track = track,
+                    onNavigateToCollection = onNavigateToCollection,
+                    playerRepository = playerRepository,
+                    shelfItems = shelfItems,
+                    onNavigateToCatalog = { endpoint, title, _ ->
+                        onNavigateToCategory(endpoint, title ?: "")
+                    }
+                )
+            }
+
+            fun fillSearchInput(text: String) {
+                viewModel.insertQueryToBar(text)
+                runCatching {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
+            }
+
             Box(modifier = Modifier.weight(1f)) {
-                if (isFocused && query.length >= 2) {
+                if (isFocused && trimmedQuery.length >= 2) {
+                    val lowerQuery = trimmedQuery.lowercase()
+                    val matchingHistory = remember(recentHistory, lowerQuery) {
+                        recentHistory.filter { it.normalizedQuery.contains(lowerQuery) }.take(3)
+                    }
+                    val matchedQuerySet = remember(matchingHistory) {
+                        matchingHistory.map { it.normalizedQuery }.toSet()
+                    }
+                    val visibleQueries = remember(suggestions.queries, matchedQuerySet) {
+                        suggestions.queries.filterNot { SearchHistoryEntity.normalize(it) in matchedQuerySet }
+                    }
+
                     LazyColumn(
                         state = suggestionsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = LocalBottomContentPadding.current)
                     ) {
+                        if (matchingHistory.isNotEmpty()) {
+                            items(
+                                items = matchingHistory,
+                                key = { "match_hist_${it.normalizedQuery}" },
+                                contentType = { "history" }
+                            ) { entry ->
+                                SuggestionRow(
+                                    suggestion = entry.query,
+                                    currentQuery = query,
+                                    leadingIcon = AppIcons.History,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        viewModel.submitSearch(entry.query)
+                                    },
+                                    onLongClick = { pendingRemoveHistoryEntry = entry },
+                                    onInsertClick = { fillSearchInput(entry.query) }
+                                )
+                            }
+                        }
+
                         if (suggestions.richItems.isNotEmpty()) {
                             items(
                                 items = suggestions.richItems,
@@ -272,16 +378,9 @@ fun SearchScreen(
                                     isCurrentTrack = richTrack.id == currentTrack?.id,
                                     isPlaying = isPlaying,
                                     onClick = {
+                                        keyboardController?.hide()
                                         focusManager.clearFocus()
-                                        viewModel.submitSearch(richTrack.title)
-                                        com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
-                                            track = richTrack,
-                                            onNavigateToCollection = onNavigateToCollection,
-                                            playerRepository = playerRepository,
-                                            onNavigateToCatalog = { endpoint, title, _ ->
-                                                onNavigateToCategory(endpoint, title ?: "")
-                                            }
-                                        )
+                                        openMediaResult(richTrack)
                                     },
                                     onMoreClick = {
                                         keyboardController?.hide()
@@ -295,7 +394,7 @@ fun SearchScreen(
                         }
 
                         items(
-                            items = suggestions.queries,
+                            items = visibleQueries,
                             key = { "query_$it" },
                             contentType = { "query" }
                         ) { suggestion ->
@@ -305,7 +404,32 @@ fun SearchScreen(
                                 onClick = {
                                     focusManager.clearFocus()
                                     viewModel.submitSearch(suggestion)
-                                }
+                                },
+                                onInsertClick = { fillSearchInput(suggestion) }
+                            )
+                        }
+                    }
+                } else if (isFocused && recentHistory.isNotEmpty()) {
+                    LazyColumn(
+                        state = suggestionsListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = LocalBottomContentPadding.current)
+                    ) {
+                        items(
+                            items = recentHistory,
+                            key = { "focused_hist_${it.normalizedQuery}" },
+                            contentType = { "history" }
+                        ) { entry ->
+                            SuggestionRow(
+                                suggestion = entry.query,
+                                currentQuery = query,
+                                leadingIcon = AppIcons.History,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.submitSearch(entry.query)
+                                },
+                                onLongClick = { pendingRemoveHistoryEntry = entry },
+                                onInsertClick = { fillSearchInput(entry.query) }
                             )
                         }
                     }
@@ -315,10 +439,47 @@ fun SearchScreen(
                         }
                         is SearchUiState.Categories -> {
                             val state = (uiState as SearchUiState.Categories)
+                            val defaultPreviewHistory = remember(recentHistory) {
+                                recentHistory.take(DEFAULT_RECENT_HISTORY_LIMIT)
+                            }
                             CategoryCards(
                                 shelves = state.shelves,
                                 isLoading = state.isLoading,
                                 gridState = categoryGridState,
+                                topContent = if (defaultPreviewHistory.isNotEmpty()) {
+                                    {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "recent_searches_hdr") {
+                                            Text(
+                                                text = "Recent searches",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
+                                        }
+                                        items(
+                                            count = defaultPreviewHistory.size,
+                                            span = { GridItemSpan(maxLineSpan) },
+                                            key = { idx -> "default_hist_${defaultPreviewHistory[idx].normalizedQuery}" },
+                                            contentType = { "history" }
+                                        ) { idx ->
+                                            val entry = defaultPreviewHistory[idx]
+                                            SuggestionRow(
+                                                suggestion = entry.query,
+                                                currentQuery = "",
+                                                leadingIcon = AppIcons.History,
+                                                horizontalPadding = 0.dp,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    viewModel.submitSearch(entry.query)
+                                                },
+                                                onLongClick = { pendingRemoveHistoryEntry = entry },
+                                                onInsertClick = { fillSearchInput(entry.query) }
+                                            )
+                                        }
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "recent_searches_gap") {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
+                                    }
+                                } else null,
                                 onCategoryPress = { id, title ->
                                     onNavigateToCategory(id, title)
                                 }
@@ -413,15 +574,10 @@ fun SearchScreen(
                                                 onPlayClick = spotlightPlayClick,
                                                 onMixClick = spotlightMixClick,
                                                 onPreviewItemClick = { preview ->
-                                                    com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
+                                                    openMediaResult(
                                                         track = preview,
-                                                        onNavigateToCollection = onNavigateToCollection,
-                                                        playerRepository = playerRepository,
                                                         shelfItems = spotlightItem.previewTracks?.filter {
                                                             com.hypermusic.feature.shared.utils.MediaActionHandler.isPlayable(it)
-                                                        },
-                                                        onNavigateToCatalog = { endpoint, title, _ ->
-                                                            onNavigateToCategory(endpoint, title ?: "")
                                                         }
                                                     )
                                                 },
@@ -432,14 +588,7 @@ fun SearchScreen(
                                                     )
                                                 },
                                                 onClick = {
-                                                    com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
-                                                        track = spotlightItem,
-                                                        onNavigateToCollection = onNavigateToCollection,
-                                                        playerRepository = playerRepository,
-                                                        onNavigateToCatalog = { endpoint, title, _ ->
-                                                            onNavigateToCategory(endpoint, title ?: "")
-                                                        }
-                                                    )
+                                                    openMediaResult(spotlightItem)
                                                 },
                                                 onMoreClick = {
                                                     com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackMoreClick(
@@ -463,14 +612,7 @@ fun SearchScreen(
                                             isCurrentTrack = track.id == currentTrack?.id,
                                             isPlaying = isPlaying,
                                             onClick = {
-                                                com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackClick(
-                                                    track = track,
-                                                    onNavigateToCollection = onNavigateToCollection,
-                                                    playerRepository = playerRepository,
-                                                    onNavigateToCatalog = { endpoint, title, _ ->
-                                                        onNavigateToCategory(endpoint, title ?: "")
-                                                    }
-                                                )
+                                                openMediaResult(track)
                                             },
                                             onMoreClick = {
                                                 com.hypermusic.feature.shared.utils.MediaActionHandler.handleTrackMoreClick(
@@ -488,4 +630,24 @@ fun SearchScreen(
             }
         }
     }
+
+    pendingRemoveHistoryEntry?.let { entry ->
+        AppConfirmationModal(
+            title = "Remove from search history?",
+            message = "\"${entry.query}\" will be removed from your recent searches.",
+            confirmText = "Remove",
+            onConfirm = {
+                viewModel.removeHistoryEntry(entry.normalizedQuery)
+                pendingRemoveHistoryEntry = null
+            },
+            onDismiss = { pendingRemoveHistoryEntry = null }
+        )
+    }
+}
+
+private const val DEFAULT_RECENT_HISTORY_LIMIT = 4
+
+private enum class PendingMicFeature {
+    VOICE_SEARCH,
+    SONG_RECOGNITION
 }

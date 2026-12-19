@@ -5,6 +5,7 @@ import com.hypermusic.core.extractor.common.JsonUtils
 import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.CollectionContinuation
 import com.hypermusic.core.extractor.models.ExtractedEntity
+import com.hypermusic.core.extractor.models.ExtractedSortOption
 import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.models.PodcastShowDetails
 import com.hypermusic.core.utils.Logger
@@ -23,6 +24,8 @@ object PodcastParser {
         var creatorIsUserProfile = false
         var artworkUrl = ""
         var continuationToken: String? = null
+        var description: String? = null
+        var sortOptions: List<ExtractedSortOption> = emptyList()
 
         try {
             val root = JSONObject(jsonString)
@@ -59,17 +62,23 @@ object PodcastParser {
                     for (i in 0 until authorRuns.length()) {
                         val run = authorRuns.optJSONObject(i) ?: continue
                         val text = run.optString("text")
-                        if (text.isNotEmpty() && text != "Podcast" && text != " • ") {
-                            if (creator == "Unknown Creator") creator = text
-                            val browseEp = run.optJSONObject("navigationEndpoint")
-                                ?.optJSONObject("browseEndpoint")
-                            val browseId = browseEp?.optString("browseId")
-                            if (!browseId.isNullOrEmpty()) {
-                                creator = text
-                                creatorId = browseId
-                                creatorIsUserProfile = JsonUtils.isUserChannelEndpoint(browseEp)
-                                break
-                            }
+                        val trimmed = text.trim()
+                        val browseEp = run.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("browseEndpoint")
+                        val browseId = browseEp?.optString("browseId")
+                        if (!browseId.isNullOrEmpty()) {
+                            creator = trimmed.ifEmpty { creator }
+                            creatorId = browseId
+                            creatorIsUserProfile = JsonUtils.isUserChannelEndpoint(browseEp)
+                            break
+                        }
+                        if (trimmed.isNotEmpty() &&
+                            trimmed != "•" &&
+                            !JsonUtils.isMediaKindLabel(trimmed) &&
+                            !JsonUtils.isPlaylistYearText(trimmed) &&
+                            !Regex("""(?i)^\d[\d,]*\s+episodes?$""").matches(trimmed)
+                        ) {
+                            if (creator == "Unknown Creator") creator = trimmed
                         }
                     }
                 }
@@ -84,13 +93,20 @@ object PodcastParser {
                         ?.optJSONArray("thumbnails")
 
                 artworkUrl = JsonUtils.extractArtworkFromThumbnails(thumbnails).ifEmpty { artworkUrl }
+                description = ItemParsers.extractHeaderDescription(header)
             }
 
-            val secondaryContents = root.optJSONObject("contents")
+            val headerMeta = ItemParsers.parseHeaderSubtitleMetadata(
+                header?.optJSONObject("subtitle")?.optJSONArray("runs"),
+                header?.optJSONObject("secondSubtitle")?.optJSONArray("runs")
+            )
+
+            val secondarySectionList = root.optJSONObject("contents")
                 ?.optJSONObject("twoColumnBrowseResultsRenderer")
                 ?.optJSONObject("secondaryContents")
                 ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents")
+            val secondaryContents = secondarySectionList?.optJSONArray("contents")
+            sortOptions = ItemParsers.extractPodcastSortOptions(secondarySectionList)
 
             if (secondaryContents != null) {
                 for (i in 0 until secondaryContents.length()) {
@@ -108,11 +124,7 @@ object PodcastParser {
                 }
             }
             if (continuationToken == null) {
-                val secList = root.optJSONObject("contents")
-                    ?.optJSONObject("twoColumnBrowseResultsRenderer")
-                    ?.optJSONObject("secondaryContents")
-                    ?.optJSONObject("sectionListRenderer")
-                continuationToken = ItemParsers.extractContinuationToken(secList)
+                continuationToken = ItemParsers.extractContinuationToken(secondarySectionList)
             }
 
             return PodcastShowDetails(
@@ -122,7 +134,13 @@ object PodcastParser {
                 artworkUrl = artworkUrl,
                 episodes = tracks.toTypedArray(),
                 creatorIsUserProfile = creatorIsUserProfile,
-                continuationToken = continuationToken
+                continuationToken = continuationToken,
+                description = description,
+                sortOptions = sortOptions,
+                collectionTypeLabel = headerMeta.typeLabel,
+                year = headerMeta.year,
+                itemCountText = headerMeta.itemCountText,
+                totalDurationText = headerMeta.totalDurationText
             )
         } catch (e: Exception) {
             Logger.e("PodcastParser: Failed to parse Podcast Details", e)
@@ -140,7 +158,10 @@ object PodcastParser {
     ): CollectionContinuation {
         val tracks = mutableListOf<ExtractedTrack>()
         try {
+            val root = JSONObject(jsonString)
             val page = ItemParsers.collectionContinuationEnvelope(jsonString, "musicShelfContinuation")
+            val sectionListCont = root.optJSONObject("continuationContents")?.optJSONObject("sectionListContinuation")
+            val refreshedSortOptions = ItemParsers.extractPodcastSortOptions(sectionListCont).takeIf { it.isNotEmpty() }
             var inlineToken: String? = null
             page.contents?.let { rows ->
                 if (page.isSectionList) {
@@ -157,7 +178,8 @@ object PodcastParser {
             }
             return CollectionContinuation(
                 tracks = tracks.toTypedArray(),
-                continuationToken = inlineToken ?: page.nextToken
+                continuationToken = inlineToken ?: page.nextToken,
+                sortOptions = refreshedSortOptions
             )
         } catch (e: ParsingException) {
             throw e
@@ -203,7 +225,6 @@ object PodcastParser {
                 }
 
                 val artist = parentArtist ?: "Unknown Creator"
-                val artistId = parentArtistId
 
                 var artworkUrl = parentArtworkUrl ?: ""
                 val thumbnails = renderer.optJSONObject("thumbnail")
@@ -235,12 +256,27 @@ object PodcastParser {
                 }
 
                 val subtitleRuns = renderer.optJSONObject("subtitle")?.optJSONArray("runs")
-                val releaseDate = if (subtitleRuns != null && subtitleRuns.length() > 0) {
-                    JsonUtils.runsToText(subtitleRuns)
-                } else null
+                var playCountText: String? = null
+                var playCountEstimate: Long? = null
+                val dateParts = mutableListOf<String>()
+                if (subtitleRuns != null) {
+                    for (j in 0 until subtitleRuns.length()) {
+                        val text = subtitleRuns.optJSONObject(j)?.optString("text")?.trim().orEmpty()
+                        if (text.isEmpty() || text == "•" || text == "·") continue
+                        if (JsonUtils.isPlayOrViewCountText(text)) {
+                            if (playCountText == null) {
+                                playCountText = text
+                                playCountEstimate = JsonUtils.parseCompactCount(text)
+                            }
+                        } else if (!JsonUtils.isMediaKindLabel(text)) {
+                            dateParts.add(text)
+                        }
+                    }
+                }
+                val publishedAtText = dateParts.joinToString(" • ").takeIf { it.isNotEmpty() }
 
-                val episodeArtists = if (!artistId.isNullOrBlank()) {
-                    arrayOf(ExtractedEntity(id = artistId, name = artist, isUserProfile = parentCreatorIsUserProfile))
+                val episodeArtists = if (!parentArtistId.isNullOrBlank()) {
+                    arrayOf(ExtractedEntity(id = parentArtistId, name = artist, isUserProfile = parentCreatorIsUserProfile))
                 } else {
                     emptyArray()
                 }
@@ -249,7 +285,6 @@ object PodcastParser {
                         id = videoId,
                         title = title,
                         artist = artist,
-                        artistId = artistId,
                         album = null,
                         albumId = null,
                         duration = durationSeconds,
@@ -257,7 +292,11 @@ object PodcastParser {
                         isExplicit = JsonUtils.isExplicit(renderer),
                         artists = episodeArtists,
                         description = null,
-                        releaseDate = releaseDate
+                        releaseDate = publishedAtText,
+                        playCountText = playCountText,
+                        playCountEstimate = playCountEstimate,
+                        publishedAtText = publishedAtText,
+                        hasSongCredits = false
                     )
                 )
             } catch (e: Exception) {

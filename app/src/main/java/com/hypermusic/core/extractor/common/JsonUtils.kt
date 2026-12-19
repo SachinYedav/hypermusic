@@ -99,8 +99,64 @@ object JsonUtils {
     fun isUserChannelEndpoint(browseEndpoint: JSONObject?): Boolean =
         extractBrowsePageType(browseEndpoint) == "MUSIC_PAGE_TYPE_USER_CHANNEL"
 
+    fun isNavigableArtistProfileId(id: String?): Boolean =
+        !id.isNullOrBlank() && (id.startsWith("UC") || id.startsWith("HC"))
+
+    fun isArtistOrProfileEndpoint(browseEndpoint: JSONObject?, browseId: String? = null): Boolean {
+        val id = browseId ?: browseEndpoint?.optString("browseId")
+        val pageType = extractBrowsePageType(browseEndpoint)
+        if (pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL") return true
+        return !id.isNullOrEmpty() && (
+            id.startsWith("UC") ||
+                id.startsWith("UCI") ||
+                id.startsWith("HC") ||
+                id.startsWith("FEmusic_library_privately_owned_artist")
+            )
+    }
+
+    fun isAlbumEndpoint(browseEndpoint: JSONObject?, browseId: String? = null): Boolean {
+        val id = browseId ?: browseEndpoint?.optString("browseId")
+        return extractBrowsePageType(browseEndpoint) == "MUSIC_PAGE_TYPE_ALBUM" ||
+            (!id.isNullOrEmpty() && id.startsWith("MPREb"))
+    }
+
     fun toArtistEntity(browseEndpoint: JSONObject?, id: String, name: String): ExtractedEntity =
         ExtractedEntity(id = id, name = name, isUserProfile = isUserChannelEndpoint(browseEndpoint))
+
+    private val playOrViewCountRegex = Regex("""(?i)^\s*([\d.,]+)\s*([KMB])?\s*(?:plays?|views?)\s*$""")
+    private val durationRegex = Regex("""^(?:\d+:)?\d+:\d{2}$""")
+    private val mediaKindLabels = setOf(
+        "song", "video", "album", "single", "ep", "playlist", "episode", "podcast", "profile", "artist", "chart"
+    )
+
+    fun parseDurationSeconds(text: String?): Double? {
+        val trimmed = text?.trim().orEmpty()
+        if (!durationRegex.matches(trimmed)) return null
+        return trimmed.split(":").fold(0.0) { total, part ->
+            total * 60 + (part.toDoubleOrNull() ?: return null)
+        }
+    }
+
+    fun isPlayOrViewCountText(text: String?): Boolean =
+        !text.isNullOrBlank() && playOrViewCountRegex.matches(text.trim())
+
+    fun parseCompactCount(text: String?): Long? {
+        val match = playOrViewCountRegex.matchEntire(text?.trim().orEmpty()) ?: return null
+        val number = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+        val multiplier = when (match.groupValues[2].uppercase()) {
+            "K" -> 1_000.0
+            "M" -> 1_000_000.0
+            "B" -> 1_000_000_000.0
+            else -> 1.0
+        }
+        return (number * multiplier).toLong().coerceAtLeast(0L)
+    }
+
+    fun isMediaKindLabel(text: String?): Boolean =
+        !text.isNullOrBlank() && text.trim().lowercase() in mediaKindLabels
+
+    fun isPlaylistYearText(text: String?): Boolean =
+        !text.isNullOrBlank() && text.trim().matches(Regex("""^\d{4}$"""))
 
     fun isExplicit(renderer: JSONObject): Boolean {
         val badges = renderer.optJSONArray("badges")
@@ -122,23 +178,50 @@ object JsonUtils {
         return false
     }
 
-    /** Finds an MPREb album menu destination; returns (null, albumId), or null if absent. */
-    fun extractAlbumFromMenu(menuObj: JSONObject?): Pair<String?, String?>? {
+    private fun findMenuBrowseEndpoint(
+        menuObj: JSONObject?,
+        accept: (JSONObject, String) -> Boolean
+    ): JSONObject? {
         if (menuObj == null) return null
         val items = menuObj.optJSONObject("menuRenderer")?.optJSONArray("items")
             ?: menuObj.optJSONArray("items")
             ?: return null
 
         for (i in 0 until items.length()) {
-            val item = items.optJSONObject(i) ?: continue
-            val navItem = item.optJSONObject("menuNavigationItemRenderer") ?: continue
-            val endpoint = navItem.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
-            val browseId = endpoint?.optString("browseId")
-            if (!browseId.isNullOrEmpty() && browseId.startsWith("MPREb")) {
-                val label = runsToText(navItem.optJSONObject("text")?.optJSONArray("runs"))
-                return Pair(null, browseId)
+            val navItem = items.optJSONObject(i)?.optJSONObject("menuNavigationItemRenderer") ?: continue
+            val endpoint = navItem.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+            val browseId = endpoint.optString("browseId")
+            if (browseId.isNotEmpty() && accept(endpoint, browseId)) {
+                return endpoint
             }
         }
         return null
+    }
+
+    /** Finds an MPREb album menu destination; returns (null, albumId), or null if absent. */
+    fun extractAlbumFromMenu(menuObj: JSONObject?): Pair<String?, String?>? {
+        val endpoint = findMenuBrowseEndpoint(menuObj) { _, browseId -> browseId.startsWith("MPREb") } ?: return null
+        return Pair(null, endpoint.optString("browseId"))
+    }
+
+    /** Returns whether menu items include a credits (MPTC*) destination, or null when absent/empty. */
+    fun extractHasSongCreditsFromMenu(menuObj: JSONObject?): Boolean? {
+        if (menuObj == null) return null
+        val items = menuObj.optJSONObject("menuRenderer")?.optJSONArray("items")
+            ?: menuObj.optJSONArray("items")
+            ?: return null
+        if (items.length() == 0) return null
+        return findMenuBrowseEndpoint(menuObj) { _, browseId -> browseId.startsWith("MPTC") } != null
+    }
+
+    /** Finds a "Go to artist" menu destination; name is left blank for row-level resolution. */
+    fun extractArtistFromMenu(menuObj: JSONObject?): ExtractedEntity? {
+        val endpoint = findMenuBrowseEndpoint(menuObj, ::isArtistOrProfileEndpoint) ?: return null
+        val browseId = endpoint.optString("browseId")
+        return ExtractedEntity(
+            id = browseId,
+            name = "",
+            isUserProfile = isUserChannelEndpoint(endpoint)
+        )
     }
 }

@@ -2,7 +2,6 @@ package com.hypermusic.feature.shared.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -126,7 +125,6 @@ fun CollectionPreviewCard(
                         .size(136.dp)
                         .shadow(8.dp, ShapeMd, clip = false)
                         .clip(ShapeMd)
-                        .border(0.5.dp, primaryTextColor.copy(alpha = 0.14f), ShapeMd)
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))

@@ -31,7 +31,14 @@ data class Track(
     val resumePositionMs: Long? = null,
     val radioEndpoint: RadioEndpoint? = null,
     val creatorAvatarUrl: String? = null,
-    val isAudioTypeConfirmed: Boolean = false
+    val isAudioTypeConfirmed: Boolean = false,
+    val occurrenceId: String? = null,
+    val trackNumber: Int? = null,
+    val playCountText: String? = null,
+    val playCountEstimate: Long? = null,
+    val addedAt: Long? = null,
+    val publishedAtText: String? = null,
+    val hasSongCredits: Boolean? = null
 )
 
 @Immutable
@@ -63,6 +70,21 @@ private val VIDEO_CAPABLE_TRACK_TYPES = setOf("video", "podcast", "podcast_episo
 
 fun Track.isVideoCapable(): Boolean = !isDeviceOrigin() && trackType in VIDEO_CAPABLE_TRACK_TYPES
 
+private val PODCAST_TRACK_TYPES = setOf("podcast", "podcast_episode")
+
+fun Track.canOpenAlbum(): Boolean {
+    if (isDeviceOrigin() || trackType in PODCAST_TRACK_TYPES) return false
+    val aid = albumId?.trim()
+    return !aid.isNullOrEmpty() && !aid.startsWith("MPSP")
+}
+
+fun Track.canOpenArtist(): Boolean = artists.normalizedArtistCredits().isNotEmpty()
+
+fun Track.canViewSongCredits(): Boolean {
+    if (isDeviceOrigin() || id.isBlank() || trackType in PODCAST_TRACK_TYPES) return false
+    return hasSongCredits ?: (trackType == "song")
+}
+
 @Immutable
 @kotlinx.serialization.Serializable
 data class TextRun(
@@ -75,7 +97,7 @@ data class TextRun(
 data class BrowseShelf(
     val id: String,
     val title: String,
-    val type: String = "carousel", // Layout types include grid, carousel, list, description, chart_artists, and collection_cards.
+    val type: String = "carousel", // Layout types include speed_dial, grid, carousel, list, description, chart_artists, and collection_cards.
     val items: List<Track>,
     val description: String? = null,
     val descriptionRuns: List<TextRun>? = null,

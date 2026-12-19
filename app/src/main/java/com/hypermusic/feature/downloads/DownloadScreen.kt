@@ -82,9 +82,10 @@ fun DownloadScreen(
 
     if (confirmCancelAll) {
         AppConfirmationModal(
-            title = "Cancel all queued downloads?",
-            message = "Queued and partial downloads will be removed. Completed offline audio is kept.",
-            confirmText = "Cancel downloads",
+            title = "Clear download queue?",
+            message = "Queued and partial downloads will be removed. Saved files are kept.",
+            confirmText = "Clear queue",
+            isDestructive = true,
             onDismiss = { confirmCancelAll = false },
             onConfirm = {
                 confirmCancelAll = false

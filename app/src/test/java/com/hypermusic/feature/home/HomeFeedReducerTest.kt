@@ -133,6 +133,40 @@ class HomeFeedReducerTest {
     }
 
     @Test
+    fun speedDialLeadsPersonalizedShelvesAndUpdatesPinnedIdsWhenItemsStaySame() {
+        val speedDial = BrowseShelf(
+            id = "local_speed_dial",
+            title = "Speed dial",
+            type = "speed_dial",
+            items = listOf(Track("t1", title = "Song", artist = "Artist"))
+        )
+        val remote = remoteShelves(2)
+        val initial = HomeUiState.Success(remoteShelves = remote, chips = emptyList())
+        val first = HomeViewModel.reducePersonalizedState(
+            currentState = initial,
+            requestedChip = null,
+            cachedDefaultState = null,
+            localShelves = listOf(speedDial, localShelf),
+            discoveryShelves = emptyList(),
+            speedDialPinnedIds = emptySet()
+        ) as HomeUiState.Success
+
+        assertEquals(listOf("local_speed_dial", "remote_1", "local_play_again", "remote_2"), first.shelves.map { it.id })
+        assertTrue(first.speedDialPinnedIds.isEmpty())
+
+        val pinned = HomeViewModel.reducePersonalizedState(
+            currentState = first,
+            requestedChip = null,
+            cachedDefaultState = null,
+            localShelves = listOf(speedDial, localShelf),
+            discoveryShelves = emptyList(),
+            speedDialPinnedIds = setOf("t1")
+        ) as HomeUiState.Success
+
+        assertEquals(setOf("t1"), pinned.speedDialPinnedIds)
+    }
+
+    @Test
     fun defaultHomeAlternatesInPriorityOrderThenShowsRemainingRemoteShelves() {
         val remote = remoteShelves(17)
         val state = HomeUiState.Success(remoteShelves = remote, chips = emptyList(), continuationToken = "page2")

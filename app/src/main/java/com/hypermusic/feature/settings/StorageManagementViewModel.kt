@@ -24,7 +24,8 @@ data class StorageState(
     val appTotalStorage: String = "Calculating...",
     val totalDeviceStorage: String = "Calculating...",
     val freeDeviceStorage: String = "Calculating...",
-    val historyCount: String = "Calculating..."
+    val historyCount: String = "Calculating...",
+    val searchHistoryCount: String = "Calculating..."
 )
 
 class StorageManagementViewModel(
@@ -57,7 +58,8 @@ class StorageManagementViewModel(
                 appTotalStorage = formatSize(appTotal),
                 totalDeviceStorage = formatSize(sizes.totalDeviceStorage),
                 freeDeviceStorage = formatSize(sizes.freeDeviceStorage),
-                historyCount = "${sizes.historyCount} items"
+                historyCount = "${sizes.historyCount} items",
+                searchHistoryCount = "${sizes.searchHistoryCount} items"
             )
         }
     }
@@ -89,6 +91,18 @@ class StorageManagementViewModel(
                 recalculateStorage()
             } catch (e: Exception) {
                 toastViewModel.showToast("Failed to clear history", ToastType.ERROR)
+            }
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            try {
+                storageMaintenanceRepository.clearSearchHistory()
+                toastViewModel.showToast("Search history cleared", ToastType.SUCCESS)
+                recalculateStorage()
+            } catch (e: Exception) {
+                toastViewModel.showToast("Failed to clear search history", ToastType.ERROR)
             }
         }
     }

@@ -10,27 +10,21 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,10 +38,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hypermusic.core.designsystem.components.AppChip
+import com.hypermusic.core.designsystem.components.AppDropdownMenu
+import com.hypermusic.core.designsystem.components.AppDropdownMenuItem
 import com.hypermusic.core.designsystem.components.EmptyStateView
 import com.hypermusic.core.designsystem.components.ErrorStateView
 import com.hypermusic.core.designsystem.components.ScreenWrapper
@@ -55,14 +53,14 @@ import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
-import com.hypermusic.core.designsystem.theme.ShapeFull
-import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.core.utils.ErrorClassifier
 import com.hypermusic.core.utils.rememberDominantColor
 import com.hypermusic.feature.shared.components.CategoryCards
 import com.hypermusic.feature.shared.components.FeedCarousel
 import com.hypermusic.feature.shared.state.ActionSheetViewModel
+import com.hypermusic.feature.shared.state.GlobalToastViewModel
+import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -76,12 +74,19 @@ fun ExploreCategoryScreen(
     onNavigateToCategory: ((String, String) -> Unit)? = null,
     viewModel: ExploreViewModel = koinViewModel(),
     playerRepository: PlayerRepository = koinInject(),
-    actionSheetViewModel: ActionSheetViewModel = koinInject()
+    actionSheetViewModel: ActionSheetViewModel = koinInject(),
+    toastViewModel: GlobalToastViewModel = koinInject()
 ) {
     val screenState by viewModel.screenState.collectAsState()
     val uiState = screenState.uiState
     val listState = rememberLazyListState()
     val categoryGridState = rememberLazyGridState()
+
+    LaunchedEffect(viewModel, toastViewModel) {
+        viewModel.countryLoadFailures.collect {
+            toastViewModel.showToast("Couldn't load charts", ToastType.ERROR)
+        }
+    }
 
     val density = LocalDensity.current
     val topSafeArea = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -187,12 +192,64 @@ fun ExploreCategoryScreen(
                                         )
 
                                         if (screenState.isCharts) {
-                                            ChartCountryFilterRow(
-                                                currentCountry = screenState.currentCountry,
-                                                quickCountries = screenState.quickCountries,
-                                                allCountries = viewModel.chartCountries,
-                                                onSelectCountry = { viewModel.selectCountry(it) }
-                                            )
+                                            val loadingCountryCode = screenState.loadingCountryCode
+                                            val isDropdownLoading = loadingCountryCode != null &&
+                                                screenState.quickCountries.none {
+                                                    it.code.equals(loadingCountryCode, ignoreCase = true)
+                                                }
+                                            var isDropdownOpen by remember { mutableStateOf(false) }
+
+                                            LazyRow(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp, bottom = 12.dp),
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                item(key = "active_country_chip") {
+                                                    Box {
+                                                        AppChip(
+                                                            label = "${screenState.currentCountry.flag} ${screenState.currentCountry.name}",
+                                                            selected = true,
+                                                            onClick = { isDropdownOpen = true },
+                                                            trailingIcon = AppIcons.ChevronDown,
+                                                            trailingContentDescription = "Select country",
+                                                            isLoading = isDropdownLoading,
+                                                            role = Role.Button
+                                                        )
+
+                                                        AppDropdownMenu(
+                                                            expanded = isDropdownOpen,
+                                                            onDismissRequest = { isDropdownOpen = false },
+                                                            minWidth = 200.dp
+                                                        ) {
+                                                            viewModel.chartCountries.forEach { country ->
+                                                                val isSelected = country.code.equals(
+                                                                    screenState.currentCountry.code,
+                                                                    ignoreCase = true
+                                                                )
+                                                                AppDropdownMenuItem(
+                                                                    label = "${country.flag}  ${country.name}",
+                                                                    isSelected = isSelected,
+                                                                    onClick = {
+                                                                        isDropdownOpen = false
+                                                                        viewModel.selectCountry(country.code)
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                items(screenState.quickCountries, key = { it.code }) { country ->
+                                                    AppChip(
+                                                        label = "${country.flag} ${country.name}",
+                                                        selected = false,
+                                                        onClick = { viewModel.selectCountry(country.code) },
+                                                        isLoading = loadingCountryCode.equals(country.code, ignoreCase = true)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -292,117 +349,6 @@ fun ExploreCategoryScreen(
                     .padding(top = minHeaderHeight)
                     .graphicsLayer { alpha = titleAlpha },
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChartCountryFilterRow(
-    currentCountry: ChartCountry,
-    quickCountries: List<ChartCountry>,
-    allCountries: List<ChartCountry>,
-    onSelectCountry: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var isDropdownOpen by remember { mutableStateOf(false) }
-
-    LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 12.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item {
-            Box {
-                FilterChip(
-                    selected = true,
-                    onClick = { isDropdownOpen = true },
-                    label = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "${currentCountry.flag} ${currentCountry.name}",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            Icon(
-                                imageVector = AppIcons.ChevronDown,
-                                contentDescription = "Select country",
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    border = null,
-                    shape = ShapeFull
-                )
-
-                DropdownMenu(
-                    expanded = isDropdownOpen,
-                    onDismissRequest = { isDropdownOpen = false },
-                    shape = ShapeMd,
-                    modifier = Modifier
-                        .widthIn(min = 200.dp)
-                        .heightIn(max = 380.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    allCountries.forEach { country ->
-                        val isSelected = country.code.equals(currentCountry.code, ignoreCase = true)
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "${country.flag}  ${country.name}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                )
-                            },
-                            onClick = {
-                                isDropdownOpen = false
-                                onSelectCountry(country.code)
-                            },
-                            trailingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = AppIcons.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            } else null,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        items(quickCountries, key = { it.code }) { country ->
-            FilterChip(
-                selected = false,
-                onClick = { onSelectCountry(country.code) },
-                label = {
-                    Text(
-                        text = "${country.flag} ${country.name}",
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                border = null,
-                shape = ShapeFull
             )
         }
     }

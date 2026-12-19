@@ -110,6 +110,7 @@ fun PlayerScreen(
     onSaveQueue: () -> Unit = {},
     onNavigateToEqualizer: () -> Unit = {},
     onOpenRingtoneEditor: (Track) -> Unit = {},
+    onViewSongCredits: (Track) -> Unit = {},
     onNavigateToCollection: ((String, String, String?, String?, String?) -> Unit)? = null,
     isClosingDrawer: Boolean = false,
     playerViewModel: PlayerViewModel = koinViewModel(),
@@ -747,6 +748,10 @@ fun PlayerScreen(
         }
 
         if (showPlayerMenu && currentTrack != null) {
+            val isPinnedToSpeedDial by remember(currentTrack.id, isDeviceTrack) {
+                if (isDeviceTrack) kotlinx.coroutines.flow.flowOf(false)
+                else actionSheetViewModel.isPinnedToSpeedDialFlow(currentTrack.id)
+            }.collectAsState(initial = false)
             PlayerMenuSheet(
                 track = currentTrack,
                 playbackSpeed = playbackSpeed.takeIf { canChoosePlaybackSpeed },
@@ -758,6 +763,17 @@ fun PlayerScreen(
                 onStartMix = { track ->
                     showPlayerMenu = false
                     actionSheetViewModel.startMix(track)
+                },
+                isPinnedToSpeedDial = isPinnedToSpeedDial,
+                onToggleSpeedDialPin = if (isDeviceTrack) null else { track ->
+                    showPlayerMenu = false
+                    actionSheetViewModel.toggleSpeedDialPin(track, isPinnedToSpeedDial, closeSheetOnDone = false)
+                },
+                onViewSongCredits = if (isDeviceTrack || !com.hypermusic.core.utils.NetworkUtils.isValidatedConnection(context)) {
+                    null
+                } else { tr ->
+                    showPlayerMenu = false
+                    onViewSongCredits(tr)
                 },
                 onOpenRelated = {
                     showPlayerMenu = false

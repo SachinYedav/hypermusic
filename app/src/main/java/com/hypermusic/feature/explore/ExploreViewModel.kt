@@ -9,9 +9,15 @@ import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.utils.ErrorClassifier
 import com.hypermusic.core.utils.FriendlyError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -24,6 +30,7 @@ data class ChartCountry(val code: String, val name: String, val flag: String)
 data class ExploreScreenState(
     val uiState: ExploreUiState = ExploreUiState.Loading,
     val selectedCountry: String = "IN",
+    val loadingCountryCode: String? = null,
     val currentCountry: ChartCountry = ChartCountry("IN", "India", "🇮🇳"),
     val quickCountries: List<ChartCountry> = emptyList(),
     val isCharts: Boolean = false,
@@ -61,16 +68,25 @@ class ExploreViewModel(
     private val _selectedCountry = MutableStateFlow("IN")
     val selectedCountry: StateFlow<String> = _selectedCountry.asStateFlow()
 
+    private val _loadingCountry = MutableStateFlow<String?>(null)
+    private val _countryLoadFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val countryLoadFailures: SharedFlow<Unit> = _countryLoadFailures.asSharedFlow()
+
     private val _uiState = MutableStateFlow<ExploreUiState>(ExploreUiState.Loading)
     val uiState: StateFlow<ExploreUiState> = _uiState.asStateFlow()
 
+    private var fetchJob: Job? = null
+    private var loadRevision = 0L
+
     val screenState: StateFlow<ExploreScreenState> = combine(
         _uiState,
-        _selectedCountry
-    ) { ui, country ->
+        _selectedCountry,
+        _loadingCountry
+    ) { ui, country, loadingCountry ->
         ExploreScreenState(
             uiState = ui,
             selectedCountry = country,
+            loadingCountryCode = loadingCountry,
             currentCountry = getCountry(country),
             quickCountries = quickCountryCodes
                 .filter { it != country }
@@ -99,30 +115,67 @@ class ExploreViewModel(
     }
 
     fun selectCountry(countryCode: String) {
-        if (_selectedCountry.value == countryCode) return
-        _selectedCountry.value = countryCode
+        if (!isCharts) return
+        if (_loadingCountry.value == countryCode) return
+        if (_loadingCountry.value == null && _selectedCountry.value == countryCode) return
+        if (_loadingCountry.value != null && _selectedCountry.value == countryCode) {
+            ++loadRevision
+            fetchJob?.cancel()
+            _loadingCountry.value = null
+            return
+        }
         loadExplorePage(countryCode)
     }
 
     fun loadExplorePage(countryCode: String? = if (isCharts) _selectedCountry.value else null) {
-        _uiState.value = ExploreUiState.Loading
-        viewModelScope.launch {
-            val browseId = when (categoryId) {
-                "charts" -> "FEmusic_charts"
-                "new" -> "FEmusic_new_releases"
-                "moods" -> "FEmusic_moods_and_genres"
-                "podcasts" -> "FEmusic_podcasts"
-                else -> if (categoryId.startsWith("FEmusic_")) categoryId else "FEmusic_$categoryId"
-            }
+        val revision = ++loadRevision
+        fetchJob?.cancel()
 
-            val result = musicService.getExplorePage(browseId, if (isCharts) countryCode else null)
-            if (result.isSuccess) {
-                val shelves = result.getOrNull() ?: emptyList()
-                _uiState.value = ExploreUiState.Success(shelves)
-            } else {
-                val exception = result.exceptionOrNull()
-                val friendly = ErrorClassifier.classify(exception)
-                _uiState.value = ExploreUiState.Error(friendly.title, friendly)
+        val targetCountry = if (isCharts) (countryCode ?: _selectedCountry.value) else null
+        val existingSuccess = _uiState.value as? ExploreUiState.Success
+        val isChipReload = existingSuccess != null && isCharts && targetCountry != null
+
+        if (isChipReload) {
+            _loadingCountry.value = targetCountry
+        } else {
+            _loadingCountry.value = null
+            _uiState.value = ExploreUiState.Loading
+        }
+
+        fetchJob = viewModelScope.launch {
+            try {
+                val browseId = when (categoryId) {
+                    "charts" -> "FEmusic_charts"
+                    "new" -> "FEmusic_new_releases"
+                    "moods" -> "FEmusic_moods_and_genres"
+                    "podcasts" -> "FEmusic_podcasts"
+                    else -> if (categoryId.startsWith("FEmusic_")) categoryId else "FEmusic_$categoryId"
+                }
+
+                val result = musicService.getExplorePage(browseId, targetCountry)
+                ensureActive()
+                if (revision != loadRevision) return@launch
+
+                if (result.isSuccess) {
+                    val shelves = result.getOrNull() ?: emptyList()
+                    if (targetCountry != null) {
+                        _selectedCountry.value = targetCountry
+                    }
+                    _loadingCountry.value = null
+                    _uiState.value = ExploreUiState.Success(shelves)
+                } else {
+                    if (isChipReload) {
+                        _loadingCountry.value = null
+                        _countryLoadFailures.tryEmit(Unit)
+                    } else {
+                        val exception = result.exceptionOrNull()
+                        val friendly = ErrorClassifier.classify(exception)
+                        _loadingCountry.value = null
+                        _uiState.value = ExploreUiState.Error(friendly.title, friendly)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }

@@ -312,9 +312,18 @@ class PlayerRepository(
         )
     )
 
-    fun playTracksShuffled(tracks: List<Track>, source: PlaybackSource = PlaybackSource(
-        PlaybackSource.Kind.QUEUE, "Your Queue"
-    )) = submit(QueueCommand.Load(source, QueuePlacement.SHUFFLE, tracks.toList()))
+    fun playTracksShuffled(
+        tracks: List<Track>,
+        source: PlaybackSource = PlaybackSource(PlaybackSource.Kind.QUEUE, "Your Queue"),
+        requireOfflineWhenDisconnected: Boolean = false
+    ) = submit(
+        QueueCommand.Load(
+            source = source,
+            placement = QueuePlacement.SHUFFLE,
+            tracks = tracks.toList(),
+            requireOfflineWhenDisconnected = requireOfflineWhenDisconnected
+        )
+    )
 
     fun queueCollection(
         source: PlaybackSource,
@@ -374,6 +383,13 @@ class PlayerRepository(
             _playbackState.value = Player.STATE_IDLE
         }
         controller?.pause()
+    }
+    fun resume() {
+        val ctrl = controller ?: return
+        if (_connection.value != Connection.READY) return
+        if (ctrl.currentMediaItem != null && !ctrl.playWhenReady) {
+            ctrl.play()
+        }
     }
     fun togglePlayPause() {
         val ctrl = controller

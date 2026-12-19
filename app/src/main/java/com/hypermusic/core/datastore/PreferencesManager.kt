@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hypermusic.core.model.UserSettings
 import com.hypermusic.core.utils.Logger
@@ -39,6 +40,8 @@ class PreferencesManager(private val context: Context) {
         private val PODCAST_PLAYBACK_SPEED = floatPreferencesKey("podcast_playback_speed")
         val SKIP_SILENCE_ENABLED = booleanPreferencesKey("skip_silence_enabled")
         val KEEP_SCREEN_AWAKE_IN_VIDEO = booleanPreferencesKey("keep_screen_awake_in_video")
+        private val COMPLETED_RECAP_KEYS = stringSetPreferencesKey("completed_recap_keys")
+        private const val MAX_TRACKED_RECAP_KEYS = 48
 
         fun applyUiMode(context: Context, themeMode: String) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -167,6 +170,26 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun toggleSkipSilence(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[SKIP_SILENCE_ENABLED] = enabled }
+    }
+
+    val completedRecapKeysFlow: Flow<Set<String>> =
+        context.dataStore.data.map { it[COMPLETED_RECAP_KEYS] ?: emptySet() }
+
+    suspend fun markRecapCompleted(eventKey: String) {
+        if (eventKey.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[COMPLETED_RECAP_KEYS] ?: emptySet()).toList()
+            val updated = (current.filterNot { it == eventKey } + eventKey)
+                .takeLast(MAX_TRACKED_RECAP_KEYS)
+                .toSet()
+            prefs[COMPLETED_RECAP_KEYS] = updated
+        }
+    }
+
+    suspend fun clearRecapStates() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(COMPLETED_RECAP_KEYS)
+        }
     }
 
     suspend fun toggleKeepScreenAwakeInVideo(enabled: Boolean) {

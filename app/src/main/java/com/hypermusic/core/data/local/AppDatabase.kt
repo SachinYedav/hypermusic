@@ -23,9 +23,13 @@ import com.hypermusic.core.data.local.entity.*
         SavedEpisodeEntity::class,
         RecentCollectionEntity::class,
         DiscoveryCacheEntity::class,
-        EpisodeProgressEntity::class
+        EpisodeProgressEntity::class,
+        SpeedDialItemEntity::class,
+        PlaybackEventEntity::class,
+        SearchHistoryEntity::class,
+        RecognitionHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -39,8 +43,104 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recentCollectionDao(): RecentCollectionDao
     abstract fun discoveryCacheDao(): DiscoveryCacheDao
     abstract fun episodeProgressDao(): EpisodeProgressDao
+    abstract fun speedDialDao(): SpeedDialDao
+    abstract fun playbackEventDao(): PlaybackEventDao
+    abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun recognitionHistoryDao(): RecognitionHistoryDao
 
     companion object {
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `SpeedDialItems` (
+                        `itemId` TEXT NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subtitle` TEXT,
+                        `artworkUrl` TEXT,
+                        `isExplicit` INTEGER NOT NULL DEFAULT 0,
+                        `status` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL,
+                        `metadataJson` TEXT,
+                        PRIMARY KEY(`itemId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_speed_dial_status_order` ON `SpeedDialItems` (`status`, `position`, `updatedAt`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `PlaybackEvents` (
+                        `sessionId` TEXT NOT NULL,
+                        `trackId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL DEFAULT '',
+                        `artist` TEXT NOT NULL DEFAULT '',
+                        `album` TEXT,
+                        `trackType` TEXT NOT NULL,
+                        `isDeviceLocal` INTEGER NOT NULL DEFAULT 0,
+                        `isExplicit` INTEGER NOT NULL DEFAULT 0,
+                        `startedAt` INTEGER NOT NULL,
+                        `endedAt` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`sessionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_playback_events_started_at` ON `PlaybackEvents` (`startedAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_playback_events_track_started` ON `PlaybackEvents` (`trackId`, `startedAt`)"
+                )
+                db.execSQL("ALTER TABLE `Albums` ADD COLUMN `artistsJson` TEXT")
+                db.execSQL("ALTER TABLE `Albums` ADD COLUMN `collectionTypeLabel` TEXT")
+                db.execSQL("ALTER TABLE `Albums` ADD COLUMN `totalDurationText` TEXT")
+                db.execSQL("ALTER TABLE `Playlists` ADD COLUMN `creatorName` TEXT")
+                db.execSQL("ALTER TABLE `Playlists` ADD COLUMN `creatorId` TEXT")
+                db.execSQL("ALTER TABLE `Playlists` ADD COLUMN `creatorIsUserProfile` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `Playlists` ADD COLUMN `creatorAvatarUrl` TEXT")
+                db.execSQL("ALTER TABLE `Playlists` ADD COLUMN `trackCountText` TEXT")
+                db.execSQL("ALTER TABLE `Podcasts` ADD COLUMN `authorIsUserProfile` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `Tracks` ADD COLUMN `hasSongCredits` INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `SearchHistory` (
+                        `normalizedQuery` TEXT NOT NULL,
+                        `query` TEXT NOT NULL,
+                        `searchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedQuery`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_search_history_searched_at` ON `SearchHistory` (`searchedAt`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `RecognitionHistory` (
+                        `trackKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT,
+                        `releaseYear` TEXT,
+                        `artworkUrl` TEXT,
+                        `matchedTrackId` TEXT,
+                        `matchedTrackType` TEXT,
+                        `searchQuery` TEXT NOT NULL,
+                        `recognizedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_recognition_history_recognized_at` ON `RecognitionHistory` (`recognizedAt`)"
+                )
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE DownloadQueue ADD COLUMN audioOnly INTEGER NOT NULL DEFAULT 0")

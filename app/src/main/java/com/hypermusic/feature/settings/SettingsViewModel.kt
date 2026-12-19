@@ -89,4 +89,5 @@ class SettingsViewModel(
     fun toggleKeepScreenAwakeInVideo(enabled: Boolean) {
         viewModelScope.launch { preferencesManager.toggleKeepScreenAwakeInVideo(enabled) }
     }
+
 }

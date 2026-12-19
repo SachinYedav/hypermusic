@@ -5,6 +5,8 @@ import androidx.compose.runtime.Immutable
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hypermusic.core.data.local.entity.SearchHistoryEntity
+import com.hypermusic.core.data.repository.SearchHistoryRepository
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.SearchFilter
@@ -60,8 +62,13 @@ data class SearchScreenState(
 )
 
 class SearchViewModel(
-    private val musicService: MusicService
+    private val musicService: MusicService,
+    private val searchHistoryRepository: SearchHistoryRepository
 ) : ViewModel() {
+
+    val recentHistory: StateFlow<List<SearchHistoryEntity>> = searchHistoryRepository
+        .recentSearchHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _filterFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val filterFailures = _filterFailures.asSharedFlow()
@@ -89,6 +96,8 @@ class SearchViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchScreenState())
 
     private var searchJob: Job? = null
+    private var suggestionFetchJob: Job? = null
+    private var activeSuggestionFetchKey: String? = null
     private var cachedCategories = emptyList<BrowseShelf>()
 
     init {
@@ -101,24 +110,12 @@ class SearchViewModel(
             if (_uiState.value is SearchUiState.Initial || _uiState.value is SearchUiState.Error) {
                 _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = true)
             }
-            
+
             val result = musicService.getExplorePage("FEmusic_moods_and_genres")
-            if (result.isSuccess) {
-                cachedCategories = result.getOrNull() ?: emptyList()
-                if (_uiState.value is SearchUiState.Categories || _uiState.value is SearchUiState.Initial) {
-                    _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = false)
-                }
-            } else {
-                val exception = result.exceptionOrNull()
-                val friendly = ErrorClassifier.classify(exception)
-                if (_uiState.value !is SearchUiState.Categories &&
-                    _uiState.value !is SearchUiState.Initial
-                ) return@launch
-                if (cachedCategories.isNotEmpty()) {
-                    _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = false)
-                } else if (_searchQuery.value.isEmpty()) {
-                    _uiState.value = SearchUiState.Error(friendly.title, friendly)
-                }
+            val nextState = resolveExploreCategoriesState(result, cachedCategories)
+            cachedCategories = nextState.shelves
+            if (_uiState.value is SearchUiState.Categories || _uiState.value is SearchUiState.Initial) {
+                _uiState.value = nextState
             }
         }
     }
@@ -129,14 +126,14 @@ class SearchViewModel(
             _searchQuery
                 .debounce(200)
                 .distinctUntilChanged()
-                .filter { it.length >= 2 && _isFocused.value }
+                .filter { it.trim().length >= 2 && _isFocused.value }
                 .collectLatest { query ->
-                    fetchSuggestionsInternal(query)
+                    requestSuggestions(query)
                 }
         }
     }
 
-    private suspend fun fetchSuggestionsInternal(query: String) {
+    private fun requestSuggestions(query: String) {
         val cleanQuery = query.lowercase().trim()
         if (cleanQuery.length < 2) return
 
@@ -148,6 +145,24 @@ class SearchViewModel(
             return
         }
 
+        if (activeSuggestionFetchKey == cleanQuery && suggestionFetchJob?.isActive == true) {
+            return
+        }
+
+        suggestionFetchJob?.cancel()
+        activeSuggestionFetchKey = cleanQuery
+        suggestionFetchJob = viewModelScope.launch {
+            try {
+                fetchSuggestionsInternal(cleanQuery)
+            } finally {
+                if (activeSuggestionFetchKey == cleanQuery) {
+                    activeSuggestionFetchKey = null
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchSuggestionsInternal(cleanQuery: String) {
         val result = musicService.getSearchSuggestions(cleanQuery)
         if (result.isSuccess) {
             val raw = result.getOrNull() ?: SearchSuggestions()
@@ -185,21 +200,17 @@ class SearchViewModel(
     fun setFocused(focused: Boolean) {
         _isFocused.value = focused
         if (!focused) {
+            suggestionFetchJob?.cancel()
+            activeSuggestionFetchKey = null
             _suggestions.value = SearchSuggestions()
-        } else if (_searchQuery.value.length >= 2) {
-            val clean = _searchQuery.value.trim().lowercase()
-            val cached = suggestionCache.get(clean)
-            if (cached != null) {
-                _suggestions.value = cached
-            } else {
-                viewModelScope.launch {
-                    fetchSuggestionsInternal(_searchQuery.value)
-                }
-            }
+        } else if (_searchQuery.value.trim().length >= 2) {
+            requestSuggestions(_searchQuery.value)
         }
     }
 
     fun cancelSearch() {
+        suggestionFetchJob?.cancel()
+        activeSuggestionFetchKey = null
         _searchQuery.value = ""
         _isFocused.value = false
         _suggestions.value = SearchSuggestions()
@@ -208,11 +219,23 @@ class SearchViewModel(
 
     private fun resetResults() {
         searchJob?.cancel()
-        _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = cachedCategories.isEmpty())
+        val showLoader = cachedCategories.isEmpty() && _uiState.value !is SearchUiState.Categories
+        _uiState.value = SearchUiState.Categories(cachedCategories, isLoading = showLoader)
         if (cachedCategories.isEmpty()) loadExploreCategories()
     }
 
-    fun submitSearch(query: String) {
+    fun insertQueryToBar(query: String) {
+        _searchQuery.value = query
+        setFocused(true)
+    }
+
+    fun removeHistoryEntry(normalizedQuery: String) {
+        viewModelScope.launch {
+            searchHistoryRepository.removeSearchEntry(normalizedQuery)
+        }
+    }
+
+    fun submitSearch(query: String, recordHistory: Boolean = true) {
         val finalQuery = query.trim()
         if (finalQuery.isEmpty()) return
 
@@ -220,6 +243,12 @@ class SearchViewModel(
         setFocused(false)
         _uiState.value = SearchUiState.Searching
         _suggestions.value = SearchSuggestions()
+
+        if (recordHistory) {
+            viewModelScope.launch {
+                searchHistoryRepository.recordQuery(finalQuery)
+            }
+        }
 
         requestResults(finalQuery)
     }
@@ -255,4 +284,12 @@ class SearchViewModel(
             }
         }
     }
+}
+
+internal fun resolveExploreCategoriesState(
+    result: Result<List<BrowseShelf>>,
+    cachedCategories: List<BrowseShelf>
+): SearchUiState.Categories {
+    val shelves = result.getOrNull() ?: cachedCategories
+    return SearchUiState.Categories(shelves = shelves, isLoading = false)
 }

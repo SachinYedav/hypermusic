@@ -15,6 +15,9 @@ interface EpisodeProgressDao {
     @Query("SELECT * FROM EpisodeProgress WHERE episodeId = :episodeId LIMIT 1")
     suspend fun getProgress(episodeId: String): EpisodeProgressEntity?
 
+    @Query("SELECT * FROM EpisodeProgress")
+    fun observeAllProgress(): Flow<List<EpisodeProgressEntity>>
+
     @Query(
         """
         SELECT * FROM EpisodeProgress

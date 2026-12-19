@@ -1,14 +1,10 @@
 package com.hypermusic.feature.library.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,11 +14,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hypermusic.core.designsystem.components.AppDropdownMenu
+import com.hypermusic.core.designsystem.components.AppDropdownMenuItem
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.theme.ShapeFull
-import com.hypermusic.core.designsystem.theme.ShapeMd
-import com.hypermusic.feature.library.MOST_PLAYED_SORT
 
 @Composable
 fun LibrarySortBar(
@@ -30,15 +26,10 @@ fun LibrarySortBar(
     onSortSelected: (String) -> Unit,
     isGridView: Boolean,
     onToggleViewMode: () -> Unit,
-    modifier: Modifier = Modifier,
-    showMostPlayed: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val sortOptions = if (showMostPlayed) {
-        listOf("Recently played", MOST_PLAYED_SORT, "Alphabetical")
-    } else {
-        listOf("Recently played", "Recently added", "Alphabetical")
-    }
+    val sortOptions = listOf("Recently played", "Recently added", "Alphabetical")
 
     Row(
         modifier = modifier
@@ -74,40 +65,19 @@ fun LibrarySortBar(
                 )
             }
 
-            DropdownMenu(
+            AppDropdownMenu(
                 expanded = expanded,
-                onDismissRequest = { expanded = false },
-                shape = ShapeMd,
-                modifier = Modifier
-                    .widthIn(min = 180.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                onDismissRequest = { expanded = false }
             ) {
                 sortOptions.forEach { option ->
                     val isSelected = currentSort == option || (currentSort == "Recents" && option == "Recently played")
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = option,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 14.sp
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else null,
+                    AppDropdownMenuItem(
+                        label = option,
+                        isSelected = isSelected,
                         onClick = {
                             expanded = false
                             onSortSelected(option)
-                        },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                        }
                     )
                 }
             }

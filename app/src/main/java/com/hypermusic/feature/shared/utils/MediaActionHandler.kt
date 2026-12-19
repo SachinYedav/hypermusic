@@ -106,37 +106,65 @@ object MediaActionHandler {
         }
     }
 
-    fun resolveActionContext(track: Track): ActionContext {
+    fun resolveActionContext(track: Track, isFromSpeedDial: Boolean = false): ActionContext {
         return when {
             track.isDeviceOrigin() -> ActionContext.DeviceLocalTrackContext(track)
-            isPodcastShow(track) -> ActionContext.PodcastContext(track.id, track.title, track.artist, track.artwork)
+            isPodcastShow(track) -> ActionContext.PodcastContext(
+                id = track.id,
+                title = track.title,
+                author = track.artist,
+                artworkUrl = track.artwork,
+                creatorId = track.artists?.firstOrNull()?.id,
+                creatorIsUserProfile = track.artists?.firstOrNull()?.isUserProfile == true,
+                isFromSpeedDial = isFromSpeedDial
+            )
             isPodcastEpisode(track) -> ActionContext.PodcastEpisodeContext(
                 track = track,
                 showId = track.albumId,
-                showTitle = track.album
+                showTitle = track.album,
+                isFromSpeedDial = isFromSpeedDial
             )
             isArtist(track) -> ActionContext.ArtistContext(
                 id = track.id,
                 name = track.title,
                 avatarUrl = track.artwork,
-                radioEndpoint = track.radioEndpoint
+                radioEndpoint = track.radioEndpoint,
+                isFromSpeedDial = isFromSpeedDial
             )
             isUserProfile(track) -> ActionContext.ArtistContext(
                 id = track.id,
                 name = track.title,
                 avatarUrl = track.artwork,
-                isUserProfile = true
+                isUserProfile = true,
+                isFromSpeedDial = isFromSpeedDial
             )
-            isPlaylist(track) -> ActionContext.PlaylistContext(track.id, track.title, track.artwork, radioEndpoint = track.radioEndpoint)
-            isAlbum(track) -> ActionContext.AlbumContext(track.id, track.title, track.artist, track.artwork, radioEndpoint = track.radioEndpoint)
-            else -> ActionContext.TrackContext(track)
+            isPlaylist(track) -> ActionContext.PlaylistContext(
+                id = track.id,
+                title = track.title,
+                artworkUrl = track.artwork,
+                radioEndpoint = track.radioEndpoint,
+                creatorId = track.artists?.firstOrNull()?.id,
+                creatorIsUserProfile = track.artists?.firstOrNull()?.isUserProfile == true,
+                isFromSpeedDial = isFromSpeedDial
+            )
+            isAlbum(track) -> ActionContext.AlbumContext(
+                id = track.id,
+                title = track.title,
+                artist = track.artist,
+                artworkUrl = track.artwork,
+                radioEndpoint = track.radioEndpoint,
+                artists = track.artists,
+                isFromSpeedDial = isFromSpeedDial
+            )
+            else -> ActionContext.TrackContext(track, isFromSpeedDial = isFromSpeedDial)
         }
     }
 
     fun handleTrackMoreClick(
         track: Track,
-        actionSheetViewModel: ActionSheetViewModel
+        actionSheetViewModel: ActionSheetViewModel,
+        isFromSpeedDial: Boolean = false
     ) {
-        actionSheetViewModel.openSheet(resolveActionContext(track))
+        actionSheetViewModel.openSheet(resolveActionContext(track, isFromSpeedDial = isFromSpeedDial))
     }
 }

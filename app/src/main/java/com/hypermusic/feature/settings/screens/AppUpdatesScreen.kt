@@ -35,12 +35,11 @@ import com.hypermusic.feature.settings.components.SettingsActionRow
 import com.hypermusic.feature.settings.components.SettingsSection
 import com.hypermusic.feature.shared.state.GlobalToastViewModel
 import com.hypermusic.feature.shared.state.ToastType
-import com.hypermusic.core.designsystem.theme.AccentPurple
-import com.hypermusic.core.designsystem.theme.DownloadsGreen
+import com.hypermusic.core.designsystem.theme.AccentBlue
+import com.hypermusic.core.designsystem.theme.DarkGreen
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.core.designsystem.theme.ShapeLg
 import com.hypermusic.core.designsystem.theme.ShapeMd
-import com.hypermusic.core.designsystem.theme.StorageCacheBlue
 import com.hypermusic.core.model.ChangelogItem
 import com.hypermusic.core.utils.Logger
 import org.koin.androidx.compose.koinViewModel
@@ -338,9 +337,9 @@ private fun UpdateChangelog(title: String, items: List<ChangelogItem>) {
         Column(modifier = Modifier.padding(16.dp)) {
             items.forEachIndexed { index, item ->
                 val dotColor = when (item.type) {
-                    "feature" -> DownloadsGreen
-                    "improvement" -> StorageCacheBlue
-                    "fix" -> AccentPurple
+                    "feature" -> DarkGreen
+                    "improvement" -> AccentBlue
+                    "fix" -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Row(

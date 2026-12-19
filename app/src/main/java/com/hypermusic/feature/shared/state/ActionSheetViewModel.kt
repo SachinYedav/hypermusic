@@ -8,6 +8,7 @@ import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
+import com.hypermusic.core.data.mapper.toDomain
 import com.hypermusic.core.data.repository.DownloadEnqueueResult
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
@@ -27,7 +28,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 sealed class ActionContext {
-    data class TrackContext(val track: Track) : ActionContext()
+    data class TrackContext(val track: Track, val isFromSpeedDial: Boolean = false) : ActionContext()
     data class DeviceLocalTrackContext(val track: Track) : ActionContext()
     data class PlaylistTrackContext(val playlistId: String, val track: Track, val isLocalPlaylist: Boolean) : ActionContext()
     data class HistoryTrackContext(val track: Track) : ActionContext()
@@ -41,7 +42,8 @@ sealed class ActionContext {
         val loadedTracks: List<Track>? = null,
         val isDetailsScreen: Boolean = false,
         val creatorId: String? = null,
-        val creatorIsUserProfile: Boolean = false
+        val creatorIsUserProfile: Boolean = false,
+        val isFromSpeedDial: Boolean = false
     ) : ActionContext()
     data class AlbumContext(
         val id: String,
@@ -52,15 +54,16 @@ sealed class ActionContext {
         val radioEndpoint: RadioEndpoint? = null,
         val loadedTracks: List<Track>? = null,
         val isDetailsScreen: Boolean = false,
-        val creatorId: String? = null,
-        val creatorIsUserProfile: Boolean = false
+        val artists: List<ArtistInfo>? = null,
+        val isFromSpeedDial: Boolean = false
     ) : ActionContext()
     data class ArtistContext(
         val id: String,
         val name: String,
         val avatarUrl: String?,
         val radioEndpoint: RadioEndpoint? = null,
-        val isUserProfile: Boolean = false
+        val isUserProfile: Boolean = false,
+        val isFromSpeedDial: Boolean = false
     ) : ActionContext()
     data class PodcastContext(
         val id: String,
@@ -70,13 +73,15 @@ sealed class ActionContext {
         val loadedTracks: List<Track>? = null,
         val isDetailsScreen: Boolean = false,
         val creatorId: String? = null,
-        val creatorIsUserProfile: Boolean = false
+        val creatorIsUserProfile: Boolean = false,
+        val isFromSpeedDial: Boolean = false
     ) : ActionContext()
     data class PodcastEpisodeContext(
         val track: Track,
         val showId: String? = null,
         val showTitle: String? = null,
-        val isKeepListening: Boolean = false
+        val isKeepListening: Boolean = false,
+        val isFromSpeedDial: Boolean = false
     ) : ActionContext()
 }
 
@@ -154,7 +159,41 @@ class ActionSheetViewModel(
     fun isAlbumSavedFlow(albumId: String): Flow<Boolean> = localMediaRepository.isAlbumSaved(albumId)
     fun isPlaylistSavedFlow(playlistId: String): Flow<Boolean> = localMediaRepository.isPlaylistSaved(playlistId)
     fun isPodcastSavedFlow(podcastId: String): Flow<Boolean> = localMediaRepository.isPodcastSaved(podcastId)
+    fun isPinnedToSpeedDialFlow(itemId: String): Flow<Boolean> = localMediaRepository.isPinnedToSpeedDial(itemId)
+
     suspend fun isArtistSaved(artistId: String): Boolean = localMediaRepository.isArtistSaved(artistId)
+
+    fun toggleSpeedDialPin(track: Track, isPinned: Boolean, closeSheetOnDone: Boolean = true) {
+        viewModelScope.launch {
+            if (isPinned) {
+                localMediaRepository.unpinFromSpeedDial(track.id)
+                toastViewModel.showToast("Unpinned from Speed dial", ToastType.INFO)
+            } else {
+                when (localMediaRepository.pinToSpeedDial(track)) {
+                    LocalMediaRepository.PinSpeedDialResult.PINNED ->
+                        toastViewModel.showToast("Pinned to Speed dial", ToastType.SUCCESS)
+                    LocalMediaRepository.PinSpeedDialResult.ALREADY_PINNED ->
+                        toastViewModel.showToast("Already pinned to Speed dial", ToastType.INFO)
+                    LocalMediaRepository.PinSpeedDialResult.FULL ->
+                        toastViewModel.showToast(
+                            "Speed dial is full (max ${LocalMediaRepository.MAX_SPEED_DIAL_PINNED} pinned)",
+                            ToastType.INFO
+                        )
+                    LocalMediaRepository.PinSpeedDialResult.UNSUPPORTED ->
+                        toastViewModel.showToast("Unsupported for Speed dial", ToastType.INFO)
+                }
+            }
+            if (closeSheetOnDone) closeSheet()
+        }
+    }
+
+    fun dismissFromSpeedDial(track: Track) {
+        viewModelScope.launch {
+            localMediaRepository.dismissFromSpeedDial(track)
+            toastViewModel.showToast("Removed from Speed dial", ToastType.INFO)
+            closeSheet()
+        }
+    }
 
     fun playTrack(track: Track) {
         playerRepository.playTrack(track)
@@ -173,18 +212,20 @@ class ActionSheetViewModel(
         closeSheet()
     }
 
-    fun toggleLike(track: Track, isLiked: Boolean) {
+    fun toggleLike(track: Track, isLiked: Boolean, showToast: Boolean = true) {
         if (!isLiked && track.isDeviceOrigin()) {
-            toastViewModel.showToast("Unsupported for local files", ToastType.INFO)
+            if (showToast) toastViewModel.showToast("Unsupported for local files", ToastType.INFO)
             closeSheet()
             return
         }
         viewModelScope.launch {
             localMediaRepository.setLiked(track, !isLiked)
-            toastViewModel.showToast(
-                if (isLiked) "Removed from Liked Songs" else "Added to Liked Songs",
-                if (isLiked) ToastType.INFO else ToastType.LIKED
-            )
+            if (showToast) {
+                toastViewModel.showToast(
+                    if (isLiked) "Removed from Liked Songs" else "Added to Liked Songs",
+                    if (isLiked) ToastType.INFO else ToastType.LIKED
+                )
+            }
             closeSheet()
         }
     }
@@ -316,15 +357,7 @@ class ActionSheetViewModel(
                 localMediaRepository.getPlaylistWithTracks(id).firstOrNull()?.tracks
             }
             if (!localTracks.isNullOrEmpty()) {
-                val tracks = localTracks.map { trackRef ->
-                    Track(
-                        id = trackRef.id,
-                        title = trackRef.title,
-                        artist = trackRef.artist,
-                        artwork = trackRef.artworkUrl,
-                        trackType = trackRef.trackType
-                    )
-                }
+                val tracks = localTracks.map { it.toDomain() }
                 val result = downloadRepository.enqueueBulkDownload(tracks)
                 toastViewModel.showToast(bulkDownloadMessage(result, typeName), ToastType.INFO)
                 return@launch
@@ -347,19 +380,8 @@ class ActionSheetViewModel(
                 toastViewModel.showToast("Removed from Library", ToastType.INFO)
             } else {
                 toastViewModel.showToast("Saving to Library...", ToastType.INFO)
-                val result = musicService.getAlbumDetails(id)
-                result.onSuccess { details ->
-                    localMediaRepository.saveAlbum(
-                        AlbumEntity(
-                            albumId = id,
-                            title = details.title,
-                            artistName = details.subtitle,
-                            artworkUrl = details.artworkUrl
-                        )
-                    )
-                    details.tracks.forEachIndexed { index, track ->
-                        localMediaRepository.addTrackToAlbum(id, track, index)
-                    }
+                musicService.getAlbumDetails(id).onSuccess { details ->
+                    localMediaRepository.saveCollectionDetails("album", details)
                     toastViewModel.showToast("Saved to Library", ToastType.LIKED)
                 }.onFailure {
                     toastViewModel.showToast("Failed to save album", ToastType.ERROR)
@@ -376,20 +398,8 @@ class ActionSheetViewModel(
                 toastViewModel.showToast("Removed from Library", ToastType.INFO)
             } else {
                 toastViewModel.showToast("Saving to Library...", ToastType.INFO)
-                val result = musicService.getPlaylistDetails(id)
-                result.onSuccess { details ->
-                    localMediaRepository.savePlaylist(
-                        PlaylistEntity(
-                            playlistId = id,
-                            name = details.title,
-                            description = details.subtitle,
-                            artworkUrl = details.artworkUrl,
-                            isLocal = false
-                        )
-                    )
-                    details.tracks.forEachIndexed { index, track ->
-                        localMediaRepository.addTrackToPlaylist(id, track, index)
-                    }
+                musicService.getPlaylistDetails(id).onSuccess { details ->
+                    localMediaRepository.saveCollectionDetails("playlist", details)
                     toastViewModel.showToast("Saved to Library", ToastType.LIKED)
                 }.onFailure {
                     toastViewModel.showToast("Failed to save playlist", ToastType.ERROR)
@@ -417,27 +427,7 @@ class ActionSheetViewModel(
                 toastViewModel.showToast("Saving to Library...", ToastType.INFO)
                 val result = musicService.getPodcastDetails(id)
                 result.onSuccess { details ->
-                    localMediaRepository.savePodcast(
-                        PodcastEntity(
-                            podcastId = id,
-                            title = details.title,
-                            author = details.subtitle,
-                            authorId = details.artistId,
-                            artworkUrl = details.artworkUrl,
-                            episodeCount = details.tracks.size
-                        )
-                    )
-                    if (details.tracks.isNotEmpty()) {
-                        localMediaRepository.recordCollectionVisit(
-                            id = id,
-                            type = "podcast",
-                            title = details.title,
-                            subtitle = details.subtitle.ifBlank { null },
-                            artworkUrl = details.artworkUrl.ifBlank { null },
-                            previewTracks = details.tracks.take(3),
-                            incrementVisitCount = false
-                        )
-                    }
+                    localMediaRepository.saveCollectionDetails("podcast", details)
                     toastViewModel.showToast("Saved to Library", ToastType.LIKED)
                 }.onFailure {
                     if (id.startsWith("MPSP") || id.startsWith("MPP")) {

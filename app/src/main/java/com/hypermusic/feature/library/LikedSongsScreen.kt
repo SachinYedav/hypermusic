@@ -91,7 +91,7 @@ fun LikedSongsScreen(
     }
 
     val context = LocalContext.current
-    val dominantColor = rememberDominantColor(context, firstTrackArtwork, Color(0xFF6B11FF))
+    val dominantColor = rememberDominantColor(context, firstTrackArtwork, LikedSongsGradient.first())
 
     val collapseThresholdPx = with(density) { 110.dp.toPx() }
 

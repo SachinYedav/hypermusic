@@ -2,21 +2,38 @@ package com.hypermusic.core.data.repository
 
 import androidx.room.withTransaction
 import com.hypermusic.core.data.local.AppDatabase
-import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
-import com.hypermusic.core.data.mapper.metadataTypeHint
-import kotlinx.coroutines.flow.combine
-import com.hypermusic.core.data.local.entity.PlaylistWithTracks
 import com.hypermusic.core.data.local.dao.HistoryDao
 import com.hypermusic.core.data.local.dao.TrackDao
+import com.hypermusic.core.data.local.entity.AlbumEntity
+import com.hypermusic.core.data.local.entity.AlbumTrackCrossRef
+import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
 import com.hypermusic.core.data.local.entity.HistoryEntity
+import com.hypermusic.core.data.local.entity.PlaylistEntity
+import com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef
+import com.hypermusic.core.data.local.entity.PlaylistWithTracks
+import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.TrackEntity
-import com.hypermusic.core.model.Track
-import com.hypermusic.core.model.isDeviceOrigin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import com.hypermusic.core.data.mapper.toEntity
+import com.hypermusic.core.data.local.dao.SpeedDialDao
+import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
+import com.hypermusic.core.data.local.entity.SpeedDialItemEntity
+import com.hypermusic.core.data.local.entity.SpeedDialStatus
+import com.hypermusic.core.data.local.dao.TrackSignalRow
+import com.hypermusic.core.data.mapper.encodeArtistsJson
+import com.hypermusic.core.data.mapper.metadataTypeHint
 import com.hypermusic.core.data.mapper.toDomain
+import com.hypermusic.core.data.mapper.toDomainArtists
+import com.hypermusic.core.data.mapper.toEntity
+import com.hypermusic.core.data.mapper.toSpeedDialEntity
+import com.hypermusic.core.model.ArtistInfo
+import com.hypermusic.core.model.CollectionCreator
+import com.hypermusic.core.model.CollectionDetails
+import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.isDeviceOrigin
 
 class LocalMediaRepository(
     private val db: AppDatabase,
@@ -28,8 +45,16 @@ class LocalMediaRepository(
     private val podcastDao: com.hypermusic.core.data.local.dao.PodcastDao,
     private val historyWriter: PlaybackHistoryWriter,
     private val recentCollectionDao: com.hypermusic.core.data.local.dao.RecentCollectionDao? = null,
-    private val episodeProgressDao: com.hypermusic.core.data.local.dao.EpisodeProgressDao? = null
+    private val episodeProgressDao: com.hypermusic.core.data.local.dao.EpisodeProgressDao? = null,
+    private val speedDialDao: SpeedDialDao? = null
 ) {
+
+    enum class PinSpeedDialResult {
+        PINNED,
+        ALREADY_PINNED,
+        FULL,
+        UNSUPPORTED
+    }
 
     suspend fun getTrack(id: String): Track? = trackDao.getTrackById(id)?.toDomain()
 
@@ -75,6 +100,8 @@ class LocalMediaRepository(
     }
 
     companion object {
+        const val MAX_SPEED_DIAL_PINNED = 26
+
         fun serializePreviewTracks(tracks: List<Track>): String {
             val array = org.json.JSONArray()
             for (t in tracks.take(3)) {
@@ -140,9 +167,8 @@ class LocalMediaRepository(
         return trackDao.isTrackLiked(trackId).map { it ?: false }
     }
 
-    fun getRecentHistory(limit: Int = 20, mostPlayed: Boolean = false): Flow<List<Track>> {
-        val history = if (mostPlayed) historyDao.getMostPlayedHistory(limit) else historyDao.getRecentHistory(limit)
-        return history.map { items ->
+    fun getRecentHistory(limit: Int = 20): Flow<List<Track>> {
+        return historyDao.getRecentHistory(limit).map { items ->
             items.map { it.track.toDomain().copy(lastPlayedAt = it.lastPlayedAt) }
         }
     }
@@ -155,6 +181,10 @@ class LocalMediaRepository(
         return episodeProgressDao?.getKeepListeningEpisodes(limit) ?: flowOf(emptyList())
     }
 
+    fun observeAllEpisodeProgress(): Flow<List<EpisodeProgressEntity>> {
+        return episodeProgressDao?.observeAllProgress() ?: flowOf(emptyList())
+    }
+
     suspend fun removeTrackFromHistory(trackId: String) {
         historyWriter.clear(trackId)
     }
@@ -165,6 +195,54 @@ class LocalMediaRepository(
     
     suspend fun clearHistory() {
         historyWriter.clear()
+        speedDialDao?.clearDismissed()
+    }
+
+    fun observeSpeedDialEntries(): Flow<List<SpeedDialItemEntity>> {
+        return speedDialDao?.observeAllEntries() ?: flowOf(emptyList())
+    }
+
+    fun observePinnedSpeedDialIds(): Flow<Set<String>> {
+        return speedDialDao?.observePinnedItems()?.map { items ->
+            items.mapTo(mutableSetOf()) { it.itemId }
+        } ?: flowOf(emptySet())
+    }
+
+    fun isPinnedToSpeedDial(itemId: String): Flow<Boolean> {
+        return speedDialDao?.observeIsPinned(itemId) ?: flowOf(false)
+    }
+
+    suspend fun pinToSpeedDial(track: Track): PinSpeedDialResult {
+        val dao = speedDialDao ?: return PinSpeedDialResult.UNSUPPORTED
+        if (track.id.isBlank() || track.isDeviceOrigin() || track.trackType in setOf("genre", "user_profile")) {
+            return PinSpeedDialResult.UNSUPPORTED
+        }
+        return db.withTransaction {
+            val existing = dao.getEntry(track.id)
+            if (existing?.status == SpeedDialStatus.PINNED) {
+                return@withTransaction PinSpeedDialResult.ALREADY_PINNED
+            }
+            if (dao.getPinnedCount() >= MAX_SPEED_DIAL_PINNED) {
+                return@withTransaction PinSpeedDialResult.FULL
+            }
+            val leadingPosition = dao.getLeadingPinPosition()
+            dao.upsert(track.toSpeedDialEntity(status = SpeedDialStatus.PINNED, position = leadingPosition))
+            PinSpeedDialResult.PINNED
+        }
+    }
+
+    suspend fun unpinFromSpeedDial(itemId: String) {
+        val dao = speedDialDao ?: return
+        val existing = dao.getEntry(itemId)
+        if (existing?.status == SpeedDialStatus.PINNED) {
+            dao.deleteById(itemId)
+        }
+    }
+
+    suspend fun dismissFromSpeedDial(track: Track) {
+        val dao = speedDialDao ?: return
+        if (track.id.isBlank() || track.isDeviceOrigin()) return
+        dao.upsert(track.toSpeedDialEntity(status = SpeedDialStatus.DISMISSED, position = 0))
     }
 
     fun getAllPlaylists(): Flow<List<com.hypermusic.core.data.local.entity.PlaylistEntity>> {
@@ -222,6 +300,181 @@ class LocalMediaRepository(
             playlist?.let { PlaylistWithTracks(it, tracks) }
         }
 
+    fun observeOrderedPlaylistDetails(playlistId: String): Flow<CollectionDetails?> =
+        combine(playlistDao.observePlaylist(playlistId), playlistDao.observeOrderedTrackEntries(playlistId)) { playlist, entries ->
+            playlist?.let { pl ->
+                val creatorName = pl.creatorName?.takeIf { it.isNotBlank() }
+                    ?: if (!pl.isLocal) pl.description?.takeIf { it.isNotBlank() } else null
+                val cleanDescription = if (!pl.isLocal && pl.creatorName == null && pl.description == creatorName) null else pl.description
+                CollectionDetails(
+                    id = pl.playlistId,
+                    title = pl.name,
+                    subtitle = creatorName.orEmpty(),
+                    artworkUrl = pl.artworkUrl.orEmpty(),
+                    collectionTypeLabel = if (pl.isLocal) "Playlist" else "Playlist",
+                    itemCountText = pl.trackCountText,
+                    description = cleanDescription,
+                    artists = null,
+                    creator = creatorName?.let {
+                        CollectionCreator(
+                            id = pl.creatorId,
+                            name = it,
+                            avatarUrl = pl.creatorAvatarUrl,
+                            isUserProfile = pl.creatorIsUserProfile
+                        )
+                    },
+                    tracks = entries.mapIndexed { idx, entry ->
+                        entry.track.toDomain().copy(
+                            occurrenceId = entry.occurrenceId.toString(),
+                            trackNumber = idx + 1,
+                            addedAt = entry.playlistAddedAt
+                        )
+                    },
+                    creatorAvatarUrl = pl.creatorAvatarUrl,
+                    creatorIsUserProfile = pl.creatorIsUserProfile,
+                    isLocal = pl.isLocal
+                )
+            }
+        }
+
+    fun observeOrderedAlbumDetails(albumId: String): Flow<CollectionDetails?> =
+        combine(albumDao.observeAlbum(albumId), albumDao.observeOrderedTracks(albumId)) { album, tracks ->
+            album?.let { alb ->
+                val decodedArtists = alb.toDomainArtists()
+                CollectionDetails(
+                    id = alb.albumId,
+                    title = alb.title,
+                    subtitle = alb.artistName,
+                    artworkUrl = alb.artworkUrl.orEmpty(),
+                    year = alb.year,
+                    collectionTypeLabel = alb.collectionTypeLabel ?: "Album",
+                    totalDurationText = alb.totalDurationText,
+                    artists = decodedArtists,
+                    creator = null,
+                    tracks = tracks.mapIndexed { idx, entity ->
+                        entity.toDomain().copy(trackNumber = idx + 1)
+                    }
+                )
+            }
+        }
+
+    suspend fun loadSavedPodcastDetails(podcastId: String): CollectionDetails? {
+        val podcast = podcastDao.getPodcastById(podcastId) ?: return null
+        val savedEpisodes = podcastDao.getSavedEpisodesWithTracks().firstOrNull()
+            .orEmpty()
+            .filter { it.episode.showId == podcastId }
+            .map { it.toDomain() }
+        return CollectionDetails(
+            id = podcast.podcastId,
+            title = podcast.title,
+            subtitle = podcast.author,
+            artworkUrl = podcast.artworkUrl.orEmpty(),
+            collectionTypeLabel = "Podcast",
+            artists = null,
+            creator = CollectionCreator(
+                id = podcast.authorId,
+                name = podcast.author,
+                isUserProfile = podcast.authorIsUserProfile
+            ),
+            tracks = savedEpisodes,
+            creatorIsUserProfile = podcast.authorIsUserProfile
+        )
+    }
+
+    suspend fun saveCollectionDetails(type: String, details: CollectionDetails) {
+        when (type) {
+            "album" -> {
+                val cleanTracks = details.tracks.filterNot { it.isDeviceOrigin() }
+                db.withTransaction {
+                    albumDao.insertAlbum(
+                        AlbumEntity(
+                            albumId = details.id,
+                            title = details.title,
+                            artistName = details.subtitle,
+                            artistsJson = encodeArtistsJson(details.artists),
+                            artworkUrl = details.artworkUrl.takeIf { it.isNotBlank() },
+                            year = details.year,
+                            collectionTypeLabel = details.collectionTypeLabel,
+                            totalDurationText = details.totalDurationText
+                        )
+                    )
+                    cleanTracks.forEach { saveTrack(it) }
+                    albumDao.deleteAllAlbumTracks(details.id)
+                    cleanTracks.forEachIndexed { index, track ->
+                        albumDao.insertAlbumTrackCrossRef(
+                            AlbumTrackCrossRef(albumId = details.id, trackId = track.id, position = index)
+                        )
+                    }
+                }
+            }
+            "playlist" -> {
+                val cleanTracks = details.tracks.filterNot { it.isDeviceOrigin() }
+                val creatorName = details.creator?.name?.takeIf { it.isNotBlank() } ?: details.subtitle.takeIf { it.isNotBlank() }
+                val creatorId = details.creator?.id
+                val creatorIsProfile = details.creator?.isUserProfile ?: details.creatorIsUserProfile
+                val creatorAvatar = details.creator?.avatarUrl ?: details.creatorAvatarUrl
+                val now = System.currentTimeMillis()
+                db.withTransaction {
+                    playlistDao.insertPlaylist(
+                        PlaylistEntity(
+                            playlistId = details.id,
+                            name = details.title,
+                            description = details.description,
+                            creatorName = creatorName,
+                            creatorId = creatorId,
+                            creatorIsUserProfile = creatorIsProfile,
+                            creatorAvatarUrl = creatorAvatar,
+                            trackCountText = details.itemCountText,
+                            artworkUrl = details.artworkUrl.takeIf { it.isNotBlank() },
+                            isLocal = false
+                        )
+                    )
+                    cleanTracks.forEach { saveTrack(it) }
+                    playlistDao.deleteAllPlaylistTracks(details.id)
+                    if (cleanTracks.isNotEmpty()) {
+                        playlistDao.insertPlaylistTrackCrossRefs(
+                            cleanTracks.mapIndexed { index, track ->
+                                PlaylistTrackCrossRef(
+                                    playlistId = details.id,
+                                    trackId = track.id,
+                                    position = index,
+                                    addedAt = track.addedAt ?: now
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+            "podcast" -> {
+                val creatorName = details.creator?.name?.takeIf { it.isNotBlank() } ?: details.subtitle
+                val creatorId = details.creator?.id
+                val creatorIsProfile = details.creator?.isUserProfile ?: details.creatorIsUserProfile
+                podcastDao.insertPodcast(
+                    PodcastEntity(
+                        podcastId = details.id,
+                        title = details.title,
+                        author = creatorName,
+                        authorId = creatorId,
+                        authorIsUserProfile = creatorIsProfile,
+                        artworkUrl = details.artworkUrl.takeIf { it.isNotBlank() },
+                        episodeCount = details.tracks.size
+                    )
+                )
+                if (details.tracks.isNotEmpty()) {
+                    recordCollectionVisit(
+                        id = details.id,
+                        type = "podcast",
+                        title = details.title,
+                        subtitle = creatorName.ifBlank { null },
+                        artworkUrl = details.artworkUrl.ifBlank { null },
+                        previewTracks = details.tracks.take(3),
+                        incrementVisitCount = false
+                    )
+                }
+            }
+        }
+    }
+
     fun getAllAlbums(): Flow<List<com.hypermusic.core.data.local.entity.AlbumEntity>> {
         return albumDao.getAllAlbums()
     }
@@ -231,8 +484,12 @@ class LocalMediaRepository(
     }
 
     suspend fun unsavePlaylist(playlistId: String) {
+        val wasLocal = playlistDao.getPlaylistById(playlistId)?.isLocal == true
         playlistDao.deleteAllPlaylistTracks(playlistId)
         playlistDao.deletePlaylist(com.hypermusic.core.data.local.entity.PlaylistEntity(playlistId, "", isLocal = false))
+        if (wasLocal) {
+            speedDialDao?.deleteById(playlistId)
+        }
         trackDao.deleteOrphanTracks()
     }
 

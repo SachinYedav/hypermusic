@@ -1,6 +1,10 @@
 package com.hypermusic.feature.player.components
 
+import com.hypermusic.core.model.canOpenAlbum
+import com.hypermusic.core.model.canOpenArtist
 import com.hypermusic.core.model.canStartMusicMix
+import com.hypermusic.core.model.canViewSongCredits
+import com.hypermusic.core.model.normalizedArtistCredits
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +40,7 @@ import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import com.hypermusic.core.designsystem.theme.ShapeXs
-import com.hypermusic.feature.ringtone.rememberCanEditRingtone
+import com.hypermusic.feature.shared.components.rememberCanEditRingtone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,7 +59,10 @@ fun PlayerMenuSheet(
     sleepTimerRemainingMs: Long? = null,
     onOpenSleepTimer: () -> Unit = {},
     playbackSpeed: Float? = null,
-    onOpenPlaybackSpeed: () -> Unit = {}
+    onOpenPlaybackSpeed: () -> Unit = {},
+    isPinnedToSpeedDial: Boolean = false,
+    onToggleSpeedDialPin: ((Track) -> Unit)? = null,
+    onViewSongCredits: ((Track) -> Unit)? = null
 ) {
     val canSetRingtone = rememberCanEditRingtone(track)
     AppFloatingBottomSheet(
@@ -138,6 +145,16 @@ fun PlayerMenuSheet(
                             PlayerMenuItemRow(icon = AppIcons.Radio, label = "Start mix", onClick = { onStartMix(track) })
                         }
                     }
+                    if (track != null && onToggleSpeedDialPin != null) {
+                        item(key = "speed_dial_pin") {
+                            PlayerMenuItemRow(
+                                icon = if (isPinnedToSpeedDial) AppIcons.PinOff else AppIcons.Pin,
+                                label = if (isPinnedToSpeedDial) "Unpin from Speed dial" else "Pin to Speed dial",
+                                iconColor = if (isPinnedToSpeedDial) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                onClick = { onToggleSpeedDialPin(track) }
+                            )
+                        }
+                    }
                     if (isEpisode) {
                         item(key = "podcast_show") {
                             PlayerMenuItemRow(
@@ -147,19 +164,34 @@ fun PlayerMenuSheet(
                             )
                         }
                     } else {
-                        item(key = "artist") {
-                            PlayerMenuItemRow(
-                                icon = AppIcons.User,
-                                label = "Go to Artist",
-                                onClick = { track?.let { onGoToArtist(it) } }
-                            )
+                        if (track != null && track.canOpenArtist()) {
+                            val singleArtist = track.artists.normalizedArtistCredits().singleOrNull()
+                            val isUserProfile = singleArtist?.isUserProfile == true
+                            item(key = "artist") {
+                                PlayerMenuItemRow(
+                                    icon = if (isUserProfile) AppIcons.User else AppIcons.ArtistNote,
+                                    label = if (isUserProfile) "Go to Profile" else "Go to Artist",
+                                    onClick = { onGoToArtist(track) }
+                                )
+                            }
                         }
-                        item(key = "album") {
-                            PlayerMenuItemRow(
-                                icon = AppIcons.Disc3,
-                                label = "Go to Album",
-                                onClick = { track?.let { onGoToAlbum(it) } }
-                            )
+                        if (track != null && track.canOpenAlbum()) {
+                            item(key = "album") {
+                                PlayerMenuItemRow(
+                                    icon = AppIcons.Disc3,
+                                    label = "Go to Album",
+                                    onClick = { onGoToAlbum(track) }
+                                )
+                            }
+                        }
+                        if (track != null && onViewSongCredits != null && track.canViewSongCredits()) {
+                            item(key = "song_credits") {
+                                PlayerMenuItemRow(
+                                    icon = AppIcons.Users,
+                                    label = "View song credits",
+                                    onClick = { onViewSongCredits(track) }
+                                )
+                            }
                         }
                     }
                 }

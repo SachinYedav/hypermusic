@@ -1,9 +1,11 @@
 package com.hypermusic.feature.settings.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,7 @@ fun SettingsScreen(
     onNavigateToWidgets: () -> Unit = {},
     onNavigateToAppUpdates: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
+    onNavigateToStatistics: () -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel()
 ) {
     val userSettings by viewModel.userSettings.collectAsState()
@@ -103,19 +106,14 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var hasMicPermission by remember { mutableStateOf(false) }
-    var hasNotificationPermission by remember { mutableStateOf(false) }
-    var hasLocalMediaPermission by remember { mutableStateOf(false) }
+    var hasMicPermission by remember(context) { mutableStateOf(hasMicPermission(context)) }
+    var hasNotificationPermission by remember(context) { mutableStateOf(hasNotificationPermission(context)) }
+    var hasLocalMediaPermission by remember(context) { mutableStateOf(hasLocalMediaPermission(context)) }
 
     fun updatePermissions() {
-        hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            hasNotificationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            hasLocalMediaPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-        } else {
-            hasNotificationPermission = true
-            hasLocalMediaPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
+        hasMicPermission = hasMicPermission(context)
+        hasNotificationPermission = hasNotificationPermission(context)
+        hasLocalMediaPermission = hasLocalMediaPermission(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -173,10 +171,17 @@ fun SettingsScreen(
                         icon = AppIcons.LayoutTemplate,
                         label = "Widgets",
                         valueLabel = "Pin",
-                        isLast = true,
                         onClick = onNavigateToWidgets
                     )
+                    SettingsActionRow(
+                        icon = AppIcons.BarChart2,
+                        label = "Listening Statistics",
+                        isLast = true,
+                        onClick = onNavigateToStatistics
+                    )
                 }
+
+
 
                 SettingsSection(title = "Audio & Sound") {
                     SettingsActionRow(
@@ -389,4 +394,23 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+private fun hasMicPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+private fun hasNotificationPermission(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+
+private fun hasLocalMediaPermission(context: Context): Boolean {
+    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }

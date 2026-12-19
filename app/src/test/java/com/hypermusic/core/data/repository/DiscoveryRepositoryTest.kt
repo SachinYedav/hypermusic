@@ -180,9 +180,9 @@ class DiscoveryRepositoryTest {
 
         val now = System.currentTimeMillis()
         val trackSignals = listOf(
-            TrackSignal(song("t_empty_top"), "UC_a1_00000001", 10, now, 600_000L, true),
-            TrackSignal(song("t_uncached_mid"), "UC_a2_00000002", 8, now - 10_000L, 400_000L, true),
-            TrackSignal(song("t_cached"), "UC_a3_00000003", 6, now - 20_000L, 300_000L, false)
+            TrackSignal(song("t_empty_top"), 10, now, 600_000L, true),
+            TrackSignal(song("t_uncached_mid"), 8, now - 10_000L, 400_000L, true),
+            TrackSignal(song("t_cached"), 6, now - 20_000L, 300_000L, false)
         )
         val artists = listOf(
             ArtistEntity("UC_a1_00000001", "Artist 1", savedAt = now),
@@ -223,7 +223,7 @@ class DiscoveryRepositoryTest {
         val repo = DiscoveryRepository.forTesting(music, dao) { DiscoveryRepository.LocaleSnapshot("en", "IN", true) }
         val now = System.currentTimeMillis()
         val trackSignals = (1..5).map { idx ->
-            TrackSignal(song("t_$idx", "UC_art_0000000$idx"), "UC_art_0000000$idx", 10 - idx, now - idx * 1000L, 500_000L, true)
+            TrackSignal(song("t_$idx", "UC_art_0000000$idx"), 10 - idx, now - idx * 1000L, 500_000L, true)
         }
         val artists = (1..5).map { idx ->
             ArtistEntity("UC_art_0000000$idx", "Artist $idx", savedAt = now - idx * 1000L)
@@ -277,7 +277,7 @@ class DiscoveryRepositoryTest {
         val repo = DiscoveryRepository.forTesting(music, dao) { DiscoveryRepository.LocaleSnapshot("en", "IN", true) }
         val now = System.currentTimeMillis()
         val trackSignals = listOf(
-            TrackSignal(song("seed_ok"), "UC_a1_00000001", 10, now, 600_000L, true)
+            TrackSignal(song("seed_ok"), 10, now, 600_000L, true)
         )
 
         val initial = repo.refreshHomeDiscoveryShelves(trackSignals, emptyList(), emptyList(), emptyList(), emptySet())
@@ -334,7 +334,6 @@ class DiscoveryRepositoryTest {
         val signals = (1..4).map { idx ->
             TrackSignal(
                 track = song("seed_$idx", artistId = "UC_seed_$idx").copy(artist = "Lead $idx"),
-                primaryArtistId = "UC_seed_$idx",
                 playCount = 10 - idx,
                 lastPlayedAt = now - idx * 1000L,
                 totalListenTimeMs = 600_000L,
@@ -451,7 +450,6 @@ class DiscoveryRepositoryTest {
         val signals = (1..3).map { idx ->
             TrackSignal(
                 track = song("seed_$idx", artistId = "UC_seed_$idx").copy(artist = "Lead $idx"),
-                primaryArtistId = "UC_seed_$idx",
                 playCount = 10 - idx,
                 lastPlayedAt = clockNow - idx * 1000L,
                 totalListenTimeMs = 600_000L,

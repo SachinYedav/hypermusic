@@ -75,6 +75,9 @@ object PayloadBuilder {
             context.optJSONObject("client")?.put("visitorData", visitorData)
         }
         payload.put("context", context)
+        if (continuationToken.isNotEmpty()) {
+            payload.put("continuation", continuationToken)
+        }
         return payload.toString()
     }
 

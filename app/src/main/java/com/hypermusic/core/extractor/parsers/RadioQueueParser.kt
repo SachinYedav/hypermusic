@@ -126,6 +126,93 @@ object RadioQueueParser {
         }
     }
 
+    private data class BylineCredits(
+        val artist: String,
+        val albumName: String?,
+        val albumId: String?,
+        val artists: List<ExtractedEntity>
+    )
+
+    private val artistJoinerRegex = Regex("""^(?:&|,|/|×|feat\.?|ft\.?)$""", RegexOption.IGNORE_CASE)
+    private val leadingSeparatorRegex = Regex("""^(?:\s*[•,&/×]\s*)+""")
+    private val trailingSeparatorRegex = Regex("""(?:\s*(?:•|,|&|/|×|feat\.?|ft\.?)\s*)+$""", RegexOption.IGNORE_CASE)
+    private val likeCountRegex = Regex("""(?i)^\s*[\d.,]+\s*[KMB]?\s*likes?\s*$""")
+
+    private fun parseBylineRuns(runs: JSONArray?): BylineCredits {
+        val artistBuilder = StringBuilder()
+        var albumId: String? = null
+        var albumName: String? = null
+        val extractedArtists = mutableListOf<ExtractedEntity>()
+        var afterBullet = false
+
+        if (runs != null) {
+            for (k in 0 until runs.length()) {
+                val runObj = runs.optJSONObject(k) ?: continue
+                val runText = runObj.optString("text")
+                val trimmed = runText.trim()
+
+                val browseEndpoint = runObj.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("browseEndpoint")
+                val browseId = browseEndpoint?.optString("browseId")
+
+                if (!browseId.isNullOrEmpty()) {
+                    when {
+                        JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId) -> {
+                            artistBuilder.append(runText)
+                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
+                            afterBullet = false
+                        }
+                        JsonUtils.isAlbumEndpoint(browseEndpoint, browseId) -> {
+                            if (albumId == null) {
+                                albumId = browseId
+                                albumName = runText
+                            }
+                            break
+                        }
+                        else -> break
+                    }
+                    continue
+                }
+
+                when {
+                    trimmed == "•" -> {
+                        if (artistBuilder.isNotEmpty()) {
+                            afterBullet = true
+                            artistBuilder.append(runText)
+                        }
+                    }
+                    artistJoinerRegex.matches(trimmed) -> {
+                        if (artistBuilder.isNotEmpty() && !afterBullet) {
+                            artistBuilder.append(runText)
+                        }
+                    }
+                    afterBullet -> break
+                    trimmed.isEmpty() || JsonUtils.isMediaKindLabel(trimmed) -> {
+                        if (artistBuilder.isNotEmpty()) break
+                    }
+                    JsonUtils.isPlayOrViewCountText(trimmed) ||
+                        likeCountRegex.matches(trimmed) ||
+                        JsonUtils.isPlaylistYearText(trimmed) ||
+                        JsonUtils.parseDurationSeconds(trimmed) != null -> break
+                    else -> artistBuilder.append(runText)
+                }
+            }
+        }
+
+        val cleanArtist = artistBuilder.toString()
+            .replace(leadingSeparatorRegex, "")
+            .replace(trailingSeparatorRegex, "")
+            .replace(Regex("""\s*•\s*(?:•\s*)+"""), " • ")
+            .trim()
+
+        return BylineCredits(
+            artist = cleanArtist,
+            albumName = albumName,
+            albumId = albumId,
+            artists = extractedArtists
+        )
+    }
+
     /** Parses one `playlistPanelVideoRenderer` wrapper into an [ExtractedTrack], skipping [parentVideoId]. */
     internal fun parsePanelTrack(item: JSONObject, parentVideoId: String = ""): ExtractedTrack? {
         val renderer = item.optJSONObject("playlistPanelVideoRenderer")
@@ -135,41 +222,24 @@ object RadioQueueParser {
         val videoId = renderer.optString("videoId")
         if (videoId.isNullOrEmpty() || videoId == parentVideoId) return null
 
-        val itemTitle = renderer.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Unknown Title"
+        val itemTitle = label(renderer.optJSONObject("title")) ?: "Unknown Title"
 
-        val longBylineTextRuns = renderer.optJSONObject("longBylineText")?.optJSONArray("runs")
-        val artistBuilder = StringBuilder()
-        var artistId: String? = null
-        var albumId: String? = null
-        var albumName: String? = null
-        val extractedArtists = mutableListOf<ExtractedEntity>()
-
-        if (longBylineTextRuns != null) {
-            for (k in 0 until longBylineTextRuns.length()) {
-                val runObj = longBylineTextRuns.optJSONObject(k) ?: continue
-                val runText = runObj.optString("text")
-
-                val browseEndpoint = runObj.optJSONObject("navigationEndpoint")
-                    ?.optJSONObject("browseEndpoint")
-                val browseId = browseEndpoint?.optString("browseId")
-
-                if (!browseId.isNullOrEmpty()) {
-                    if (browseId.startsWith("UC")) {
-                        if (artistId == null) artistId = browseId
-                        artistBuilder.append(runText)
-                        extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
-                    } else if (browseId.startsWith("MPREb")) {
-                        if (albumId == null) {
-                            albumId = browseId
-                            albumName = runText
-                        }
-                        break
-                    } else {
-                        break
-                    }
-                } else if (runText == " • " || runText == " & ") {
-                    artistBuilder.append(runText)
-                }
+        val primaryCredits = parseBylineRuns(renderer.optJSONObject("longBylineText")?.optJSONArray("runs"))
+        val fallbackCredits = if (primaryCredits.artist.isEmpty()) {
+            parseBylineRuns(renderer.optJSONObject("shortBylineText")?.optJSONArray("runs"))
+        } else {
+            null
+        }
+        val artist = fallbackCredits?.artist?.takeIf { it.isNotEmpty() }
+            ?: primaryCredits.artist.ifEmpty { "Unknown Artist" }
+        var albumId = primaryCredits.albumId ?: fallbackCredits?.albumId
+        var albumName = primaryCredits.albumName ?: fallbackCredits?.albumName
+        val extractedArtists = (primaryCredits.artists.ifEmpty { fallbackCredits?.artists.orEmpty() }).toMutableList()
+        if (extractedArtists.isEmpty()) {
+            val menuArtist = JsonUtils.extractArtistFromMenu(renderer.optJSONObject("menu"))
+            if (menuArtist != null) {
+                val cleanName = artist.takeUnless { it == "Unknown Artist" }.orEmpty()
+                extractedArtists.add(menuArtist.copy(name = cleanName))
             }
         }
 
@@ -181,39 +251,43 @@ object RadioQueueParser {
             }
         }
 
-        var artist = artistBuilder.toString().replace(Regex("^( • )|( • )$"), "").trim()
-        if (artist.isEmpty()) artist = "Unknown Artist"
-
-        val durationStr = renderer.optJSONObject("lengthText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
-        var duration = 0.0
-        if (durationStr.isNotEmpty()) {
-            val parts = durationStr.split(":")
-            if (parts.size == 2) {
-                duration = (parts[0].toDoubleOrNull() ?: 0.0) * 60 + (parts[1].toDoubleOrNull() ?: 0.0)
-            } else if (parts.size == 3) {
-                duration = (parts[0].toDoubleOrNull() ?: 0.0) * 3600 + (parts[1].toDoubleOrNull() ?: 0.0) * 60 + (parts[2].toDoubleOrNull() ?: 0.0)
-            }
-        }
+        val duration = JsonUtils.parseDurationSeconds(label(renderer.optJSONObject("lengthText")))
+            ?: extractDurationFromRuns(renderer.optJSONObject("longBylineText")?.optJSONArray("runs"))
+            ?: extractDurationFromRuns(renderer.optJSONObject("shortBylineText")?.optJSONArray("runs"))
+            ?: 0.0
 
         val thumbnails = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val artworkUrl = JsonUtils.extractArtworkFromThumbnails(thumbnails)
 
         val watchEndpoint = renderer.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
             ?.takeIf { it.optString("videoId").isBlank() || it.optString("videoId") == videoId }
+        val trackType = ItemParsers.extractTrackTypeHint(watchEndpoint)
 
         return ExtractedTrack(
             id = videoId,
             title = itemTitle,
             artist = artist,
-            artistId = artistId,
             album = albumName,
             albumId = albumId,
             duration = duration,
             artworkUrl = artworkUrl,
             isExplicit = JsonUtils.isExplicit(renderer),
             artists = extractedArtists.toTypedArray(),
-            trackType = ItemParsers.extractTrackTypeHint(watchEndpoint)
+            trackType = trackType,
+            hasSongCredits = if (trackType == "podcast_episode") {
+                false
+            } else {
+                JsonUtils.extractHasSongCreditsFromMenu(renderer.optJSONObject("menu"))
+            }
         )
+    }
+
+    private fun extractDurationFromRuns(runs: JSONArray?): Double? {
+        runs ?: return null
+        for (i in 0 until runs.length()) {
+            JsonUtils.parseDurationSeconds(runs.optJSONObject(i)?.optString("text"))?.let { return it }
+        }
+        return null
     }
 
     private fun label(value: JSONObject?): String? {

@@ -16,23 +16,97 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.X
 import com.hypermusic.core.designsystem.theme.ShapeSm
+
+/** Standard selectable chip with monochrome active state and optional loading outline. */
+@Composable
+fun AppChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    trailingContentDescription: String? = null,
+    isLoading: Boolean = false,
+    role: Role = Role.Tab
+) {
+    val backgroundColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant,
+        label = "ChipBgColor"
+    )
+    val contentColor by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+        label = "ChipTextColor"
+    )
+
+    Row(
+        modifier = modifier
+            .clip(ShapeSm)
+            .background(backgroundColor)
+            .selectable(
+                selected = selected,
+                role = role,
+                onClick = onClick
+            )
+            .then(
+                if (isLoading) {
+                    Modifier
+                        .chipLoadingBorder(contentColor)
+                        .semantics { stateDescription = "Loading" }
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = label,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 14.sp
+            )
+        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = trailingContentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
 
 /** Shows filter chips with the active chip first and a clear action. */
 @Composable
@@ -60,14 +134,7 @@ fun <T> AppFilterChipsRow(
         }
     }
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val targetInactiveBg = if (isDark) {
-        Color(0xFF1E2939)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val inactiveBg by animateColorAsState(targetInactiveBg, label = "ChipInactiveBgColor")
-
+    val inactiveBg = MaterialTheme.colorScheme.surfaceVariant
     val loadingColor = MaterialTheme.colorScheme.onSurface
 
     Row(
@@ -85,9 +152,15 @@ fun <T> AppFilterChipsRow(
                     .clip(ShapeSm)
                     .background(inactiveBg)
                     .clickable { onChipSelect(null) }
-                    .then(if (isLoading && loadingChip == null) {
-                        Modifier.chipLoadingBorder(loadingColor).semantics { stateDescription = "Loading" }
-                    } else Modifier)
+                    .then(
+                        if (isLoading && loadingChip == null) {
+                            Modifier
+                                .chipLoadingBorder(loadingColor)
+                                .semantics { stateDescription = "Loading" }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -102,42 +175,12 @@ fun <T> AppFilterChipsRow(
 
         orderedChips.forEach { chip ->
             val isSelected = activeChip != null && isEqual(activeChip, chip)
-
-            val backgroundColor by animateColorAsState(
-                if (isSelected) MaterialTheme.colorScheme.onSurface else targetInactiveBg,
-                label = "ChipBgColor"
+            AppChip(
+                label = titleProvider(chip),
+                selected = isSelected,
+                onClick = { onChipSelect(if (isSelected) null else chip) },
+                isLoading = isLoading && loadingChip != null && isEqual(loadingChip, chip)
             )
-            val textColor by animateColorAsState(
-                if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
-                label = "ChipTextColor"
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(ShapeSm)
-                    .background(backgroundColor)
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.Tab,
-                        onClick = {
-                            onChipSelect(if (isSelected) null else chip)
-                        }
-                    )
-                    .then(if (isLoading && loadingChip != null && isEqual(loadingChip, chip)) {
-                        Modifier.chipLoadingBorder(textColor).semantics { stateDescription = "Loading" }
-                    } else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = titleProvider(chip),
-                    color = textColor,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp
-                    )
-                )
-            }
         }
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -44,9 +45,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hypermusic.core.designsystem.icon.AppIcons
+import com.hypermusic.core.designsystem.icon.AudioLines
 import com.hypermusic.core.designsystem.icon.Mic
 import com.hypermusic.core.designsystem.icon.Search
 import com.hypermusic.core.designsystem.icon.X
+import com.hypermusic.core.designsystem.theme.ShapeFull
 import com.hypermusic.core.designsystem.theme.ShapeSm
 
 @Composable
@@ -60,7 +63,8 @@ fun SearchHeader(
     onFocusChange: (Boolean) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
-    focusRequester: FocusRequester = remember { FocusRequester() }
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    onRecognizePress: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
 
@@ -80,7 +84,10 @@ fun SearchHeader(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(),
-                    onClick = { focusRequester.requestFocus() }
+                    onClick = {
+                        onFocusChange(true)
+                        focusRequester.requestFocus()
+                    }
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -117,7 +124,11 @@ fun SearchHeader(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { state -> onFocusChange(state.isFocused) },
+                    .onFocusChanged { state ->
+                        if (state.isFocused) {
+                            onFocusChange(true)
+                        }
+                    },
                 decorationBox = { innerTextField ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
@@ -167,7 +178,7 @@ fun SearchHeader(
                             Icon(
                                 imageVector = AppIcons.Mic,
                                 contentDescription = "Voice Search",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -200,6 +211,36 @@ fun SearchHeader(
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !isFocused,
+            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
+            exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = ShapeFull,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .clip(ShapeFull)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple()
+                        ) {
+                            focusManager.clearFocus()
+                            onRecognizePress()
+                        }
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AudioLines,
+                        contentDescription = "Recognize song",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
         }
     }

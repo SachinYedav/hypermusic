@@ -36,11 +36,21 @@ object TrackMediaItemMapper {
                 source.buildUpon().appendQueryParameter("entry", entry.queueEntryId).build()
             else source
         }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(entry.title)
+            .setArtist(entry.artist)
+            .setAlbumTitle(entry.album)
+            .setDescription(entry.description)
+            .setArtworkUri(entry.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setExtras(extras)
+            .apply {
+                entry.duration?.takeIf { it > 0L }?.let { seconds ->
+                    setDurationMs(seconds * 1000L)
+                }
+            }
+            .build()
         return MediaItem.Builder().setMediaId(entry.id).setUri(playbackUri)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.title).setArtist(entry.artist)
-                .setAlbumTitle(entry.album).setDescription(entry.description)
-                .setArtworkUri(entry.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
-                .setExtras(extras).build()).build()
+            .setMediaMetadata(metadata).build()
     }
 
     fun fromMediaItem(item: MediaItem): Track {
@@ -56,6 +66,7 @@ object TrackMediaItemMapper {
         // Compatibility with externally supplied items and old session metadata.
         return Track(id = item.mediaId, title = metadata.title?.toString() ?: "Unknown",
             artist = metadata.artist?.toString() ?: "Unknown", artwork = metadata.artworkUri?.toString(),
+            duration = metadata.durationMs?.takeIf { it > 0L }?.div(1000L),
             album = metadata.albumTitle?.toString(), description = metadata.description?.toString(),
             trackType = extras?.getString("trackType") ?: "song",
             isImplicit = extras?.getBoolean("isImplicit") ?: false,

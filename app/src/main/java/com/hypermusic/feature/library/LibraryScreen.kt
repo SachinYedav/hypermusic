@@ -1,5 +1,6 @@
 package com.hypermusic.feature.library
 
+import com.hypermusic.core.data.mapper.toDomainArtists
 import com.hypermusic.core.player.PlaybackSource
 import android.Manifest
 import android.content.pm.PackageManager
@@ -88,7 +89,7 @@ data class LibraryDisplayItem(
     val track: Track? = null
 )
 
-private val libraryFilters = listOf("Playlists", "Albums", "Artists", "Podcasts", "Downloads", "History", "From Device")
+private val libraryFilters = listOf("Playlists", "Albums", "Artists", "Podcasts", "Downloads", "From Device")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,7 +101,9 @@ fun LibraryScreen(
     onNavigateToLikedSongs: () -> Unit = {},
     onNavigateToSavedEpisodes: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onNavigateToHistory: () -> Unit = {},
     onNavigateToCollection: (String, String, String?, String?, String?) -> Unit = { _, _, _, _, _ -> },
+    onNavigateToStatistics: () -> Unit = {},
     downloadRepository: DownloadRepository = koinInject(),
     navigationEventBus: NavigationEventBus = koinInject(),
     toastViewModel: com.hypermusic.feature.shared.state.GlobalToastViewModel = koinInject()
@@ -212,7 +215,6 @@ fun LibraryScreen(
         disableSafeAreaTop = true
     ) {
         val likedTracks = uiState.likedTracks
-        val recentHistory = uiState.recentHistory
         val playlists = uiState.playlists
         val albums = uiState.albums
         val artists = uiState.artists
@@ -287,7 +289,7 @@ fun LibraryScreen(
             sortedOverviewItems.chunked(gridColumnCount)
         }
 
-        val rawDisplayItems = remember(activeChip, playlists, albums, artists, podcasts, recentHistory, downloadedTracks, deviceTracks, sortMode) {
+        val rawDisplayItems = remember(activeChip, playlists, albums, artists, podcasts, downloadedTracks, deviceTracks, sortMode) {
             when (activeChip) {
                 "Playlists" -> playlists.map {
                     LibraryDisplayItem(
@@ -332,18 +334,6 @@ fun LibraryScreen(
                         timestamp = it.savedAt
                     )
                 }
-                "History" -> recentHistory.map {
-                    LibraryDisplayItem(
-                        id = it.id,
-                        title = it.title,
-                        subtitle = it.artist,
-                        imageUrl = it.artwork,
-                        trackType = it.trackType,
-                        isDeviceLocal = it.isDeviceLocal,
-                        timestamp = it.lastPlayedAt ?: 0L,
-                        track = it
-                    )
-                }
                 "Downloads" -> downloadedTracks.map {
                     LibraryDisplayItem(
                         id = it.id,
@@ -373,7 +363,6 @@ fun LibraryScreen(
 
         val displayItems = remember(rawDisplayItems, activeChip, sortMode) {
             when (sortMode) {
-                MOST_PLAYED_SORT -> rawDisplayItems
                 "Alphabetical" -> rawDisplayItems.sortedBy { it.title.lowercase() }
                 else -> rawDisplayItems.sortedByDescending { it.timestamp }
             }
@@ -402,16 +391,41 @@ fun LibraryScreen(
             if (item.track != null) {
                 actionSheetViewModel.openSheet(MediaActionHandler.resolveActionContext(item.track))
             } else if (item.trackType == "playlist") {
+                val playlist = playlists.find { it.playlistId == item.id }
                 actionSheetViewModel.openSheet(
                     ActionContext.PlaylistContext(
-                        item.id, item.title, item.imageUrl,
-                        isLocal = playlists.any { it.playlistId == item.id && it.isLocal }
+                        id = item.id,
+                        title = item.title,
+                        artworkUrl = item.imageUrl,
+                        isLocal = playlist?.isLocal == true,
+                        creatorId = playlist?.creatorId,
+                        creatorIsUserProfile = playlist?.creatorIsUserProfile == true
                     )
                 )
             } else if (item.trackType == "album") {
-                actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, item.rawAuthorOrArtist ?: "", item.imageUrl))
+                val album = albums.find { it.albumId == item.id }
+                val artists = album?.toDomainArtists()
+                actionSheetViewModel.openSheet(
+                    ActionContext.AlbumContext(
+                        id = item.id,
+                        title = item.title,
+                        artist = album?.artistName ?: item.rawAuthorOrArtist ?: "",
+                        artworkUrl = item.imageUrl,
+                        artists = artists
+                    )
+                )
             } else if (item.trackType == "podcast" || item.trackType == "podcast_show") {
-                actionSheetViewModel.openSheet(ActionContext.PodcastContext(item.id, item.title, item.rawAuthorOrArtist ?: "", item.imageUrl))
+                val podcast = podcasts.find { it.podcastId == item.id }
+                actionSheetViewModel.openSheet(
+                    ActionContext.PodcastContext(
+                        id = item.id,
+                        title = item.title,
+                        author = podcast?.author ?: item.rawAuthorOrArtist ?: "",
+                        artworkUrl = item.imageUrl,
+                        creatorId = podcast?.authorId,
+                        creatorIsUserProfile = podcast?.authorIsUserProfile == true
+                    )
+                )
             } else if (item.trackType == "artist") {
                 actionSheetViewModel.openSheet(ActionContext.ArtistContext(item.id, item.title, item.imageUrl))
             }
@@ -449,7 +463,7 @@ fun LibraryScreen(
                         playFilteredTrack(item)
                     }
                 }
-                "History", "Downloads" -> {
+                "Downloads" -> {
                     ++deviceTapSeq
                     deviceTapJob?.cancel()
                     playFilteredTrack(item)
@@ -464,10 +478,6 @@ fun LibraryScreen(
 
         fun onFilteredItemMore(item: LibraryDisplayItem) {
             when (activeChip) {
-                "History" -> {
-                    val track = item.track ?: recentHistory.find { it.id == item.id }
-                    if (track != null) actionSheetViewModel.openSheet(ActionContext.HistoryTrackContext(track))
-                }
                 "Downloads" -> {
                     val track = item.track ?: downloadedTracks.find { it.id == item.id }
                     if (track != null) actionSheetViewModel.openSheet(ActionContext.DownloadTrackContext(track))
@@ -477,23 +487,46 @@ fun LibraryScreen(
                     if (track != null) actionSheetViewModel.openSheet(ActionContext.DeviceLocalTrackContext(track))
                 }
                 "Playlists" -> {
+                    val playlist = playlists.find { it.playlistId == item.id }
                     actionSheetViewModel.openSheet(
                         ActionContext.PlaylistContext(
-                            item.id, item.title, item.imageUrl,
-                            isLocal = playlists.any { it.playlistId == item.id && it.isLocal }
+                            id = item.id,
+                            title = item.title,
+                            artworkUrl = item.imageUrl,
+                            isLocal = playlist?.isLocal == true,
+                            creatorId = playlist?.creatorId,
+                            creatorIsUserProfile = playlist?.creatorIsUserProfile == true
                         )
                     )
                 }
                 "Albums" -> {
                     val album = albums.find { it.albumId == item.id }
-                    actionSheetViewModel.openSheet(ActionContext.AlbumContext(item.id, item.title, album?.artistName ?: item.rawAuthorOrArtist ?: "", item.imageUrl))
+                    val artists = album?.toDomainArtists()
+                    actionSheetViewModel.openSheet(
+                        ActionContext.AlbumContext(
+                            id = item.id,
+                            title = item.title,
+                            artist = album?.artistName ?: item.rawAuthorOrArtist ?: "",
+                            artworkUrl = item.imageUrl,
+                            artists = artists
+                        )
+                    )
                 }
                 "Artists" -> {
                     actionSheetViewModel.openSheet(ActionContext.ArtistContext(item.id, item.title, item.imageUrl))
                 }
                 "Podcasts" -> {
                     val podcast = podcasts.find { it.podcastId == item.id }
-                    actionSheetViewModel.openSheet(ActionContext.PodcastContext(item.id, item.title, podcast?.author ?: item.rawAuthorOrArtist ?: "", item.imageUrl))
+                    actionSheetViewModel.openSheet(
+                        ActionContext.PodcastContext(
+                            id = item.id,
+                            title = item.title,
+                            author = podcast?.author ?: item.rawAuthorOrArtist ?: "",
+                            artworkUrl = item.imageUrl,
+                            creatorId = podcast?.authorId,
+                            creatorIsUserProfile = podcast?.authorIsUserProfile == true
+                        )
+                    )
                 }
             }
         }
@@ -537,15 +570,20 @@ fun LibraryScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                if (activeChip == "History") viewModel.setActiveChip(null)
-                                else viewModel.setActiveChip("History")
-                            }) {
+                            IconButton(onClick = onNavigateToStatistics) {
+                                Icon(
+                                    imageVector = AppIcons.BarChart2,
+                                    contentDescription = "Statistics",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            IconButton(onClick = onNavigateToHistory) {
                                 Icon(
                                     imageVector = AppIcons.History,
                                     contentDescription = "History",
                                     modifier = Modifier.size(24.dp),
-                                    tint = if (activeChip == "History") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                                    tint = MaterialTheme.colorScheme.onBackground
                                 )
                             }
                             IconButton(onClick = onNavigateToDownloads) {
@@ -567,8 +605,7 @@ fun LibraryScreen(
                     )
 
                     LibrarySortBar(
-                        currentSort = if (activeChip == "History" && sortMode == "Recently added") "Recently played" else sortMode,
-                        showMostPlayed = activeChip == "History",
+                        currentSort = sortMode,
                         onSortSelected = { viewModel.setSortMode(it) },
                         isGridView = isGridView,
                         onToggleViewMode = { viewModel.toggleViewMode() }
@@ -849,8 +886,8 @@ fun LibraryScreen(
                                                 isCurrentTrack = item.id == currentTrack?.id,
                                                 isPlaying = isPlaying,
                                                 onClick = { onFilteredItemClick(item) },
-                                                downloadProgress = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
-                                                downloadStatus = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.status else null,
+                                                downloadProgress = if (activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
+                                                downloadStatus = if (activeChip == "Downloads") queueMap[item.id]?.status else null,
                                                 isExplicit = item.track?.isExplicitContent == true,
                                                 onLongClick = { onFilteredItemMore(item) }
                                             )
@@ -875,9 +912,9 @@ fun LibraryScreen(
                                     onMoreClick = { onFilteredItemMore(item) },
                                     isCurrentTrack = item.id == currentTrack?.id,
                                     isPlaying = isPlaying,
-                                    trackId = if (activeChip == "History" || activeChip == "Downloads") item.id else null,
-                                    downloadProgress = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
-                                    downloadStatus = if (activeChip == "History" || activeChip == "Downloads") queueMap[item.id]?.status else null,
+                                    trackId = if (activeChip == "Downloads") item.id else null,
+                                    downloadProgress = if (activeChip == "Downloads") queueMap[item.id]?.progress?.div(100f) else null,
+                                    downloadStatus = if (activeChip == "Downloads") queueMap[item.id]?.status else null,
                                     isExplicit = item.track?.isExplicitContent == true
                                 )
                             }

@@ -19,5 +19,6 @@ data class TrackEntity(
     val isLiked: Boolean = false,
     val addedAt: Long = System.currentTimeMillis(),
     val trackType: String = "song",
-    val isExplicit: Boolean = false
+    val isExplicit: Boolean = false,
+    val hasSongCredits: Boolean? = null
 )

@@ -2,19 +2,16 @@ package com.hypermusic.feature.shared.components
 
 import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.player.QueuePlacement
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,11 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,20 +40,16 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.hypermusic.core.data.local.entity.DownloadQueueEntity
 import com.hypermusic.core.designsystem.components.AnimatedEQ
 import com.hypermusic.core.designsystem.components.MediaArtwork
@@ -68,14 +57,14 @@ import com.hypermusic.core.designsystem.components.MediaMoreButton
 import com.hypermusic.core.designsystem.components.MediaSubtitleText
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
-import com.hypermusic.core.designsystem.theme.ShapeLg
+import com.hypermusic.core.designsystem.theme.DarkGreen
+import com.hypermusic.core.designsystem.theme.LightGreen
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeXs
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.core.utils.ArtworkQuality
-import com.hypermusic.core.utils.rememberDynamicColors
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import org.koin.compose.koinInject
 
@@ -204,6 +193,33 @@ fun FeedCarousel(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun ShelfSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            ),
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        trailingContent?.invoke()
     }
 }
 
@@ -557,7 +573,6 @@ private fun BannerCard(
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val artworkUrls = remember(item.previewTracks, item.artwork) {
         item.previewTracks.orEmpty()
             .mapNotNull { it.artwork?.takeIf(String::isNotBlank) }
@@ -565,131 +580,18 @@ private fun BannerCard(
             .take(4)
     }
     val heroArtwork = item.artwork?.takeIf { it.isNotBlank() } ?: artworkUrls.firstOrNull()
-    val hasArtwork = !heroArtwork.isNullOrBlank()
-    val fallbackColor = MaterialTheme.colorScheme.surfaceVariant
-    val dynamicColors = rememberDynamicColors(
-        context = context,
-        imageUrl = heroArtwork,
-        defaultBackground = fallbackColor
+    FeatureBannerCard(
+        title = item.title,
+        subtitle = item.artist,
+        artworkUrls = artworkUrls,
+        heroArtwork = heroArtwork,
+        onCardClick = onCardClick,
+        onActionClick = onPlayClick,
+        modifier = modifier,
+        fallbackTrackType = item.trackType,
+        clickLabel = if (item.id == "home_daily_discover") "Play ${item.title}" else "Open ${item.title}",
+        actionContentDescription = "Play ${item.title}"
     )
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val startBgColor = if (isDarkTheme) {
-        if (hasArtwork) dynamicColors.gradientTop else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-    } else {
-        lerp(MaterialTheme.colorScheme.surface, dynamicColors.dominant, if (hasArtwork) 0.24f else 0.08f)
-    }
-    val endBgColor = if (isDarkTheme) {
-        if (hasArtwork) dynamicColors.gradientMid else MaterialTheme.colorScheme.surface
-    } else {
-        lerp(MaterialTheme.colorScheme.background, dynamicColors.dominant, if (hasArtwork) 0.12f else 0.04f)
-    }
-    val primaryTextColor = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onBackground
-    val secondaryTextColor = primaryTextColor.copy(alpha = 0.72f)
-
-    Card(
-        modifier = modifier.clip(ShapeLg),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        shape = ShapeLg
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .defaultMinSize(minHeight = 136.dp)
-                .background(Brush.horizontalGradient(0f to startBgColor, 1f to endBgColor))
-                .clickable(
-                    onClickLabel = if (item.id == "home_daily_discover") "Play ${item.title}" else "Open ${item.title}",
-                    onClick = onCardClick
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 16.dp, top = 16.dp, bottom = 14.dp, end = 12.dp)
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = primaryTextColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (item.artist.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = item.artist,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = secondaryTextColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f).defaultMinSize(minHeight = 8.dp))
-                FilledIconButton(
-                    onClick = onPlayClick,
-                    modifier = Modifier.size(40.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = primaryTextColor.copy(alpha = 0.18f),
-                        contentColor = primaryTextColor
-                    )
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Play,
-                        contentDescription = "Play ${item.title}",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Box(modifier = Modifier.width(136.dp).fillMaxHeight()) {
-                if (artworkUrls.size >= 4) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            MediaArtwork(
-                                imageUrl = artworkUrls[0],
-                                contentDescription = null,
-                                quality = ArtworkQuality.CARD,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                            MediaArtwork(
-                                imageUrl = artworkUrls[1],
-                                contentDescription = null,
-                                quality = ArtworkQuality.CARD,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                        }
-                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            MediaArtwork(
-                                imageUrl = artworkUrls[2],
-                                contentDescription = null,
-                                quality = ArtworkQuality.CARD,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                            MediaArtwork(
-                                imageUrl = artworkUrls[3],
-                                contentDescription = null,
-                                quality = ArtworkQuality.CARD,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                        }
-                    }
-                } else {
-                    MediaArtwork(
-                        imageUrl = heroArtwork,
-                        contentDescription = item.title,
-                        trackType = item.trackType,
-                        quality = ArtworkQuality.CARD,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -748,12 +650,13 @@ private fun ChartArtistsGrid(
                         ),
                         maxLines = 1
                     )
+                    val isDarkSurface = MaterialTheme.colorScheme.onSurface.luminance() > 0.5f
                     when (track.chartTrend) {
                         "UP" -> {
                             Icon(
                                 imageVector = AppIcons.ArrowDropUp,
                                 contentDescription = "Rank up",
-                                tint = Color(0xFF4CAF50),
+                                tint = if (isDarkSurface) LightGreen else DarkGreen,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -761,7 +664,7 @@ private fun ChartArtistsGrid(
                             Icon(
                                 imageVector = AppIcons.ArrowDropDown,
                                 contentDescription = "Rank down",
-                                tint = Color(0xFFE53935),
+                                tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(16.dp)
                             )
                         }

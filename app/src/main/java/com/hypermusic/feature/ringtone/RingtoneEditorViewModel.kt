@@ -1,13 +1,12 @@
 package com.hypermusic.feature.ringtone
 
-import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hypermusic.core.model.Track
-import com.hypermusic.core.player.PlayerRepository
+import com.hypermusic.core.player.AudioPreviewPlayer
 import com.hypermusic.core.ringtone.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -39,8 +38,7 @@ data class RingtoneEditorUiState(
 
 class RingtoneEditorViewModel(
     private val savedStateHandle: SavedStateHandle,
-    context: Context,
-    playerRepository: PlayerRepository,
+    previewPlayer: AudioPreviewPlayer,
     private val sourceResolver: RingtoneSourceResolver,
     private val waveformExtractor: AudioWaveformExtractor,
     private val exporter: RingtoneExporter,
@@ -55,7 +53,7 @@ class RingtoneEditorViewModel(
         trackType = savedStateHandle[ARG_TRACK_TYPE] ?: "song",
         isDeviceLocal = savedStateHandle[ARG_IS_DEVICE_LOCAL] ?: false
     )
-    private val preview = RingtonePreviewPlayer(context.applicationContext, playerRepository)
+    private val preview = RingtonePreviewPlayer(previewPlayer)
     val isPreviewPlaying = preview.isPlaying
     val previewPositionMs = preview.positionMs
     val previewError = preview.error

@@ -3,6 +3,7 @@ package com.hypermusic.core.data.local.dao
 import androidx.room.*
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PlaylistTrackCrossRef
+import com.hypermusic.core.data.local.entity.PlaylistTrackEntry
 import com.hypermusic.core.data.local.entity.TrackEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -62,4 +63,13 @@ interface PlaylistDao {
         ORDER BY PlaylistTracks.position, PlaylistTracks.occurrenceId
     """)
     fun observeTracks(playlistId: String): Flow<List<TrackEntity>>
+
+    @Query("""
+        SELECT Tracks.*, PlaylistTracks.position AS position, PlaylistTracks.addedAt AS playlistAddedAt, PlaylistTracks.occurrenceId AS occurrenceId
+        FROM PlaylistTracks
+        INNER JOIN Tracks ON Tracks.id = PlaylistTracks.trackId
+        WHERE PlaylistTracks.playlistId = :playlistId
+        ORDER BY PlaylistTracks.position ASC, PlaylistTracks.occurrenceId ASC
+    """)
+    fun observeOrderedTrackEntries(playlistId: String): Flow<List<PlaylistTrackEntry>>
 }

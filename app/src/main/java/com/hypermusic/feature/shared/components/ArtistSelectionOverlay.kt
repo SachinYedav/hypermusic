@@ -70,20 +70,20 @@ fun ArtistSelectionOverlay(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            val avatarUrl = rememberResolvedArtistAvatarUrl(
+                                artistId = artist.id,
+                                preferRemoteArtistAvatar = false
+                            )
+                            com.hypermusic.core.designsystem.components.MediaArtwork(
+                                imageUrl = avatarUrl,
+                                contentDescription = artist.name,
+                                trackType = if (artist.isUserProfile) "user_profile" else "artist",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                quality = com.hypermusic.core.utils.ArtworkQuality.THUMBNAIL,
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.User,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            )
 
                             Spacer(modifier = Modifier.width(16.dp))
 

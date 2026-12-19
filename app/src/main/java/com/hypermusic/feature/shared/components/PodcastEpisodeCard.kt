@@ -1,6 +1,9 @@
 package com.hypermusic.feature.shared.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +23,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,9 +39,9 @@ import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.utils.ArtworkQuality
-import com.hypermusic.core.designsystem.theme.AccentPurple
 import com.hypermusic.core.designsystem.theme.ShapeXs
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PodcastEpisodeCard(
     track: Track,
@@ -54,7 +59,12 @@ fun PodcastEpisodeCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onPlayClick() }
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(),
+                onClick = onPlayClick,
+                onLongClick = onMoreClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -97,7 +107,8 @@ fun PodcastEpisodeCard(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     val metaParts = listOfNotNull(
-                        track.releaseDate?.takeIf { it.isNotBlank() },
+                        track.publishedAtText?.takeIf { it.isNotBlank() } ?: track.releaseDate?.takeIf { it.isNotBlank() },
+                        track.playCountText?.takeIf { it.isNotBlank() },
                         formatPodcastDuration(track.duration ?: 0L).takeIf { it.isNotBlank() }
                     )
                     val metadataText = metaParts.joinToString(" • ")
@@ -187,7 +198,7 @@ fun PodcastEpisodeCard(
                         Icon(
                             imageVector = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
                             contentDescription = if (isSaved) "Remove from Saved" else "Save for Later",
-                            tint = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }

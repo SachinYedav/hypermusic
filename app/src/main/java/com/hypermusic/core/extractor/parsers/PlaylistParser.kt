@@ -5,6 +5,7 @@ import com.hypermusic.core.extractor.common.JsonUtils
 import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.CollectionContinuation
+import com.hypermusic.core.extractor.models.ExtractedSortOption
 import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.models.PlaylistDetails
 import com.hypermusic.core.utils.Logger
@@ -24,6 +25,8 @@ object PlaylistParser {
         var creatorIsUserProfile = false
         var trackCount = ""
         var artworkUrl = ""
+        var headerMeta = ItemParsers.HeaderSubtitleMetadata()
+        var description: String? = null
 
         try {
             val root = JSONObject(jsonString)
@@ -111,8 +114,8 @@ object PlaylistParser {
                         }
 
                         if (creator == "Unknown Creator" || creatorId.isNullOrEmpty()) {
-                            val firstText = subtitleRuns.optJSONObject(0)?.optString("text") ?: ""
-                            if (firstText.isNotEmpty() && firstText != "Playlist" && firstText != "Album") {
+                            val firstText = subtitleRuns.optJSONObject(0)?.optString("text")?.trim().orEmpty()
+                            if (firstText.isNotEmpty() && !JsonUtils.isMediaKindLabel(firstText) && !JsonUtils.isPlaylistYearText(firstText)) {
                                 creator = firstText
                             }
                         }
@@ -160,18 +163,19 @@ object PlaylistParser {
                 }
 
                 val secondSubtitleRuns = header.optJSONObject("secondSubtitle")?.optJSONArray("runs")
+                val subtitleRuns = header.optJSONObject("subtitle")?.optJSONArray("runs")
+                headerMeta = ItemParsers.parseHeaderSubtitleMetadata(subtitleRuns, secondSubtitleRuns)
+                description = ItemParsers.extractHeaderDescription(header)
+
                 if (secondSubtitleRuns != null && secondSubtitleRuns.length() > 0) {
                     val countText = JsonUtils.runsToText(secondSubtitleRuns)
                     if (countText.isNotEmpty()) {
                         trackCount = countText
                     }
-                } else {
-                    val subtitleRuns = header.optJSONObject("subtitle")?.optJSONArray("runs")
-                    if (subtitleRuns != null && subtitleRuns.length() > 0) {
-                        val countText = JsonUtils.runsToText(subtitleRuns)
-                        if (countText.contains("song") || countText.contains("track")) {
-                            trackCount = countText
-                        }
+                } else if (subtitleRuns != null && subtitleRuns.length() > 0) {
+                    val countText = JsonUtils.runsToText(subtitleRuns)
+                    if (countText.contains("song") || countText.contains("track")) {
+                        trackCount = countText
                     }
                 }
 
@@ -210,13 +214,16 @@ object PlaylistParser {
                     ?.optJSONObject("secondaryContents")
                     ?.optJSONObject("sectionListRenderer")
 
+            val sortOptions = mutableListOf<ExtractedSortOption>()
             val inlineToken = parsePlaylistSections(
                 contents = secListRenderer?.optJSONArray("contents"),
                 tracks = tracks,
                 bottomShelves = bottomShelves,
                 creator = creator,
                 creatorId = creatorId,
-                artworkUrl = artworkUrl
+                artworkUrl = artworkUrl,
+                root = root,
+                sortOptionsOut = sortOptions
             )
             val continuationToken = inlineToken ?: ItemParsers.extractContinuationToken(secListRenderer)
 
@@ -226,8 +233,9 @@ object PlaylistParser {
                     val limit = if (tracks.size > 5) 5 else tracks.size
                     for (i in 0 until limit) {
                         val track = tracks[i]
-                        if (track.artist == creator && !track.artistId.isNullOrEmpty()) {
-                            creatorId = track.artistId
+                        val trackArtistId = track.artists?.firstOrNull()?.id
+                        if (track.artist == creator && !trackArtistId.isNullOrEmpty()) {
+                            creatorId = trackArtistId
                             break
                         }
                     }
@@ -253,7 +261,13 @@ object PlaylistParser {
                 radioEndpoint = RadioQueueParser.findCollectionMix(root),
                 creatorAvatarUrl = creatorAvatarUrl,
                 creatorIsUserProfile = creatorIsUserProfile,
-                continuationToken = continuationToken
+                continuationToken = continuationToken,
+                collectionTypeLabel = headerMeta.typeLabel,
+                year = headerMeta.year,
+                itemCountText = headerMeta.itemCountText,
+                totalDurationText = headerMeta.totalDurationText,
+                description = description,
+                sortOptions = sortOptions
             )
         } catch (e: Exception) {
             Logger.e("PlaylistParser: Failed to parse Playlist Details", e)
@@ -270,12 +284,23 @@ object PlaylistParser {
     ): CollectionContinuation {
         val tracks = mutableListOf<ExtractedTrack>()
         val bottomShelves = mutableListOf<BrowseShelf>()
+        val sortOptions = mutableListOf<ExtractedSortOption>()
         try {
+            val root = JSONObject(jsonString)
             val page = ItemParsers.collectionContinuationEnvelope(
                 jsonString, "musicPlaylistShelfContinuation", "musicShelfContinuation"
             )
             val inlineToken = if (page.isSectionList) {
-                parsePlaylistSections(page.contents, tracks, bottomShelves, creator, creatorId, artworkUrl)
+                parsePlaylistSections(
+                    contents = page.contents,
+                    tracks = tracks,
+                    bottomShelves = bottomShelves,
+                    creator = creator,
+                    creatorId = creatorId,
+                    artworkUrl = artworkUrl,
+                    root = root,
+                    sortOptionsOut = sortOptions
+                )
             } else {
                 page.contents?.let { rows ->
                     for (index in 0 until rows.length()) {
@@ -288,7 +313,8 @@ object PlaylistParser {
             return CollectionContinuation(
                 tracks = tracks.toTypedArray(),
                 shelves = bottomShelves.toTypedArray(),
-                continuationToken = inlineToken ?: page.nextToken
+                continuationToken = inlineToken ?: page.nextToken,
+                sortOptions = sortOptions.takeIf { it.isNotEmpty() }
             )
         } catch (e: ParsingException) {
             throw e
@@ -304,7 +330,9 @@ object PlaylistParser {
         bottomShelves: MutableList<BrowseShelf>,
         creator: String,
         creatorId: String?,
-        artworkUrl: String
+        artworkUrl: String,
+        root: JSONObject? = null,
+        sortOptionsOut: MutableList<ExtractedSortOption>? = null
     ): String? {
         if (contents == null) return null
         var inlineContinuation: String? = null
@@ -313,6 +341,10 @@ object PlaylistParser {
             val playlistShelf = section.optJSONObject("musicPlaylistShelfRenderer")
                 ?: section.optJSONObject("musicShelfRenderer")
             val shelfContents = playlistShelf?.optJSONArray("contents")
+
+            if (playlistShelf != null && sortOptionsOut != null && sortOptionsOut.isEmpty()) {
+                sortOptionsOut.addAll(ItemParsers.extractPlaylistSortOptions(playlistShelf, root))
+            }
 
             if (shelfContents != null) {
                 for (k in 0 until shelfContents.length()) {

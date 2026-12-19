@@ -7,11 +7,17 @@ data class ExtractedEntity(val id: String, val name: String, val isUserProfile: 
 
 data class ExtractedTextRun(val text: String, val url: String? = null)
 
+data class ExtractedSortOption(
+    val id: String,
+    val label: String,
+    val isSelected: Boolean = false,
+    val reloadToken: String? = null
+)
+
 data class ExtractedTrack(
     val id: String,
     val title: String,
     val artist: String,
-    val artistId: String? = null,
     val album: String? = null,
     val albumId: String? = null,
     val duration: Double,
@@ -20,7 +26,14 @@ data class ExtractedTrack(
     val artists: Array<ExtractedEntity>? = null,
     val description: String? = null,
     val releaseDate: String? = null,
-    val trackType: String? = null
+    val trackType: String? = null,
+    val occurrenceId: String? = null,
+    val trackNumber: Int? = null,
+    val playCountText: String? = null,
+    val playCountEstimate: Long? = null,
+    val voteSortValue: Long? = null,
+    val publishedAtText: String? = null,
+    val hasSongCredits: Boolean? = null
 )
 
 data class BrowseItem(
@@ -30,7 +43,6 @@ data class BrowseItem(
     val subtitle: String,
     val artworkUrl: String,
     val isExplicit: Boolean = false,
-    val artistId: String? = null,
     val album: String? = null,
     val albumId: String? = null,
     val artists: Array<ExtractedEntity>? = null,
@@ -39,7 +51,8 @@ data class BrowseItem(
     val radioEndpoint: RadioEndpoint? = null,
     val creatorAvatarUrl: String? = null,
     val previewTracks: Array<BrowseItem>? = null,
-    val isAudioTypeConfirmed: Boolean = false
+    val isAudioTypeConfirmed: Boolean = false,
+    val hasSongCredits: Boolean? = null
 )
 
 data class BrowseShelf(
@@ -68,13 +81,16 @@ data class HomeFeed(
 data class AlbumDetails(
     val title: String,
     val artist: String,
-    val artistId: String? = null,
     val year: String,
     val artworkUrl: String,
     val tracks: Array<ExtractedTrack>,
     val artists: Array<ExtractedEntity>? = null,
     val shelves: Array<BrowseShelf>? = null,
-    val radioEndpoint: RadioEndpoint? = null
+    val radioEndpoint: RadioEndpoint? = null,
+    val collectionTypeLabel: String? = null,
+    val itemCountText: String? = null,
+    val totalDurationText: String? = null,
+    val description: String? = null
 )
 
 data class PlaylistDetails(
@@ -88,7 +104,13 @@ data class PlaylistDetails(
     val radioEndpoint: RadioEndpoint? = null,
     val creatorAvatarUrl: String? = null,
     val creatorIsUserProfile: Boolean = false,
-    val continuationToken: String? = null
+    val continuationToken: String? = null,
+    val collectionTypeLabel: String? = null,
+    val year: String? = null,
+    val itemCountText: String? = null,
+    val totalDurationText: String? = null,
+    val description: String? = null,
+    val sortOptions: List<ExtractedSortOption> = emptyList()
 )
 
 data class PodcastShowDetails(
@@ -98,13 +120,20 @@ data class PodcastShowDetails(
     val artworkUrl: String,
     val episodes: Array<ExtractedTrack>,
     val creatorIsUserProfile: Boolean = false,
-    val continuationToken: String? = null
+    val continuationToken: String? = null,
+    val description: String? = null,
+    val sortOptions: List<ExtractedSortOption> = emptyList(),
+    val collectionTypeLabel: String? = null,
+    val year: String? = null,
+    val itemCountText: String? = null,
+    val totalDurationText: String? = null
 )
 
 data class CollectionContinuation(
     val tracks: Array<ExtractedTrack>,
     val shelves: Array<BrowseShelf> = emptyArray(),
-    val continuationToken: String? = null
+    val continuationToken: String? = null,
+    val sortOptions: List<ExtractedSortOption>? = null
 )
 
 data class ArtistProfile(

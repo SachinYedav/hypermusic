@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,13 +31,17 @@ import com.hypermusic.navigation.navigateToArtist
 import com.hypermusic.navigation.navigateToArtistCredit
 import com.hypermusic.navigation.navigateToCollection
 import com.hypermusic.navigation.navigateToRingtoneEditor
+import com.hypermusic.navigation.navigateToSongCredits
 import com.hypermusic.navigation.navigateToUserProfile
-import com.hypermusic.feature.ringtone.rememberCanEditRingtone
 import com.hypermusic.core.designsystem.components.AppFloatingBottomSheet
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
+import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.Track
+import com.hypermusic.core.model.canOpenAlbum
+import com.hypermusic.core.model.canOpenArtist
+import com.hypermusic.core.model.canViewSongCredits
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.core.utils.ShareHelper
@@ -44,7 +49,6 @@ import com.hypermusic.core.utils.ShareType
 import com.hypermusic.feature.shared.state.ActionContext
 import com.hypermusic.feature.shared.state.ActionSheetViewModel
 import com.hypermusic.feature.shared.utils.MediaActionHandler
-import com.hypermusic.core.designsystem.theme.AccentPurple
 import com.hypermusic.core.designsystem.theme.ShapeXs
 import org.koin.compose.koinInject
 
@@ -58,6 +62,22 @@ fun GlobalActionSheetOverlay(
     val context = LocalContext.current
 
     if (currentContext != null) {
+        val rawArtistContext = currentContext as? ActionContext.ArtistContext
+        val resolvedArtistAvatar = rememberResolvedArtistAvatarUrl(
+            artistId = rawArtistContext?.id,
+            fallbackUrl = rawArtistContext?.avatarUrl,
+            preferRemoteArtistAvatar = true
+        )
+        val effectiveContext = if (
+            rawArtistContext != null &&
+            !resolvedArtistAvatar.isNullOrBlank() &&
+            resolvedArtistAvatar != rawArtistContext.avatarUrl
+        ) {
+            rawArtistContext.copy(avatarUrl = resolvedArtistAvatar)
+        } else {
+            currentContext!!
+        }
+
         AppFloatingBottomSheet(
             onDismissRequest = { actionSheetViewModel.closeSheet() }
         ) {
@@ -66,7 +86,7 @@ fun GlobalActionSheetOverlay(
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
             ) {
-                ActionSheetHeader(context = currentContext!!)
+                ActionSheetHeader(context = effectiveContext)
 
                 HorizontalDivider(
                     modifier = Modifier
@@ -76,7 +96,7 @@ fun GlobalActionSheetOverlay(
                 )
 
                 LazyColumn {
-                    when (val ctx = currentContext) {
+                    when (val ctx = effectiveContext) {
                         is ActionContext.TrackContext,
                         is ActionContext.HistoryTrackContext,
                         is ActionContext.DownloadTrackContext,
@@ -130,6 +150,7 @@ fun GlobalActionSheetOverlay(
                             }
 
                             val isDownloadContext = ctx is ActionContext.DownloadTrackContext
+                            val isFromSpeedDial = (ctx as? ActionContext.TrackContext)?.isFromSpeedDial == true
                             when {
                                 track.isDeviceOrigin() -> {
                                     renderDeviceLocalTrackActions(
@@ -144,6 +165,7 @@ fun GlobalActionSheetOverlay(
                                         showId = track.albumId,
                                         showTitle = track.album,
                                         showDownload = !isDownloadContext,
+                                        isFromSpeedDial = isFromSpeedDial,
                                         viewModel = actionSheetViewModel,
                                         navController = navController,
                                         context = context
@@ -153,6 +175,7 @@ fun GlobalActionSheetOverlay(
                                     renderTrackActions(
                                         track = track,
                                         showDownload = !isDownloadContext,
+                                        isFromSpeedDial = isFromSpeedDial,
                                         viewModel = actionSheetViewModel,
                                         navController = navController,
                                         context = context
@@ -184,6 +207,7 @@ fun GlobalActionSheetOverlay(
                                 showId = ctx.showId ?: ctx.track.albumId,
                                 showTitle = ctx.showTitle ?: ctx.track.album,
                                 showDownload = true,
+                                isFromSpeedDial = ctx.isFromSpeedDial,
                                 viewModel = actionSheetViewModel,
                                 navController = navController,
                                 context = context
@@ -193,13 +217,17 @@ fun GlobalActionSheetOverlay(
                             renderContainerActions(
                                 id = ctx.id,
                                 title = ctx.title,
+                                artistOrSubtitle = ctx.artist,
+                                artworkUrl = ctx.artworkUrl,
                                 isAlbum = true,
                                 isLocal = ctx.isLocal,
                                 radioEndpoint = ctx.radioEndpoint,
                                 loadedTracks = ctx.loadedTracks,
                                 isDetailsScreen = ctx.isDetailsScreen,
-                                creatorId = ctx.creatorId,
-                                creatorIsUserProfile = ctx.creatorIsUserProfile,
+                                isFromSpeedDial = ctx.isFromSpeedDial,
+                                creatorId = null,
+                                creatorIsUserProfile = false,
+                                artists = ctx.artists,
                                 viewModel = actionSheetViewModel,
                                 navController = navController,
                                 context = context
@@ -209,11 +237,14 @@ fun GlobalActionSheetOverlay(
                             renderContainerActions(
                                 id = ctx.id,
                                 title = ctx.title,
+                                artistOrSubtitle = "Playlist",
+                                artworkUrl = ctx.artworkUrl,
                                 isAlbum = false,
                                 isLocal = ctx.isLocal,
                                 radioEndpoint = ctx.radioEndpoint,
                                 loadedTracks = ctx.loadedTracks,
                                 isDetailsScreen = ctx.isDetailsScreen,
+                                isFromSpeedDial = ctx.isFromSpeedDial,
                                 creatorId = ctx.creatorId,
                                 creatorIsUserProfile = ctx.creatorIsUserProfile,
                                 viewModel = actionSheetViewModel,
@@ -229,6 +260,7 @@ fun GlobalActionSheetOverlay(
                                 artworkUrl = ctx.artworkUrl,
                                 loadedTracks = ctx.loadedTracks,
                                 isDetailsScreen = ctx.isDetailsScreen,
+                                isFromSpeedDial = ctx.isFromSpeedDial,
                                 creatorId = ctx.creatorId,
                                 creatorIsUserProfile = ctx.creatorIsUserProfile,
                                 viewModel = actionSheetViewModel,
@@ -243,12 +275,12 @@ fun GlobalActionSheetOverlay(
                                 avatarUrl = ctx.avatarUrl,
                                 radioEndpoint = ctx.radioEndpoint,
                                 isUserProfile = ctx.isUserProfile,
+                                isFromSpeedDial = ctx.isFromSpeedDial,
                                 viewModel = actionSheetViewModel,
                                 navController = navController,
                                 context = context
                             )
                         }
-                        null -> {}
                     }
                 }
             }
@@ -266,9 +298,36 @@ fun GlobalActionSheetOverlay(
 }
 
 
+private fun LazyListScope.renderSpeedDialActions(
+    track: Track,
+    isFromSpeedDial: Boolean,
+    viewModel: ActionSheetViewModel
+) {
+    if (track.id.isBlank() || track.isDeviceOrigin()) return
+    item(key = "speed_dial_actions_${track.id}") {
+        val isPinned by viewModel.isPinnedToSpeedDialFlow(track.id).collectAsState(initial = false)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            ActionRow(
+                icon = if (isPinned) AppIcons.PinOff else AppIcons.Pin,
+                label = if (isPinned) "Unpin from Speed dial" else "Pin to Speed dial",
+                iconColor = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                onClick = { viewModel.toggleSpeedDialPin(track, isPinned) }
+            )
+            if (isFromSpeedDial && !isPinned) {
+                ActionRow(
+                    icon = AppIcons.EyeOff,
+                    label = "Remove from Speed dial",
+                    onClick = { viewModel.dismissFromSpeedDial(track) }
+                )
+            }
+        }
+    }
+}
+
 private fun LazyListScope.renderTrackActions(
     track: Track,
     showDownload: Boolean,
+    isFromSpeedDial: Boolean,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
@@ -294,7 +353,7 @@ private fun LazyListScope.renderTrackActions(
         ActionRow(
             icon = if (isLiked) AppIcons.HeartFilled else AppIcons.Heart,
             label = if (isLiked) "Liked" else "Like",
-            iconColor = if (isLiked) AccentPurple else MaterialTheme.colorScheme.onSurface,
+            iconColor = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             onClick = { viewModel.toggleLike(track, isLiked) }
         )
     }
@@ -303,25 +362,30 @@ private fun LazyListScope.renderTrackActions(
             ActionRow(icon = AppIcons.ArrowDownToLine, label = "Download", onClick = { viewModel.downloadTrack(track) })
         }
     }
-    item {
-        ActionRow(
-            icon = AppIcons.Disc3,
-            label = "Go to Album",
-            onClick = {
-                viewModel.closeSheet()
-                if (!track.albumId.isNullOrEmpty()) {
-                    navController.navigateToCollection("album", track.albumId, track.album, track.artist, track.artwork)
+    renderSpeedDialActions(track = track, isFromSpeedDial = isFromSpeedDial, viewModel = viewModel)
+    if (track.canOpenAlbum()) {
+        item {
+            ActionRow(
+                icon = AppIcons.Disc3,
+                label = "Go to Album",
+                onClick = {
+                    viewModel.closeSheet()
+                    val albumId = track.albumId?.trim()
+                    if (!albumId.isNullOrEmpty()) {
+                        navController.navigateToCollection("album", albumId, track.album, track.artist, track.artwork)
+                    }
                 }
-            }
-        )
+            )
+        }
     }
-    val artists = track.artists.normalizedArtistCredits()
-    if (artists.isNotEmpty()) {
+    if (track.canOpenArtist()) {
+        val artists = track.artists.normalizedArtistCredits()
         item {
             val artist = artists.singleOrNull()
+            val isUserProfile = artist?.isUserProfile == true
             ActionRow(
-                icon = AppIcons.User,
-                label = if (artist?.isUserProfile == true) "Go to Profile" else "Go to Artist",
+                icon = if (isUserProfile) AppIcons.User else AppIcons.ArtistNote,
+                label = if (isUserProfile) "Go to Profile" else "Go to Artist",
                 onClick = {
                     if (artist == null) {
                         viewModel.openArtistSelector(artists)
@@ -329,6 +393,18 @@ private fun LazyListScope.renderTrackActions(
                         viewModel.closeSheet()
                         navController.navigateToArtistCredit(artist.id, artist.isUserProfile)
                     }
+                }
+            )
+        }
+    }
+    if (track.canViewSongCredits() && NetworkUtils.isValidatedConnection(context)) {
+        item {
+            ActionRow(
+                icon = AppIcons.Users,
+                label = "View song credits",
+                onClick = {
+                    viewModel.closeSheet()
+                    navController.navigateToSongCredits(track)
                 }
             )
         }
@@ -370,7 +446,7 @@ private fun LazyListScope.renderDeviceLocalTrackActions(
             ActionRow(
                 icon = AppIcons.HeartFilled,
                 label = "Remove from Liked Songs",
-                iconColor = AccentPurple,
+                iconColor = MaterialTheme.colorScheme.primary,
                 onClick = { viewModel.toggleLike(track, isLiked) }
             )
         }
@@ -382,6 +458,7 @@ private fun LazyListScope.renderPodcastEpisodeActions(
     showId: String?,
     showTitle: String?,
     showDownload: Boolean,
+    isFromSpeedDial: Boolean,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
@@ -400,7 +477,7 @@ private fun LazyListScope.renderPodcastEpisodeActions(
         ActionRow(
             icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
             label = if (isSaved) "Remove from Saved Episodes" else "Save Episode for Later",
-            iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+            iconColor = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             onClick = { viewModel.toggleSaveEpisode(track, isSaved, showId, showTitle) }
         )
     }
@@ -418,6 +495,11 @@ private fun LazyListScope.renderPodcastEpisodeActions(
             ActionRow(icon = AppIcons.ArrowDownToLine, label = "Download Episode", onClick = { viewModel.downloadTrack(track) })
         }
     }
+    renderSpeedDialActions(
+        track = track.copy(albumId = targetShowId, album = showTitle ?: track.album),
+        isFromSpeedDial = isFromSpeedDial,
+        viewModel = viewModel
+    )
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share Episode", onClick = {
             ShareHelper.shareContent(context, ShareType.PODCAST_EPISODE, track.id, track.title)
@@ -429,13 +511,17 @@ private fun LazyListScope.renderPodcastEpisodeActions(
 private fun LazyListScope.renderContainerActions(
     id: String,
     title: String,
+    artistOrSubtitle: String,
+    artworkUrl: String?,
     isAlbum: Boolean,
     isLocal: Boolean,
     radioEndpoint: RadioEndpoint?,
     loadedTracks: List<Track>?,
     isDetailsScreen: Boolean,
+    isFromSpeedDial: Boolean,
     creatorId: String?,
     creatorIsUserProfile: Boolean,
+    artists: List<ArtistInfo>? = null,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
@@ -479,9 +565,27 @@ private fun LazyListScope.renderContainerActions(
             })
         }
     }
-    if (!creatorId.isNullOrBlank()) {
+    val containerArtists = if (isAlbum) artists.normalizedArtistCredits() else emptyList()
+    if (isAlbum && containerArtists.isNotEmpty()) {
         item {
-            val creatorLabel = if (creatorIsUserProfile) "Go to Profile" else "Go to Artist"
+            val single = containerArtists.singleOrNull()
+            val isUserProfile = single?.isUserProfile == true
+            ActionRow(
+                icon = if (isUserProfile) AppIcons.User else AppIcons.ArtistNote,
+                label = if (isUserProfile) "Go to Profile" else "Go to Artist",
+                onClick = {
+                    if (single == null) {
+                        viewModel.openArtistSelector(containerArtists)
+                    } else {
+                        viewModel.closeSheet()
+                        navController.navigateToArtistCredit(single.id, single.isUserProfile)
+                    }
+                }
+            )
+        }
+    } else if (!isAlbum && !creatorId.isNullOrBlank()) {
+        item {
+            val creatorLabel = if (creatorIsUserProfile) "Go to Profile" else "Go to Creator"
             ActionRow(icon = AppIcons.User, label = creatorLabel, onClick = {
                 viewModel.closeSheet()
                 navController.navigateToArtistCredit(creatorId, creatorIsUserProfile)
@@ -498,7 +602,7 @@ private fun LazyListScope.renderContainerActions(
             ActionRow(
                 icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
                 label = if (isSaved) "Remove from Library" else "Save $typeName",
-                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                iconColor = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 onClick = {
                     if (isAlbum) viewModel.toggleSaveAlbum(id, isSaved)
                     else viewModel.toggleSavePlaylist(id, isSaved)
@@ -511,6 +615,18 @@ private fun LazyListScope.renderContainerActions(
             })
         }
     }
+    renderSpeedDialActions(
+        track = Track(
+            id = id,
+            title = title,
+            artist = artistOrSubtitle,
+            artwork = artworkUrl,
+            trackType = if (isAlbum) "album" else "playlist",
+            radioEndpoint = radioEndpoint
+        ),
+        isFromSpeedDial = isFromSpeedDial,
+        viewModel = viewModel
+    )
     if (!isLocal) {
         item {
             ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
@@ -528,8 +644,10 @@ private fun LazyListScope.renderPodcastShowActions(
     artworkUrl: String?,
     loadedTracks: List<Track>?,
     isDetailsScreen: Boolean,
+    isFromSpeedDial: Boolean,
     creatorId: String?,
     creatorIsUserProfile: Boolean,
+    artists: List<ArtistInfo>? = null,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
@@ -573,13 +691,24 @@ private fun LazyListScope.renderPodcastShowActions(
             ActionRow(
                 icon = if (isSaved) AppIcons.BookmarkFilled else AppIcons.Bookmark,
                 label = if (isSaved) "Remove from Library" else "Save Podcast",
-                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                iconColor = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 onClick = {
                     viewModel.toggleSavePodcastShow(id, isSaved, title, author, artworkUrl)
                 }
             )
         }
     }
+    renderSpeedDialActions(
+        track = Track(
+            id = id,
+            title = title,
+            artist = author,
+            artwork = artworkUrl,
+            trackType = "podcast"
+        ),
+        isFromSpeedDial = isFromSpeedDial,
+        viewModel = viewModel
+    )
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
             ShareHelper.shareContent(context, ShareType.PODCAST, id, title)
@@ -594,6 +723,7 @@ private fun LazyListScope.renderArtistActions(
     avatarUrl: String?,
     radioEndpoint: RadioEndpoint?,
     isUserProfile: Boolean,
+    isFromSpeedDial: Boolean,
     viewModel: ActionSheetViewModel,
     navController: NavController,
     context: Context
@@ -622,12 +752,24 @@ private fun LazyListScope.renderArtistActions(
             ActionRow(
                 icon = if (isSaved) AppIcons.UserCheck else AppIcons.UserPlus,
                 label = if (isSaved) "Unfollow" else "Follow",
-                iconColor = if (isSaved) AccentPurple else MaterialTheme.colorScheme.onSurface,
+                iconColor = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 onClick = {
                     viewModel.toggleFollowArtist(id, name, avatarUrl, isSaved)
                 }
             )
         }
+        renderSpeedDialActions(
+            track = Track(
+                id = id,
+                title = name,
+                artist = "Artist",
+                artwork = avatarUrl,
+                trackType = "artist",
+                radioEndpoint = radioEndpoint
+            ),
+            isFromSpeedDial = isFromSpeedDial,
+            viewModel = viewModel
+        )
     }
     item {
         ActionRow(icon = AppIcons.Share2, label = "Share", onClick = {
@@ -805,7 +947,8 @@ fun ActionRow(
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = FontWeight.Medium,
                 color = textColor
-            )
+            ),
+            modifier = Modifier.weight(1f)
         )
     }
 }

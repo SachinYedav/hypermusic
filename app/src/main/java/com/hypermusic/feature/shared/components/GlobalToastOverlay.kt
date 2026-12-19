@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.hypermusic.core.designsystem.icon.AlertCircle
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.CheckCircle2
-import com.hypermusic.core.designsystem.icon.Heart
+import com.hypermusic.core.designsystem.icon.HeartFilled
 import com.hypermusic.core.designsystem.icon.Info
 import com.hypermusic.core.designsystem.icon.X
 import com.hypermusic.core.player.PlayerRepository
@@ -53,7 +52,6 @@ import com.hypermusic.feature.shared.state.GlobalToastViewModel
 import com.hypermusic.feature.shared.state.ToastLayoutMode
 import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.navigation.BottomNavContentHeight
-import com.hypermusic.core.designsystem.theme.AccentPurple
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeXs
 import org.koin.compose.koinInject
@@ -98,20 +96,15 @@ fun GlobalToastOverlay(
         ) {
             val containerColor = MaterialTheme.colorScheme.inverseSurface
             val contentColor = MaterialTheme.colorScheme.inverseOnSurface
-            val actionColor = if (toastState.type == ToastType.LIKED) AccentPurple else contentColor
 
             val icon = when (toastState.type) {
                 ToastType.INFO -> AppIcons.Info
                 ToastType.SUCCESS -> AppIcons.CheckCircle2
                 ToastType.ERROR -> AppIcons.AlertCircle
-                ToastType.LIKED -> AppIcons.Heart
+                ToastType.LIKED -> AppIcons.HeartFilled
             }
 
-            val iconTint = when (toastState.type) {
-                ToastType.ERROR -> MaterialTheme.colorScheme.error
-                ToastType.LIKED -> AccentPurple
-                else -> contentColor
-            }
+            val iconTint = if (toastState.type == ToastType.ERROR) MaterialTheme.colorScheme.error else contentColor
 
             Box(
                 modifier = Modifier
@@ -239,29 +232,12 @@ fun GlobalToastOverlay(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (toastState.type == ToastType.LIKED) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(ShapeXs)
-                                    .background(AccentPurple),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
 
                         Spacer(modifier = Modifier.width(12.dp))
 
@@ -282,7 +258,7 @@ fun GlobalToastOverlay(
                                 text = toastState.action!!.label,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = actionColor
+                                    color = contentColor
                                 ),
                                 modifier = Modifier
                                     .clip(ShapeXs)

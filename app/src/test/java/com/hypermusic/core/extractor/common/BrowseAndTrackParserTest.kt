@@ -3,8 +3,10 @@ package com.hypermusic.core.extractor.common
 import com.hypermusic.core.extractor.models.BrowseItem
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.ExtractedEntity
+import com.hypermusic.core.extractor.parsers.ArtistParser
 import com.hypermusic.core.extractor.parsers.RadioQueueParser
 import com.hypermusic.core.extractor.toUiTrack
+import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.feature.shared.state.ActionContext
 import com.hypermusic.feature.shared.utils.MediaActionHandler
 import org.json.JSONArray
@@ -84,7 +86,10 @@ class BrowseAndTrackParserTest {
         val card = requireNotNull(ItemParsers.parseBrowseItem(item))
         assertEquals("playlist", card.type)
         assertEquals("https://example.com/avatar.jpg", card.creatorAvatarUrl)
-        assertEquals("UCcreatorCorner", card.artistId)
+        assertEquals(
+            listOf(ExtractedEntity("UCcreatorCorner", "Creator Name", isUserProfile = true)),
+            card.artists?.toList()
+        )
     }
 
     @Test
@@ -555,6 +560,544 @@ class BrowseAndTrackParserTest {
         assertNull(requireNotNull(RadioQueueParser.parsePanelTrack(
             JSONObject().put("playlistPanelVideoRenderer", JSONObject().put("videoId", "radio-id"))
         )).trackType)
+    }
+
+    @Test
+    fun radioPanelExtractsMultiArtistUnlinkedCreditsCleanlyWithoutMetadataLeak() {
+        val item = JSONObject("""
+            {
+              "playlistPanelVideoRenderer": {
+                "videoId": "mix_track_1",
+                "title": {"simpleText": "Collab Anthem"},
+                "lengthText": {"simpleText": "4:05"},
+                "longBylineText": {
+                  "runs": [
+                    {"text": "Lead Artist", "navigationEndpoint": {"browseEndpoint": {"browseId": "UClead1"}}},
+                    {"text": ", "},
+                    {"text": "Unlinked Guest"},
+                    {"text": " feat. "},
+                    {"text": "Featured Artist", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCfeat2"}}},
+                    {"text": " • "},
+                    {"text": "Album Title", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb123"}}},
+                    {"text": " • "},
+                    {"text": "2024"},
+                    {"text": " • "},
+                    {"text": "1.2M views"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent())
+
+        val parsed = requireNotNull(RadioQueueParser.parsePanelTrack(item, "seed"))
+        assertEquals("Collab Anthem", parsed.title)
+        assertEquals("Lead Artist, Unlinked Guest feat. Featured Artist", parsed.artist)
+        assertEquals("Album Title", parsed.album)
+        assertEquals("MPREb123", parsed.albumId)
+        assertEquals(245.0, parsed.duration, 0.01)
+        assertEquals(
+            listOf(
+                ExtractedEntity("UClead1", "Lead Artist"),
+                ExtractedEntity("UCfeat2", "Featured Artist")
+            ),
+            parsed.artists?.toList()
+        )
+    }
+
+    @Test
+    fun radioPanelFallsBackToShortBylineAndIgnoresLeadingMediaLabelAndLikes() {
+        val leadingLabelItem = JSONObject("""
+            {
+              "playlistPanelVideoRenderer": {
+                "videoId": "ugc_1",
+                "title": {"runs": [{"text": "Live "}, {"text": "Session"}]},
+                "longBylineText": {
+                  "runs": [
+                    {"text": "Video"},
+                    {"text": " • "},
+                    {"text": "Channel Creator"},
+                    {"text": " • "},
+                    {"text": "34K likes"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent())
+
+        val parsedUgc = requireNotNull(RadioQueueParser.parsePanelTrack(leadingLabelItem, "seed"))
+        assertEquals("Live Session", parsedUgc.title)
+        assertEquals("Channel Creator", parsedUgc.artist)
+        assertEquals(0.0, parsedUgc.duration, 0.01)
+
+        val shortBylineItem = JSONObject("""
+            {
+              "playlistPanelVideoRenderer": {
+                "videoId": "short_1",
+                "title": {"runs": [{"text": "Mix Track"}]},
+                "lengthText": {"runs": [{"text": "1:02:03"}]},
+                "longBylineText": {"runs": [{"text": "2.1M views"}]},
+                "shortBylineText": {"runs": [{"text": "Short Byline Artist"}]}
+              }
+            }
+        """.trimIndent())
+
+        val parsedShort = requireNotNull(RadioQueueParser.parsePanelTrack(shortBylineItem, "seed"))
+        assertEquals("Short Byline Artist", parsedShort.artist)
+        assertEquals(3723.0, parsedShort.duration, 0.01)
+
+        val bylineDurationFallbackItem = JSONObject("""
+            {
+              "playlistPanelVideoRenderer": {
+                "videoId": "byline_dur_1",
+                "title": {"runs": [{"text": "Fallback Duration"}]},
+                "longBylineText": {
+                  "runs": [
+                    {"text": "Artist Name", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCart"}}},
+                    {"text": " • "},
+                    {"text": "Album Name", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_1"}}},
+                    {"text": " • "},
+                    {"text": "3:45"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent())
+
+        val parsedFallbackDuration = requireNotNull(RadioQueueParser.parsePanelTrack(bylineDurationFallbackItem, "seed"))
+        assertEquals("Artist Name", parsedFallbackDuration.artist)
+        assertEquals("Album Name", parsedFallbackDuration.album)
+        assertEquals(225.0, parsedFallbackDuration.duration, 0.01)
+    }
+
+    @Test
+    fun browseShelvesStripPlayViewAlbumAndDurationAddonsFromTracksOnly() {
+        val sections = JSONArray("""
+            [{
+              "musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Quick picks"}]}}},
+                "contents": [
+                  {
+                    "musicResponsiveListItemRenderer": {
+                      "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {"musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchEndpoint": {"videoId": "song_qp", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}}}}}},
+                      "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song One"}]}}},
+                        {
+                          "musicResponsiveListItemFlexColumnRenderer": {
+                            "text": {
+                              "runs": [
+                                {"text": "Artist A", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartA"}}},
+                                {"text": " & "},
+                                {"text": "Artist B", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartB"}}},
+                                {"text": " • "},
+                                {"text": "55M plays"},
+                                {"text": " • "},
+                                {"text": "Album Title", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREbAlb1"}}}
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicTwoRowItemRenderer": {
+                      "title": {"runs": [{"text": "Music Video"}]},
+                      "subtitle": {"runs": [{"text": "Video"}, {"text": " • "}, {"text": "Creator X"}, {"text": " • "}, {"text": "1.2M views"}, {"text": " • "}, {"text": "2025"}]},
+                      "aspectRatio": "MUSIC_TWO_ROW_ITEM_THUMBNAIL_ASPECT_RATIO_RECTANGLE_16_BY_9",
+                      "navigationEndpoint": {"watchEndpoint": {"videoId": "vid_1", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}}}}
+                    }
+                  },
+                  {
+                    "musicTwoRowItemRenderer": {
+                      "title": {"runs": [{"text": "Fresh Album"}]},
+                      "subtitle": {"runs": [{"text": "Album • Artist A • 2025"}]},
+                      "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREbAlb2"}}
+                    }
+                  }
+                ]
+              }
+            }]
+        """.trimIndent())
+
+        val shelves = mutableListOf<BrowseShelf>()
+        ItemParsers.extractShelves(sections, shelves)
+        assertEquals(1, shelves.size)
+
+        val quickPick = shelves[0].items[0]
+        assertEquals("song", quickPick.type)
+        assertEquals("Artist A & Artist B", quickPick.subtitle)
+        assertEquals("Album Title", quickPick.album)
+        assertEquals("MPREbAlb1", quickPick.albumId)
+
+        val videoCard = shelves[0].items[1]
+        assertEquals("video", videoCard.type)
+        assertEquals("Creator X", videoCard.subtitle)
+
+        val albumCard = shelves[0].items[2]
+        assertEquals("album", albumCard.type)
+        assertEquals("Album • Artist A • 2025", albumCard.subtitle)
+    }
+
+    @Test
+    fun singleArtistMenuFallbackResolvesAcrossSearchBrowseTrackMultiRowAndRadio() {
+        val goToArtistMenu = """
+            {
+              "menuRenderer": {
+                "items": [{
+                  "menuNavigationItemRenderer": {
+                    "text": {"runs": [{"text": "Go to artist"}]},
+                    "navigationEndpoint": {
+                      "browseEndpoint": {
+                        "browseId": "UCsoloMenuArtist",
+                        "browseEndpointContextSupportedConfigs": {
+                          "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                        }
+                      }
+                    }
+                  }
+                }]
+              }
+            }
+        """.trimIndent()
+        val menuArtist = requireNotNull(JsonUtils.extractArtistFromMenu(JSONObject(goToArtistMenu)))
+        assertEquals("UCsoloMenuArtist", menuArtist.id)
+        assertEquals("", menuArtist.name)
+        assertFalse(menuArtist.isUserProfile)
+        assertTrue(JsonUtils.isNavigableArtistProfileId("UCsoloMenuArtist"))
+        assertTrue(JsonUtils.isNavigableArtistProfileId("HCchannel123"))
+        assertFalse(JsonUtils.isNavigableArtistProfileId("VLPLplaylist"))
+        assertFalse(JsonUtils.isNavigableArtistProfileId("MPREbAlbum"))
+
+        val searchItem = JSONObject("""
+            {
+              "musicResponsiveListItemRenderer": {
+                "overlay": {
+                  "musicItemThumbnailOverlayRenderer": {
+                    "content": {
+                      "musicPlayButtonRenderer": {
+                        "playNavigationEndpoint": {
+                          "watchEndpoint": {
+                            "videoId": "search_solo",
+                            "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "flexColumns": [
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Solo Song"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Solo Performer"}]}}}
+                ],
+                "menu": $goToArtistMenu
+              }
+            }
+        """.trimIndent())
+        val parsedSearch = requireNotNull(ItemParsers.parseSearchItem(searchItem))
+        assertEquals(listOf(ExtractedEntity("UCsoloMenuArtist", "Solo Performer")), parsedSearch.artists?.toList())
+        assertEquals(
+            listOf(ArtistInfo("UCsoloMenuArtist", "Solo Performer")),
+            parsedSearch.toUiTrack(explicitAllowed = true).artists
+        )
+
+        val browseItem = JSONObject("""
+            {
+              "musicResponsiveListItemRenderer": {
+                "navigationEndpoint": {
+                  "watchEndpoint": {
+                    "videoId": "browse_solo",
+                    "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}
+                  }
+                },
+                "flexColumns": [
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Chart Hit"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Chart Artist"}]}}}
+                ],
+                "menu": $goToArtistMenu
+              }
+            }
+        """.trimIndent())
+        val parsedBrowse = requireNotNull(ItemParsers.parseBrowseItem(browseItem))
+        assertEquals(listOf(ExtractedEntity("UCsoloMenuArtist", "Chart Artist")), parsedBrowse.artists?.toList())
+
+        val userProfileMenu = """
+            {
+              "menuRenderer": {
+                "items": [{
+                  "menuNavigationItemRenderer": {
+                    "text": {"runs": [{"text": "Go to artist"}]},
+                    "navigationEndpoint": {
+                      "browseEndpoint": {
+                        "browseId": "UCuserHost99",
+                        "browseEndpointContextSupportedConfigs": {
+                          "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}
+                        }
+                      }
+                    }
+                  }
+                }]
+              }
+            }
+        """.trimIndent()
+        val albumRowWithoutArtistRun = JSONObject("""
+            {
+              "musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": "alb_trk_1"},
+                "flexColumns": [
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Alone Again"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "3:12"}]}}}
+                ],
+                "menu": $userProfileMenu
+              }
+            }
+        """.trimIndent())
+        val parsedTrack = requireNotNull(
+            ItemParsers.parseTrackItem(
+                albumRowWithoutArtistRun,
+                parentArtist = "Host Creator",
+                parentArtistId = "UCalbumFallback"
+            )
+        )
+        assertEquals(
+            listOf(ExtractedEntity("UCuserHost99", "Host Creator", isUserProfile = true)),
+            parsedTrack.artists?.toList()
+        )
+
+        val radioPanel = JSONObject("""
+            {
+              "playlistPanelVideoRenderer": {
+                "videoId": "radio_solo",
+                "title": {"runs": [{"text": "Radio Solo Track"}]},
+                "shortBylineText": {"runs": [{"text": "Radio Artist"}]},
+                "menu": $goToArtistMenu
+              }
+            }
+        """.trimIndent())
+        val parsedRadio = requireNotNull(RadioQueueParser.parsePanelTrack(radioPanel, "seed"))
+        assertEquals(
+            listOf(ExtractedEntity("UCsoloMenuArtist", "Radio Artist")),
+            parsedRadio.artists?.toList()
+        )
+
+        val multiRowSections = JSONArray("""
+            [{
+              "musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Trending Songs"}]}}},
+                "contents": [{
+                  "musicMultiRowListItemRenderer": {
+                    "title": {"runs": [{"text": "MultiRow Track"}]},
+                    "subtitle": {"runs": [{"text": "Song • Row Artist • 12M plays"}]},
+                    "onTap": {
+                      "watchEndpoint": {
+                        "videoId": "mrow_1",
+                        "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}
+                      }
+                    },
+                    "menu": $goToArtistMenu
+                  }
+                }]
+              }
+            }]
+        """.trimIndent())
+        val shelves = mutableListOf<BrowseShelf>()
+        ItemParsers.extractShelves(multiRowSections, shelves)
+        val multiRowItem = shelves.single().items.single()
+        assertEquals(
+            listOf(ExtractedEntity("UCsoloMenuArtist", "Row Artist")),
+            multiRowItem.artists?.toList()
+        )
+        assertEquals(
+            listOf(ArtistInfo("UCsoloMenuArtist", "Row Artist")),
+            multiRowItem.toUiTrack(explicitAllowed = true).artists
+        )
+    }
+
+    @Test
+    fun artistAvatarParserPrefersSquareForegroundAndMicroformatOverBanner() {
+        val withForeground = """
+            {
+              "header": {
+                "musicVisualHeaderRenderer": {
+                  "foregroundThumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": {"thumbnails": [{"url": "https://example.com/square-avatar.jpg", "width": 544, "height": 544}]}
+                    }
+                  },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": {"thumbnails": [{"url": "https://example.com/banner.jpg", "width": 1920, "height": 800}]}
+                    }
+                  }
+                }
+              },
+              "microformat": {
+                "microformatDataRenderer": {
+                  "thumbnail": {"thumbnails": [{"url": "https://example.com/micro-544.jpg", "width": 544, "height": 544}]}
+                }
+              }
+            }
+        """.trimIndent()
+        assertEquals("https://example.com/square-avatar.jpg", ArtistParser.parseArtistAvatar(withForeground))
+
+        val withMicroformatOnly = """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": {"thumbnails": [{"url": "https://example.com/wide-banner.jpg", "width": 1920, "height": 800}]}
+                    }
+                  }
+                }
+              },
+              "microformat": {
+                "microformatDataRenderer": {
+                  "thumbnail": {"thumbnails": [{"url": "https://example.com/micro-square.jpg", "width": 544, "height": 544}]}
+                }
+              }
+            }
+        """.trimIndent()
+        assertEquals("https://example.com/micro-square.jpg", ArtistParser.parseArtistAvatar(withMicroformatOnly))
+        assertNull(ArtistParser.parseArtistAvatar("{}"))
+        assertNull(ArtistParser.parseArtistAvatar("not-json"))
+    }
+
+    @Test
+    fun extractsMenuCreditsAndMultiRowAndTwoRowAlbumFallbacksSafely() {
+        assertNull(JsonUtils.extractHasSongCreditsFromMenu(null))
+        assertNull(JsonUtils.extractHasSongCreditsFromMenu(JSONObject("""{"menuRenderer":{"items":[]}}""")))
+
+        val songMenu = """
+            {
+              "menuRenderer": {
+                "items": [
+                  {
+                    "menuNavigationItemRenderer": {
+                      "text": {"runs": [{"text": "Go to album"}]},
+                      "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREbMenuAlbum1"}}
+                    }
+                  },
+                  {
+                    "menuNavigationItemRenderer": {
+                      "text": {"runs": [{"text": "View song credits"}]},
+                      "navigationEndpoint": {"browseEndpoint": {"browseId": "MPTC_vid_1"}}
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val videoMenuWithoutCredits = """
+            {
+              "menuRenderer": {
+                "items": [
+                  {
+                    "menuNavigationItemRenderer": {
+                      "text": {"runs": [{"text": "Go to artist"}]},
+                      "navigationEndpoint": {"browseEndpoint": {"browseId": "UCvideoArtist"}}
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        assertEquals(true, JsonUtils.extractHasSongCreditsFromMenu(JSONObject(songMenu)))
+        assertEquals(false, JsonUtils.extractHasSongCreditsFromMenu(JSONObject(videoMenuWithoutCredits)))
+
+        val twoRowSong = JSONObject("""
+            {
+              "musicTwoRowItemRenderer": {
+                "navigationEndpoint": {"watchEndpoint": {"videoId": "two_song", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}},
+                "title": {"runs": [{"text": "TwoRow Song"}]},
+                "subtitle": {"runs": [{"text": "Artist Name"}]},
+                "menu": $songMenu
+              }
+            }
+        """.trimIndent())
+        val parsedTwoRowSong = requireNotNull(ItemParsers.parseBrowseItem(twoRowSong))
+        assertEquals("MPREbMenuAlbum1", parsedTwoRowSong.albumId)
+        assertEquals(true, parsedTwoRowSong.hasSongCredits)
+
+        val twoRowVideo = JSONObject("""
+            {
+              "musicTwoRowItemRenderer": {
+                "navigationEndpoint": {"watchEndpoint": {"videoId": "two_vid", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}}}},
+                "aspectRatio": "MUSIC_TWO_ROW_ITEM_THUMBNAIL_ASPECT_RATIO_RECTANGLE_16_BY_9",
+                "title": {"runs": [{"text": "Live Video"}]},
+                "subtitle": {"runs": [{"text": "Artist Name"}]},
+                "menu": $videoMenuWithoutCredits
+              }
+            }
+        """.trimIndent())
+        val parsedTwoRowVideo = requireNotNull(ItemParsers.parseBrowseItem(twoRowVideo))
+        assertEquals("video", parsedTwoRowVideo.type)
+        assertEquals(false, parsedTwoRowVideo.hasSongCredits)
+
+        val multiRowSections = JSONArray("""
+            [{
+              "musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Mixed Shelf"}]}}},
+                "contents": [
+                  {
+                    "musicMultiRowListItemRenderer": {
+                      "title": {"runs": [{"text": "MultiRow Song"}]},
+                      "subtitle": {
+                        "runs": [
+                          {"text": "Song • Row Artist • "},
+                          {
+                            "text": "Run Album",
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "MPREbRunAlbum9",
+                                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "onTap": {"watchEndpoint": {"videoId": "mrow_song", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}},
+                      "menu": $songMenu
+                    }
+                  },
+                  {
+                    "musicMultiRowListItemRenderer": {
+                      "title": {"runs": [{"text": "MultiRow Menu Song"}]},
+                      "subtitle": {"runs": [{"text": "Song • Row Artist"}]},
+                      "onTap": {"watchEndpoint": {"videoId": "mrow_menu_song", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}},
+                      "menu": $songMenu
+                    }
+                  },
+                  {
+                    "musicMultiRowListItemRenderer": {
+                      "title": {"runs": [{"text": "Podcast Episode"}]},
+                      "subtitle": {"runs": [{"text": "Episode • Podcast Host"}]},
+                      "playbackProgress": {"musicPlaybackProgressRenderer": {"playbackProgressPercentage": 0.2}},
+                      "onTap": {"watchEndpoint": {"videoId": "mrow_ep", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"}}}},
+                      "menu": $songMenu
+                    }
+                  }
+                ]
+              }
+            }]
+        """.trimIndent())
+        val shelves = mutableListOf<BrowseShelf>()
+        ItemParsers.extractShelves(multiRowSections, shelves)
+        val parsedItems = shelves.single().items
+        val songTrack = parsedItems[0].toUiTrack(explicitAllowed = true)
+        assertEquals("MPREbRunAlbum9", songTrack.albumId)
+        assertEquals("Run Album", songTrack.album)
+        assertEquals(true, songTrack.hasSongCredits)
+
+        val menuAlbumSong = parsedItems[1].toUiTrack(explicitAllowed = true)
+        assertEquals("MPREbMenuAlbum1", menuAlbumSong.albumId)
+        assertEquals(true, menuAlbumSong.hasSongCredits)
+
+        val episodeTrack = parsedItems[2].toUiTrack(explicitAllowed = true)
+        assertEquals("podcast_episode", episodeTrack.trackType)
+        assertNull(episodeTrack.albumId)
+        assertNull(episodeTrack.album)
+        assertEquals(false, episodeTrack.hasSongCredits)
     }
 
     private fun trackColumns(): JSONArray = JSONArray("""[

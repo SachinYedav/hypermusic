@@ -1,5 +1,6 @@
 package com.hypermusic.core.data.mapper
 
+import com.hypermusic.core.data.local.entity.AlbumEntity
 import com.hypermusic.core.data.local.entity.SavedEpisodeWithTrack
 import com.hypermusic.core.data.local.entity.TrackEntity
 import com.hypermusic.core.model.Track
@@ -39,46 +40,61 @@ internal fun preserveKnownArtistProfiles(current: String?, incoming: String): St
     }
 }
 
-fun Track.toEntity(): TrackEntity {
-    val json = if (this.artists != null && this.artists.isNotEmpty()) {
-        val array = JSONArray()
-        this.artists.forEach { 
-            val obj = JSONObject()
-            obj.put("id", it.id)
-            obj.put("name", it.name)
-            if (it.isUserProfile) obj.put("isUserProfile", true)
-            array.put(obj)
+internal fun encodeArtistsJson(artists: List<ArtistInfo>?): String? {
+    if (artists.isNullOrEmpty()) return null
+    val array = JSONArray()
+    artists.forEach { artist ->
+        val obj = JSONObject()
+        obj.put("id", artist.id)
+        obj.put("name", artist.name)
+        if (artist.isUserProfile) obj.put("isUserProfile", true)
+        array.put(obj)
+    }
+    return array.toString()
+}
+
+internal fun decodeArtistsJson(json: String?): List<ArtistInfo>? {
+    if (json.isNullOrEmpty()) return null
+    return try {
+        val array = JSONArray(json)
+        buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                add(ArtistInfo(obj.getString("id"), obj.getString("name"), obj.optBoolean("isUserProfile", false)))
+            }
         }
-        array.toString()
-    } else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun Track.toEntity(): TrackEntity {
+    val json = encodeArtistsJson(this.artists)
 
     return TrackEntity(
         id = this.id,
         title = this.title,
         artist = this.artist,
-        artistId = this.artists?.firstOrNull()?.id,
         album = this.album,
         albumId = this.albumId,
         artworkUrl = this.artwork?.takeIf { it.isNotBlank() },
         duration = this.duration?.toInt(),
         artistsJson = json,
         trackType = this.trackType ?: "song",
-        isExplicit = this.isExplicitContent
+        isExplicit = this.isExplicitContent,
+        hasSongCredits = this.hasSongCredits
     )
 }
 
+internal fun AlbumEntity.toDomainArtists(): List<ArtistInfo>? =
+    decodeArtistsJson(this.artistsJson)?.takeIf { it.isNotEmpty() }
+        ?: this.artistId?.takeIf { it.isNotBlank() }?.let { listOf(ArtistInfo(it, this.artistName)) }
+
 fun TrackEntity.toDomain(): Track {
-    val artistsList = if (!this.artistsJson.isNullOrEmpty()) {
-        try {
-            val array = JSONArray(this.artistsJson)
-            val list = mutableListOf<ArtistInfo>()
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(ArtistInfo(obj.getString("id"), obj.getString("name"), obj.optBoolean("isUserProfile", false)))
-            }
-            list
-        } catch (e: Exception) { null }
-    } else null
+    val artistsList = decodeArtistsJson(this.artistsJson)?.takeIf { it.isNotEmpty() }
+        ?: this.artistId?.takeIf { it.isNotBlank() }?.let {
+            listOf(ArtistInfo(id = it, name = this.artist))
+        }
 
     return Track(
         id = this.id,
@@ -90,7 +106,8 @@ fun TrackEntity.toDomain(): Track {
         isExplicitContent = this.isExplicit,
         artists = artistsList,
         album = this.album,
-        albumId = this.albumId
+        albumId = this.albumId,
+        hasSongCredits = this.hasSongCredits
     )
 }
 
@@ -107,6 +124,7 @@ internal fun SavedEpisodeWithTrack.toDomain(): Track {
         artists = canonical?.artists,
         album = episode.showTitle ?: canonical?.album,
         albumId = episode.showId ?: canonical?.albumId,
+        hasSongCredits = false,
         description = episode.description,
         releaseDate = episode.releaseDate
     )

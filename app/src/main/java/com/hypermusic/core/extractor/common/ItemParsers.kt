@@ -4,6 +4,7 @@ import com.hypermusic.core.extractor.errors.ParsingException
 import com.hypermusic.core.extractor.models.BrowseItem
 import com.hypermusic.core.extractor.models.BrowseShelf
 import com.hypermusic.core.extractor.models.ExtractedEntity
+import com.hypermusic.core.extractor.models.ExtractedSortOption
 import com.hypermusic.core.extractor.models.ExtractedTrack
 import com.hypermusic.core.extractor.parsers.RadioQueueParser
 import com.hypermusic.core.utils.Logger
@@ -12,13 +13,113 @@ import org.json.JSONObject
 
 /** Shared parsers for media items and shelves. */
 object ItemParsers {
-    private val durationPattern = Regex("^(?:\\d+:)?\\d+:\\d{2}$")
 
-    private fun parseDurationSeconds(text: String): Double? {
-        if (!durationPattern.matches(text)) return null
-        return text.split(":").fold(0.0) { total, part ->
-            total * 60 + (part.toDoubleOrNull() ?: return null)
+    private val trackJoinerRegex = Regex("""^(?:&|,|/|×|feat\.?|ft\.?)$""", RegexOption.IGNORE_CASE)
+    private val bulletSplitRegex = Regex("""[•·]""")
+    private val extraCountAddonRegex = Regex("""(?i)^\s*[\d.,]+\s*[KMB]?\s*(?:streams?|likes?|comments?|listeners?|subscribers?)\s*$""")
+    private val relativeTimeAddonRegex = Regex("""(?i)^\s*(?:\d+\s+(?:sec|second|min|minute|hr|hour|day|wk|week|mo|month|yr|year)s?\s+ago|\d+[smhdwy]\s+ago)\s*$""")
+    private val textDurationAddonRegex = Regex("""(?i)^\s*\d+(?:\.\d+)?\s*(?:hr|hrs|hour|hours|min|mins|minute|minutes|sec|secs|second|seconds)(?:\s+\d+\s*(?:min|mins|sec|secs))?\s*$""")
+
+    private val artistCarryingTypes = setOf("song", "video", "album", "podcast_episode")
+
+    private fun resolveFallbackArtistEntity(
+        menuArtist: ExtractedEntity?,
+        rawName: String,
+        fallbackId: String? = null
+    ): ExtractedEntity? {
+        val cleanName = rawName.trim().takeUnless {
+            it.isEmpty() || it.equals("Unknown Artist", ignoreCase = true)
+        }.orEmpty()
+        if (menuArtist != null) return menuArtist.copy(name = cleanName)
+        val cleanFallback = fallbackId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return ExtractedEntity(id = cleanFallback, name = cleanName)
+    }
+
+    private fun isTrackSubtitleAddOn(segment: String): Boolean {
+        val trimmed = segment.trim()
+        return trimmed.isEmpty() ||
+            JsonUtils.isMediaKindLabel(trimmed) ||
+            JsonUtils.isPlayOrViewCountText(trimmed) ||
+            JsonUtils.isPlaylistYearText(trimmed) ||
+            JsonUtils.parseDurationSeconds(trimmed) != null ||
+            extraCountAddonRegex.matches(trimmed) ||
+            relativeTimeAddonRegex.matches(trimmed) ||
+            textDurationAddonRegex.matches(trimmed)
+    }
+
+    /** Keeps only artist credits when rendering tracks inside browse shelves. */
+    internal fun cleanBrowseTrackSubtitle(runs: JSONArray?, fallbackText: String = ""): String {
+        val builder = StringBuilder()
+        var pendingJoiner: String? = null
+        var pendingBullet = false
+
+        fun appendSegment(segment: String, exactText: String = segment) {
+            if (builder.isNotEmpty()) {
+                when {
+                    pendingJoiner != null -> builder.append(pendingJoiner)
+                    pendingBullet -> builder.append(", ")
+                }
+            }
+            builder.append(exactText)
+            pendingJoiner = null
+            pendingBullet = false
         }
+
+        if (runs != null && runs.length() > 0) {
+            for (i in 0 until runs.length()) {
+                val runObj = runs.optJSONObject(i) ?: continue
+                val runText = runObj.optString("text")
+                val trimmed = runText.trim()
+
+                val browseEndpoint = runObj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                val browseId = browseEndpoint?.optString("browseId")
+                if (!browseId.isNullOrEmpty()) {
+                    if (JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId)) {
+                        appendSegment(trimmed, runText)
+                    }
+                    continue
+                }
+
+                when {
+                    trimmed == "•" || trimmed == "·" -> {
+                        if (builder.isNotEmpty()) {
+                            pendingBullet = true
+                            pendingJoiner = null
+                        }
+                    }
+                    trackJoinerRegex.matches(trimmed) -> {
+                        if (builder.isNotEmpty() && !pendingBullet) {
+                            pendingJoiner = runText
+                        }
+                    }
+                    runText.contains('•') || runText.contains('·') -> {
+                        runText.split(bulletSplitRegex).forEachIndexed { idx, rawPart ->
+                            if (idx > 0 && builder.isNotEmpty()) {
+                                pendingBullet = true
+                                pendingJoiner = null
+                            }
+                            val part = rawPart.trim()
+                            if (part.isNotEmpty() && !pendingBullet && !isTrackSubtitleAddOn(part)) {
+                                appendSegment(part)
+                            }
+                        }
+                    }
+                    !pendingBullet && trimmed.isNotEmpty() && !isTrackSubtitleAddOn(trimmed) -> {
+                        appendSegment(trimmed, runText)
+                    }
+                }
+            }
+        } else if (fallbackText.isNotBlank()) {
+            fallbackText.split(bulletSplitRegex).forEachIndexed { idx, rawPart ->
+                if (idx > 0 && builder.isNotEmpty()) pendingBullet = true
+                val part = rawPart.trim()
+                if (part.isNotEmpty() && !pendingBullet && !isTrackSubtitleAddOn(part)) {
+                    appendSegment(part)
+                }
+            }
+        }
+
+        return builder.toString().trim()
     }
 
     internal fun extractMusicVideoType(watchEndpoint: JSONObject?): String? =
@@ -166,7 +267,6 @@ object ItemParsers {
                 ?.optJSONArray("runs")
 
             val subtitleBuilder = StringBuilder()
-            var extractedArtistId: String? = null
             var extractedAlbumId: String? = null
             var extractedAlbumName: String? = null
             val extractedArtists = mutableListOf<ExtractedEntity>()
@@ -181,16 +281,34 @@ object ItemParsers {
                         ?.optJSONObject("browseEndpoint")
                     val browseId = browseEndpoint?.optString("browseId")
                     if (!browseId.isNullOrEmpty()) {
-                        if (browseId.startsWith("UC")) {
-                            if (extractedArtistId == null) extractedArtistId = browseId
+                        if (JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId)) {
                             extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
-                        } else if (browseId.startsWith("MPREb")) {
+                        } else if (JsonUtils.isAlbumEndpoint(browseEndpoint, browseId)) {
                             if (extractedAlbumId == null) {
                                 extractedAlbumId = browseId
                                 extractedAlbumName = runText
                             }
                         }
                     }
+                }
+            }
+            if (extractedAlbumId == null && flexColumns.length() > 2) {
+                for (c in 2 until flexColumns.length()) {
+                    val colRuns = flexColumns.optJSONObject(c)
+                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                        ?.optJSONObject("text")
+                        ?.optJSONArray("runs") ?: continue
+                    for (j in 0 until colRuns.length()) {
+                        val runObj = colRuns.optJSONObject(j) ?: continue
+                        val ep = runObj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                        val bId = ep.optString("browseId")
+                        if (JsonUtils.isAlbumEndpoint(ep, bId)) {
+                            extractedAlbumId = bId
+                            extractedAlbumName = runObj.optString("text")
+                            break
+                        }
+                    }
+                    if (extractedAlbumId != null) break
                 }
             }
             var subtitle = subtitleBuilder.toString()
@@ -235,6 +353,18 @@ object ItemParsers {
             val id = resolved.first
             val type = resolved.second
 
+            if (extractedArtists.isEmpty() && type in artistCarryingTypes) {
+                val menuArtist = JsonUtils.extractArtistFromMenu(renderer.optJSONObject("menu"))
+                val cleanName = if (type == "song" || type == "video") {
+                    cleanBrowseTrackSubtitle(subtitleRuns, subtitle).ifBlank { subtitle }
+                } else {
+                    subtitle
+                }
+                resolveFallbackArtistEntity(menuArtist, cleanName)?.let {
+                    extractedArtists.add(it)
+                }
+            }
+
             val thumbnails = renderer.optJSONObject("thumbnail")
                 ?.optJSONObject("musicThumbnailRenderer")
                 ?.optJSONObject("thumbnail")
@@ -249,8 +379,14 @@ object ItemParsers {
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(renderer),
                 isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                hasSongCredits = if (type == "song" || type == "video") {
+                    JsonUtils.extractHasSongCreditsFromMenu(renderer.optJSONObject("menu"))
+                } else if (type == "podcast_episode") {
+                    false
+                } else {
+                    null
+                },
                 radioEndpoint = collectionMix(renderer, type),
-                artistId = extractedArtistId,
                 album = extractedAlbumName,
                 albumId = extractedAlbumId,
                 artists = extractedArtists.toTypedArray()
@@ -270,7 +406,6 @@ object ItemParsers {
             val subtitleObj = cardShelf.optJSONObject("subtitle")?.optJSONArray("runs")
             val subtitleBuilder = StringBuilder()
             val firstRunText = extractUnlinkedSubtitleLabel(subtitleObj)
-            var extractedArtistId: String? = null
             val extractedArtists = mutableListOf<ExtractedEntity>()
 
             if (subtitleObj != null) {
@@ -282,7 +417,6 @@ object ItemParsers {
                     val browseEndpoint = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
                     val bId = browseEndpoint?.optString("browseId")
                     if (!bId.isNullOrEmpty() && (bId.startsWith("UC") || bId.startsWith("HC"))) {
-                        if (extractedArtistId == null) extractedArtistId = bId
                         extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, text))
                     }
                 }
@@ -358,8 +492,14 @@ object ItemParsers {
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(cardShelf),
                 isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                hasSongCredits = if (type == "song" || type == "video") {
+                    JsonUtils.extractHasSongCreditsFromMenu(cardShelf.optJSONObject("menu"))
+                } else if (type == "podcast_episode") {
+                    false
+                } else {
+                    null
+                },
                 radioEndpoint = collectionMix(cardShelf, type),
-                artistId = extractedArtistId,
                 album = null,
                 albumId = null,
                 artists = extractedArtists.toTypedArray(),
@@ -387,8 +527,8 @@ object ItemParsers {
             var type = "album"
             var itemTitle = ""
             var subtitle = ""
+            var rawSubtitleRuns: JSONArray? = null
             var artworkUrl = ""
-            var extractedArtistId: String? = null
             var extractedAlbumId: String? = null
             var extractedAlbumName: String? = null
             val extractedArtists = mutableListOf<ExtractedEntity>()
@@ -422,6 +562,7 @@ object ItemParsers {
                     ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                     ?.optJSONObject("text")
                     ?.optJSONArray("runs")
+                rawSubtitleRuns = subtitleRuns
                 val subtitleBuilder = StringBuilder()
                 if (subtitleRuns != null) {
                     for (k in 0 until subtitleRuns.length()) {
@@ -431,14 +572,32 @@ object ItemParsers {
                         val browseEndpoint = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
                         val browseId = browseEndpoint?.optString("browseId")
                         if (!browseId.isNullOrEmpty()) {
-                            if (browseId.startsWith("UC")) {
-                                if (extractedArtistId == null) extractedArtistId = browseId
+                            if (JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId)) {
                                 extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
-                            } else if (extractedAlbumId == null && browseId.startsWith("MPREb")) {
+                            } else if (extractedAlbumId == null && JsonUtils.isAlbumEndpoint(browseEndpoint, browseId)) {
                                 extractedAlbumId = browseId
                                 extractedAlbumName = runText
                             }
                         }
+                    }
+                }
+                if (extractedAlbumId == null && flexColumns.length() > 2) {
+                    for (c in 2 until flexColumns.length()) {
+                        val colRuns = flexColumns.optJSONObject(c)
+                            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                            ?.optJSONObject("text")
+                            ?.optJSONArray("runs") ?: continue
+                        for (k in 0 until colRuns.length()) {
+                            val runObj = colRuns.optJSONObject(k) ?: continue
+                            val ep = runObj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                            val bId = ep.optString("browseId")
+                            if (JsonUtils.isAlbumEndpoint(ep, bId)) {
+                                extractedAlbumId = bId
+                                extractedAlbumName = runObj.optString("text")
+                                break
+                            }
+                        }
+                        if (extractedAlbumId != null) break
                     }
                 }
                 subtitle = subtitleBuilder.toString()
@@ -511,6 +670,7 @@ object ItemParsers {
                 itemTitle = item.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
 
                 val subtitleRuns = item.optJSONObject("subtitle")?.optJSONArray("runs")
+                rawSubtitleRuns = subtitleRuns
                 val subtitleBuilder = StringBuilder()
                 if (subtitleRuns != null) {
                     for (k in 0 until subtitleRuns.length()) {
@@ -520,10 +680,9 @@ object ItemParsers {
                         val browseEndpoint = runObj?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
                         val bId = browseEndpoint?.optString("browseId")
                         if (!bId.isNullOrEmpty()) {
-                            if (bId.startsWith("UC")) {
-                                if (extractedArtistId == null) extractedArtistId = bId
+                            if (JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, bId)) {
                                 extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, runText))
-                            } else if (extractedAlbumId == null && bId.startsWith("MPREb")) {
+                            } else if (extractedAlbumId == null && JsonUtils.isAlbumEndpoint(browseEndpoint, bId)) {
                                 extractedAlbumId = bId
                                 extractedAlbumName = runText
                             }
@@ -557,6 +716,17 @@ object ItemParsers {
 
             if (id.isEmpty()) return null
 
+            if (type == "song" || type == "video") {
+                subtitle = cleanBrowseTrackSubtitle(rawSubtitleRuns, subtitle)
+                if (extractedAlbumId == null && !isResponsive) {
+                    val menuAlbum = JsonUtils.extractAlbumFromMenu(item.optJSONObject("menu"))
+                    if (menuAlbum != null) {
+                        extractedAlbumId = menuAlbum.second
+                        if (menuAlbum.first != null) extractedAlbumName = menuAlbum.first
+                    }
+                }
+            }
+
             val cornerThumbnail = item.optJSONObject("thumbnailCornerOverlay")
                 ?.optJSONObject("musicThumbnailRenderer")
             val creatorAvatarUrl = cornerThumbnail
@@ -564,13 +734,22 @@ object ItemParsers {
                 ?.optJSONArray("thumbnails")
                 ?.let { JsonUtils.extractArtworkFromThumbnails(it) }
                 ?.takeIf { it.isNotEmpty() }
-            if (extractedArtistId == null) {
-                val cornerBrowseId = cornerThumbnail
-                    ?.optJSONObject("onTap")
-                    ?.optJSONObject("browseEndpoint")
-                    ?.optString("browseId")
-                if (!cornerBrowseId.isNullOrEmpty() && cornerBrowseId.startsWith("UC")) {
-                    extractedArtistId = cornerBrowseId
+            val cornerEndpoint = cornerThumbnail
+                ?.optJSONObject("onTap")
+                ?.optJSONObject("browseEndpoint")
+            val cornerBrowseId = cornerEndpoint?.optString("browseId")
+            if (
+                extractedArtists.isEmpty() &&
+                type == "playlist" &&
+                !cornerBrowseId.isNullOrEmpty() &&
+                JsonUtils.isNavigableArtistProfileId(cornerBrowseId)
+            ) {
+                extractedArtists.add(JsonUtils.toArtistEntity(cornerEndpoint, cornerBrowseId, subtitle))
+            }
+            if (extractedArtists.isEmpty() && type in artistCarryingTypes) {
+                val menuArtist = JsonUtils.extractArtistFromMenu(item.optJSONObject("menu"))
+                resolveFallbackArtistEntity(menuArtist, subtitle)?.let {
+                    extractedArtists.add(it)
                 }
             }
 
@@ -582,8 +761,14 @@ object ItemParsers {
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(item),
                 isAudioTypeConfirmed = type == "song" && classifyMusicVideoType(musicVideoType) == "song",
+                hasSongCredits = if (type == "song" || type == "video") {
+                    JsonUtils.extractHasSongCreditsFromMenu(item.optJSONObject("menu"))
+                } else if (type == "podcast_episode") {
+                    false
+                } else {
+                    null
+                },
                 radioEndpoint = collectionMix(item, type),
-                artistId = extractedArtistId,
                 album = extractedAlbumName,
                 albumId = extractedAlbumId,
                 artists = extractedArtists.toTypedArray(),
@@ -618,12 +803,15 @@ object ItemParsers {
             val flexColumns = renderer.optJSONArray("flexColumns") ?: return null
             if (flexColumns.length() < 2) return null
 
-            val titleCol = flexColumns.optJSONObject(0)
+            val titleRuns = flexColumns.optJSONObject(0)
                 ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                 ?.optJSONObject("text")
                 ?.optJSONArray("runs")
-                ?.optJSONObject(0)
-            val playlistVideoId = renderer.optJSONObject("playlistItemData")?.watchVideoId()
+            val titleCol = titleRuns?.optJSONObject(0)
+            val playlistData = renderer.optJSONObject("playlistItemData")
+            val playlistVideoId = playlistData?.watchVideoId()
+            val occurrenceId = playlistData?.optString("playlistSetVideoId")?.takeIf { it.isNotBlank() }
+            val voteSortValue = playlistData?.optLong("voteSortValue", -1L)?.takeIf { it > 0L }
             val watchEndpointObj = pickWatchEndpoint(
                 renderer.overlayWatchEndpoint(),
                 renderer.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint"),
@@ -632,7 +820,21 @@ object ItemParsers {
             )
             val videoId = playlistVideoId ?: watchEndpointObj?.watchVideoId() ?: return null
             val trackTypeHint = extractTrackTypeHint(watchEndpointObj)
-            val title = titleCol?.optString("text") ?: "Unknown Title"
+            val title = JsonUtils.runsToText(titleRuns).ifBlank { "Unknown Title" }
+            val trackNumber = renderer.optJSONObject("index")
+                ?.optJSONArray("runs")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                ?.trim()
+                ?.toIntOrNull()
+                ?: renderer.optJSONObject("customIndexColumn")
+                    ?.optJSONObject("musicCustomIndexColumnRenderer")
+                    ?.optJSONObject("text")
+                    ?.optJSONArray("runs")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.trim()
+                    ?.toIntOrNull()
 
             var duration = 0.0
             val fixedColumns = renderer.optJSONArray("fixedColumns")
@@ -643,65 +845,62 @@ object ItemParsers {
                     ?.optJSONArray("runs")
                 if (runs != null && runs.length() > 0) {
                     val runText = runs.optJSONObject(0)?.optString("text") ?: ""
-                    parseDurationSeconds(runText)?.let { duration = it }
+                    JsonUtils.parseDurationSeconds(runText)?.let { duration = it }
                 }
             }
 
-            // Read artist metadata; a matching subtitle duration overrides fixedColumns.
-            val artistColRuns = flexColumns.optJSONObject(1)
-                ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
-                ?.optJSONObject("text")
-                ?.optJSONArray("runs")
-
+            // Classify runs semantically across flexColumns using pageType/endpoints and content patterns.
             val artistBuilder = StringBuilder()
-            var artistId: String? = null
             var albumId: String? = null
             var albumName: String? = null
+            var playCountText: String? = null
+            var playCountEstimate: Long? = null
             val extractedArtists = mutableListOf<ExtractedEntity>()
 
-            if (artistColRuns != null) {
-                for (j in 0 until artistColRuns.length()) {
-                    val runObj = artistColRuns.optJSONObject(j) ?: continue
+            for (colIndex in 1 until flexColumns.length()) {
+                val colRuns = flexColumns.optJSONObject(colIndex)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")
+                    ?.optJSONArray("runs") ?: continue
+
+                for (j in 0 until colRuns.length()) {
+                    val runObj = colRuns.optJSONObject(j) ?: continue
                     val runText = runObj.optString("text")
+                    val trimmed = runText.trim()
 
                     val browseEndpoint = runObj.optJSONObject("navigationEndpoint")
                         ?.optJSONObject("browseEndpoint")
                     val browseId = browseEndpoint?.optString("browseId")
                     if (!browseId.isNullOrEmpty()) {
-                        if (browseId.startsWith("UC")) {
-                            if (artistId == null) artistId = browseId
+                        if (JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId)) {
                             extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, runText))
-                        } else if (albumId == null && browseId.startsWith("MPREb")) {
-                            albumId = browseId
-                            albumName = runText
+                            if (colIndex == 1) artistBuilder.append(runText)
+                            continue
+                        } else if (JsonUtils.isAlbumEndpoint(browseEndpoint, browseId)) {
+                            if (albumId == null) {
+                                albumId = browseId
+                                albumName = runText
+                            }
+                            continue
                         }
                     }
 
-                    val runDuration = parseDurationSeconds(runText)
-                    if (runText == " • " || runText == " & ") {
-                        artistBuilder.append(runText)
-                    } else if (runDuration != null) {
+                    val runDuration = JsonUtils.parseDurationSeconds(trimmed)
+                    if (runDuration != null) {
                         duration = runDuration
-                    } else if (runText != "Song" && runText != "Video") {
-                        artistBuilder.append(runText)
+                        continue
                     }
-                }
-            }
 
-            if (albumId == null && flexColumns.length() > 2) {
-                val albumColRuns = flexColumns.optJSONObject(2)
-                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
-                    ?.optJSONObject("text")
-                    ?.optJSONArray("runs")
-                if (albumColRuns != null) {
-                    for (j in 0 until albumColRuns.length()) {
-                        val runObj = albumColRuns.optJSONObject(j) ?: continue
-                        val bId = runObj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")
-                        if (!bId.isNullOrEmpty() && bId.startsWith("MPREb")) {
-                            albumId = bId
-                            albumName = runObj.optString("text")
-                            break
+                    if (JsonUtils.isPlayOrViewCountText(trimmed)) {
+                        if (playCountText == null) {
+                            playCountText = trimmed
+                            playCountEstimate = JsonUtils.parseCompactCount(trimmed)
                         }
+                        continue
+                    }
+
+                    if (colIndex == 1 && !JsonUtils.isMediaKindLabel(trimmed)) {
+                        artistBuilder.append(runText)
                     }
                 }
             }
@@ -715,18 +914,28 @@ object ItemParsers {
                 }
             }
 
+            val menuArtist = if (extractedArtists.isEmpty()) {
+                JsonUtils.extractArtistFromMenu(renderer.optJSONObject("menu"))
+            } else null
+
             // Fallback to parentAlbum / parentAlbumId
             if (albumId == null) {
                 albumId = parentAlbumId
                 albumName = parentAlbum
             }
 
-            var artist = artistBuilder.toString().replace(Regex("^( • )|( • )$"), "").trim()
+            var artist = artistBuilder.toString()
+                .replace(Regex("^(?:\\s*[•,&]\\s*)+|(?:\\s*[•,&]\\s*)+$"), "")
+                .replace(Regex("\\s*•\\s*(?:•\\s*)+"), " • ")
+                .trim()
             if (artist.isEmpty() || artist == "Unknown Artist") {
                 artist = parentArtist ?: "Unknown Artist"
             }
-            if (artist.startsWith("• ")) artist = artist.substring(2).trim()
-            if (artistId == null) artistId = parentArtistId
+            if (extractedArtists.isEmpty()) {
+                resolveFallbackArtistEntity(menuArtist, artist, parentArtistId)?.let {
+                    extractedArtists.add(it)
+                }
+            }
 
             var artworkUrl = parentArtworkUrl ?: ""
             val thumbnails = renderer.optJSONObject("thumbnail")
@@ -741,19 +950,187 @@ object ItemParsers {
                 id = videoId,
                 title = title,
                 artist = artist,
-                artistId = artistId,
                 album = albumName,
                 albumId = albumId,
                 duration = duration,
                 artworkUrl = artworkUrl,
                 isExplicit = JsonUtils.isExplicit(renderer),
                 artists = extractedArtists.toTypedArray(),
-                trackType = trackTypeHint
+                trackType = trackTypeHint,
+                hasSongCredits = if (trackTypeHint == "podcast_episode") {
+                    false
+                } else {
+                    JsonUtils.extractHasSongCreditsFromMenu(renderer.optJSONObject("menu"))
+                },
+                occurrenceId = occurrenceId,
+                trackNumber = trackNumber,
+                playCountText = playCountText,
+                playCountEstimate = playCountEstimate,
+                voteSortValue = voteSortValue
             )
         } catch (e: Exception) {
             Logger.w("ItemParsers: Failed to parse track item", e)
             null
         }
+    }
+
+    internal data class HeaderSubtitleMetadata(
+        val typeLabel: String? = null,
+        val year: String? = null,
+        val itemCountText: String? = null,
+        val totalDurationText: String? = null
+    )
+
+    internal fun parseHeaderSubtitleMetadata(
+        subtitleRuns: JSONArray?,
+        secondSubtitleRuns: JSONArray?
+    ): HeaderSubtitleMetadata {
+        var typeLabel: String? = null
+        var year: String? = null
+        var itemCountText: String? = null
+        var totalDurationText: String? = null
+
+        fun inspectRuns(runs: JSONArray?, allowTypeOrYear: Boolean) {
+            if (runs == null) return
+            for (i in 0 until runs.length()) {
+                val run = runs.optJSONObject(i) ?: continue
+                if (run.has("navigationEndpoint")) continue
+                val text = run.optString("text").trim()
+                if (text.isEmpty() || text == "•" || text == "·") continue
+                when {
+                    allowTypeOrYear && JsonUtils.isPlaylistYearText(text) -> year = text
+                    allowTypeOrYear && typeLabel == null && JsonUtils.isMediaKindLabel(text) -> typeLabel = text
+                    Regex("""(?i)^\d[\d,]*\s+(?:songs?|tracks?|episodes?|videos?)$""").matches(text) -> itemCountText = text
+                    Regex("""(?i)(?:\bhour|\bmin|\bhr|\bsec)""").containsMatchIn(text) -> totalDurationText = text
+                }
+            }
+        }
+
+        inspectRuns(subtitleRuns, allowTypeOrYear = true)
+        inspectRuns(secondSubtitleRuns, allowTypeOrYear = false)
+        return HeaderSubtitleMetadata(typeLabel, year, itemCountText, totalDurationText)
+    }
+
+    internal fun extractHeaderDescription(header: JSONObject?): String? {
+        val runs = header?.optJSONObject("description")
+            ?.optJSONObject("musicDescriptionShelfRenderer")
+            ?.optJSONObject("description")
+            ?.optJSONArray("runs")
+            ?: header?.optJSONObject("description")?.optJSONArray("runs")
+            ?: return null
+        return JsonUtils.runsToText(runs).trim().takeIf { it.isNotEmpty() }
+    }
+
+    internal fun extractPlaylistSortOptions(
+        playlistShelf: JSONObject?,
+        root: JSONObject?
+    ): List<ExtractedSortOption> {
+        val headerAlign = playlistShelf?.optJSONObject("header")?.optJSONObject("musicSideAlignedItemRenderer")
+            ?: return emptyList()
+        val subMenuItems = sequenceOf("startItems", "endItems")
+            .mapNotNull { headerAlign.optJSONArray(it) }
+            .flatMap { arr -> (0 until arr.length()).asSequence().mapNotNull { arr.optJSONObject(it) } }
+            .firstNotNullOfOrNull { it.optJSONObject("sortFilterSubMenuRenderer")?.optJSONArray("subMenuItems") }
+            ?: return emptyList()
+
+        val commandMap = mutableMapOf<String, String>()
+        val mutations = root?.optJSONObject("frameworkUpdates")
+            ?.optJSONObject("entityBatchUpdate")
+            ?.optJSONArray("mutations")
+        if (mutations != null) {
+            for (i in 0 until mutations.length()) {
+                val m = mutations.optJSONObject(i) ?: continue
+                val key = m.optString("entityKey")
+                val token = m.optJSONObject("payload")
+                    ?.optJSONObject("commandEntity")
+                    ?.optJSONObject("command")
+                    ?.optJSONObject("browseSectionListReloadEndpoint")
+                    ?.optJSONObject("continuation")
+                    ?.optJSONObject("reloadContinuationData")
+                    ?.optString("continuation")
+                if (key.isNotEmpty() && !token.isNullOrEmpty()) {
+                    commandMap[key] = token
+                }
+            }
+        }
+
+        val options = mutableListOf<ExtractedSortOption>()
+        for (i in 0 until subMenuItems.length()) {
+            val item = subMenuItems.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            if (title.isEmpty()) continue
+            val navEp = item.optJSONObject("navigationEndpoint") ?: item.optJSONObject("serviceEndpoint")
+            val directToken = navEp?.optJSONObject("browseSectionListReloadEndpoint")
+                ?.optJSONObject("continuation")
+                ?.optJSONObject("reloadContinuationData")
+                ?.optString("continuation")
+                ?.takeIf { it.isNotEmpty() }
+            val entityKey = navEp?.optJSONObject("executeEntityCommand")?.optString("commandEntityKey")
+            val resolvedToken = directToken ?: entityKey?.let { commandMap[it] }
+            val canonicalId = when (title.lowercase()) {
+                "default ordering", "default" -> "DEFAULT"
+                "top voted" -> "TOP_VOTED"
+                "newest first", "recently added" -> "NEWEST"
+                "oldest first" -> "OLDEST"
+                "title" -> "TITLE"
+                "artist" -> "ARTIST"
+                "album" -> "ALBUM"
+                else -> title.uppercase().replace(" ", "_")
+            }
+            options.add(
+                ExtractedSortOption(
+                    id = canonicalId,
+                    label = title,
+                    isSelected = item.optBoolean("selected", false),
+                    reloadToken = resolvedToken
+                )
+            )
+        }
+        return options
+    }
+
+    internal fun extractPodcastSortOptions(sectionList: JSONObject?): List<ExtractedSortOption> {
+        val chips = sectionList?.optJSONObject("header")
+            ?.optJSONObject("chipCloudRenderer")
+            ?.optJSONArray("chips")
+            ?: return emptyList()
+
+        for (i in 0 until chips.length()) {
+            val chip = chips.optJSONObject(i)?.optJSONObject("chipCloudChipRenderer") ?: continue
+            val menuItems = chip.optJSONObject("navigationEndpoint")
+                ?.optJSONObject("openPopupAction")
+                ?.optJSONObject("popup")
+                ?.optJSONObject("menuPopupRenderer")
+                ?.optJSONArray("items")
+                ?: continue
+
+            val selectedLabel = JsonUtils.getTextFromContainer(chip, "text").trim()
+            val options = mutableListOf<ExtractedSortOption>()
+            for (k in 0 until menuItems.length()) {
+                val navItem = menuItems.optJSONObject(k)?.optJSONObject("menuNavigationItemRenderer") ?: continue
+                val title = JsonUtils.getTextFromContainer(navItem, "text").trim()
+                if (title.isEmpty()) continue
+                val token = navItem.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("browseSectionListReloadEndpoint")
+                    ?.optJSONObject("continuation")
+                    ?.optJSONObject("reloadContinuationData")
+                    ?.optString("continuation")
+                    ?.takeIf { it.isNotEmpty() }
+                val iconSelected = navItem.optJSONObject("icon")?.optString("iconType") == "CHECK"
+                val isSelected = iconSelected || (selectedLabel.isNotEmpty() && selectedLabel.equals(title, ignoreCase = true))
+                val canonicalId = title.uppercase().replace(" ", "_")
+                options.add(
+                    ExtractedSortOption(
+                        id = canonicalId,
+                        label = title,
+                        isSelected = isSelected,
+                        reloadToken = token
+                    )
+                )
+            }
+            if (options.isNotEmpty()) return options
+        }
+        return emptyList()
     }
 
     internal data class CollectionContinuationEnvelope(
@@ -926,7 +1303,6 @@ object ItemParsers {
                                     title = buttonText,
                                     subtitle = "Explore",
                                     artworkUrl = "",
-                                    artistId = null,
                                     album = null,
                                     albumId = null,
                                     artists = emptyArray()
@@ -940,14 +1316,16 @@ object ItemParsers {
                     if (multiRow != null) {
                         val titleRun = multiRow.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
                         val titleObj = titleRun?.optString("text") ?: "Unknown Title"
-                        val secondTitleText = multiRow.optJSONObject("secondTitle")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
+                        val secondTitleRuns = multiRow.optJSONObject("secondTitle")?.optJSONArray("runs")
+                        val secondTitleText = JsonUtils.runsToText(secondTitleRuns)
+                        val subtitleRuns = multiRow.optJSONObject("subtitle")?.optJSONArray("runs")
                         val rawSub = secondTitleText.ifEmpty {
-                            JsonUtils.runsToText(multiRow.optJSONObject("subtitle")?.optJSONArray("runs"))
+                            JsonUtils.runsToText(subtitleRuns)
                         }
                         val hasEpisodePrefix = rawSub.startsWith("Episode • ") || rawSub.equals("Episode", ignoreCase = true)
                         val hasVideoPrefix = rawSub.startsWith("Video • ") || rawSub.equals("Video", ignoreCase = true)
                         val hasSongPrefix = rawSub.startsWith("Song • ") || rawSub.equals("Song", ignoreCase = true)
-                        val sub = when {
+                        val baseSub = when {
                             rawSub.startsWith("Podcast • ") -> rawSub.substring(10)
                             rawSub.startsWith("Episode • ") -> rawSub.substring(10)
                             rawSub.startsWith("Video • ") -> rawSub.substring(8)
@@ -1004,6 +1382,47 @@ object ItemParsers {
                             } else {
                                 resolved.second
                             }
+                            val sourceRuns = if (secondTitleText.isNotEmpty()) secondTitleRuns else subtitleRuns
+                            val sub = if (itemType == "song" || itemType == "video") {
+                                cleanBrowseTrackSubtitle(sourceRuns, baseSub)
+                            } else {
+                                baseSub
+                            }
+                            val itemArtists = mutableListOf<ExtractedEntity>()
+                            var itemAlbum: String? = null
+                            var itemAlbumId: String? = null
+                            val isTrackLike = itemType == "song" || itemType == "video"
+                            if (itemType in artistCarryingTypes || isTrackLike) {
+                                listOfNotNull(secondTitleRuns, subtitleRuns).forEach { candidateRuns ->
+                                    for (rIdx in 0 until candidateRuns.length()) {
+                                        val runObj = candidateRuns.optJSONObject(rIdx) ?: continue
+                                        val ep = runObj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                                        val bId = ep.optString("browseId")
+                                        if (bId.isNotEmpty()) {
+                                            if (itemType in artistCarryingTypes && JsonUtils.isArtistOrProfileEndpoint(ep, bId)) {
+                                                itemArtists.add(JsonUtils.toArtistEntity(ep, bId, runObj.optString("text")))
+                                            } else if (isTrackLike && itemAlbumId == null && JsonUtils.isAlbumEndpoint(ep, bId)) {
+                                                itemAlbumId = bId
+                                                itemAlbum = runObj.optString("text").takeIf { it.isNotBlank() }
+                                            }
+                                        }
+                                    }
+                                }
+                                val menuObj = multiRow.optJSONObject("menu")
+                                if (itemType in artistCarryingTypes && itemArtists.isEmpty()) {
+                                    val menuArtist = JsonUtils.extractArtistFromMenu(menuObj)
+                                    resolveFallbackArtistEntity(menuArtist, sub)?.let {
+                                        itemArtists.add(it)
+                                    }
+                                }
+                                if (isTrackLike && itemAlbumId == null) {
+                                    val menuAlbum = JsonUtils.extractAlbumFromMenu(menuObj)
+                                    if (menuAlbum != null) {
+                                        itemAlbumId = menuAlbum.second
+                                        if (menuAlbum.first != null) itemAlbum = menuAlbum.first
+                                    }
+                                }
+                            }
                             itemsList.add(
                                 BrowseItem(
                                     id = id,
@@ -1013,10 +1432,16 @@ object ItemParsers {
                                     artworkUrl = artworkUrl,
                                     isExplicit = JsonUtils.isExplicit(multiRow),
                                     isAudioTypeConfirmed = itemType == "song" && classifyMusicVideoType(musicVideoType) == "song",
-                                    artistId = null,
-                                    album = null,
-                                    albumId = null,
-                                    artists = emptyArray()
+                                    hasSongCredits = if (isTrackLike) {
+                                        JsonUtils.extractHasSongCreditsFromMenu(multiRow.optJSONObject("menu"))
+                                    } else if (itemType == "podcast_episode") {
+                                        false
+                                    } else {
+                                        null
+                                    },
+                                    album = itemAlbum,
+                                    albumId = itemAlbumId,
+                                    artists = itemArtists.toTypedArray()
                                 )
                             )
                         }

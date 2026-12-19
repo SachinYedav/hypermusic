@@ -6,6 +6,7 @@ import com.hypermusic.core.data.local.entity.EpisodeProgressEntity
 import com.hypermusic.core.data.local.entity.PlaybackCheckpoint
 import com.hypermusic.core.data.mapper.metadataTypeHint
 import com.hypermusic.core.data.mapper.toEntity
+import com.hypermusic.core.data.mapper.toPlaybackEventEntity
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PodcastProgressTracker
@@ -49,7 +50,7 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
     }
 
     fun checkpoint(track: Track, session: String, totalMs: Long, generation: Long) {
-        if (track.isDeviceOrigin() || totalMs < 10_000) return
+        if (track.id.isBlank() || totalMs < 10_000) return
         synchronized(submissionLock) {
             val capturedTrackGen = trackGenerations[track.id] ?: 0L
             commands.trySend {
@@ -58,13 +59,31 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
                     try {
                         db.withTransaction {
                             if (isTrackWriteObsolete(track.id, generation, capturedTrackGen)) return@withTransaction
-                            db.trackDao().saveMetadata(track.toEntity(), track.metadataTypeHint())
-                            val old = db.historyDao().getCheckpoint(session)
-                            if (old == null) db.historyDao().pruneCheckpoints(System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L)
-                            val delta = totalMs - (old?.creditedMs ?: 0)
-                            if (delta > 0) {
-                                db.historyDao().credit(track.id, delta, if (old == null) 1 else 0, System.currentTimeMillis())
-                                db.historyDao().putCheckpoint(PlaybackCheckpoint(session, track.id, totalMs, System.currentTimeMillis()))
+                            val now = System.currentTimeMillis()
+                            if (!track.isDeviceOrigin()) {
+                                db.trackDao().saveMetadata(track.toEntity(), track.metadataTypeHint())
+                                val old = db.historyDao().getCheckpoint(session)
+                                if (old == null) db.historyDao().pruneCheckpoints(now - 7 * 24 * 60 * 60 * 1000L)
+                                val delta = totalMs - (old?.creditedMs ?: 0)
+                                if (delta > 0) {
+                                    db.historyDao().credit(track.id, delta, if (old == null) 1 else 0, now)
+                                    db.historyDao().putCheckpoint(PlaybackCheckpoint(session, track.id, totalMs, now))
+                                }
+                            }
+
+                            val eventDao = db.playbackEventDao()
+                            val existingEvent = eventDao.getBySessionId(session)
+                            val hasNewListening = totalMs > (existingEvent?.listenedMs ?: 0L)
+                            val eventEndedAt = if (existingEvent == null || hasNewListening) now else existingEvent.endedAt
+                            val eventEntity = track.toPlaybackEventEntity(
+                                sessionId = session,
+                                startedAt = (now - totalMs).coerceAtLeast(0L),
+                                endedAt = eventEndedAt,
+                                listenedMs = totalMs,
+                                existing = existingEvent
+                            )
+                            if (existingEvent == null || eventEntity != existingEvent) {
+                                eventDao.upsert(eventEntity)
                             }
                         }
                         return@trySend
@@ -168,10 +187,12 @@ class PlaybackHistoryWriter(private val db: AppDatabase) {
                         db.historyDao().clearHistory()
                         db.historyDao().clearCheckpoints()
                         db.episodeProgressDao().clearAll()
+                        db.playbackEventDao().clearAll()
                     } else {
                         db.historyDao().deleteHistoryByTrackId(trackId)
                         db.historyDao().deleteCheckpointsForTrack(trackId)
                         db.episodeProgressDao().deleteById(trackId)
+                        db.playbackEventDao().deleteByTrackId(trackId)
                     }
                     db.trackDao().deleteOrphanTracks()
                 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -85,6 +86,7 @@ fun CategoryCards(
         end = 16.dp,
         bottom = LocalBottomContentPadding.current
     ),
+    topContent: (LazyGridScope.() -> Unit)? = null,
     onCategoryPress: (String, String) -> Unit
 ) {
     val allItems = remember(shelves) {
@@ -103,6 +105,8 @@ fun CategoryCards(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
+        topContent?.invoke(this)
+
         if (showTopShortcuts) {
             headerTitle?.let { title ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -123,21 +127,21 @@ fun CategoryCards(
                     StaticCategoryCard(
                         title = "New",
                         icon = AppIcons.Flame,
-                        color = Color(0xFFE91E63),
+                        color = CategoryCardPalette[1],
                         modifier = Modifier.weight(1f),
                         onClick = { onCategoryPress("new", "New Releases") }
                     )
                     StaticCategoryCard(
                         title = "Charts",
                         icon = AppIcons.BarChart2,
-                        color = Color(0xFF8A2BE2),
+                        color = CategoryCardPalette[0],
                         modifier = Modifier.weight(1f),
                         onClick = { onCategoryPress("charts", "Charts") }
                     )
                     StaticCategoryCard(
                         title = "Podcasts",
                         icon = AppIcons.Podcast,
-                        color = Color(0xFF2E8B57),
+                        color = CategoryCardPalette[3],
                         modifier = Modifier.weight(1f),
                         onClick = { onCategoryPress("podcasts", "Podcasts") }
                     )

@@ -13,10 +13,7 @@ import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.utils.Logger
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,15 +21,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-internal const val MOST_PLAYED_SORT = "Most played"
-
 @Immutable
 data class LibraryUiState(
     val activeChip: String? = null,
     val sortMode: String = "Recently played",
     val isGridView: Boolean = false,
     val likedTracks: List<Track> = emptyList(),
-    val recentHistory: List<Track> = emptyList(),
     val playlists: List<PlaylistEntity> = emptyList(),
     val albums: List<AlbumEntity> = emptyList(),
     val artists: List<ArtistEntity> = emptyList(),
@@ -61,14 +55,6 @@ class LibraryViewModel(
     val likedTracks: StateFlow<List<Track>> = repository.getLikedTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val mostPlayedHistory = MutableStateFlow(false)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val history = mostPlayedHistory.flatMapLatest { mostPlayed ->
-        repository.getRecentHistory(limit = 20, mostPlayed = mostPlayed)
-            .map { mostPlayed to it }
-    }
-
     val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -89,16 +75,15 @@ class LibraryViewModel(
 
     val uiState: StateFlow<LibraryUiState> = combine(
         combine(_activeChip, sortMode, isGridView, ::Triple),
-        combine(likedTracks, history, playlists, ::Triple),
-        combine(albums, artists, podcasts, ::Triple),
-        combine(savedEpisodes, _deviceTracks, ::Pair)
-    ) { (chip, sort, grid), (liked, rankedHistory, pl), (alb, art, pod), (ep, dev) ->
+        combine(likedTracks, playlists, albums, ::Triple),
+        combine(artists, podcasts, savedEpisodes, ::Triple),
+        _deviceTracks
+    ) { (chip, sort, grid), (liked, pl, alb), (art, pod, ep), dev ->
         LibraryUiState(
             activeChip = chip,
-            sortMode = if (chip == "History" && rankedHistory.first) MOST_PLAYED_SORT else sort,
+            sortMode = sort,
             isGridView = grid,
             likedTracks = liked,
-            recentHistory = rankedHistory.second,
             playlists = pl,
             albums = alb,
             artists = art,
@@ -139,12 +124,9 @@ class LibraryViewModel(
 
     fun setActiveChip(chip: String?) {
         _activeChip.value = chip
-        if (chip != "History") mostPlayedHistory.value = false
     }
 
     fun setSortMode(newMode: String) {
-        if (_activeChip.value == "History") mostPlayedHistory.value = newMode == MOST_PLAYED_SORT
-        if (newMode == MOST_PLAYED_SORT) return
         viewModelScope.launch {
             preferencesManager.setLibrarySortMode(newMode)
         }

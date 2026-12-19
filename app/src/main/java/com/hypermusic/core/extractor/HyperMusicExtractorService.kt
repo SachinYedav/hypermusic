@@ -1,5 +1,7 @@
 package com.hypermusic.core.extractor
 
+import com.hypermusic.core.model.CollectionCreator
+import com.hypermusic.core.model.CollectionSortOption
 import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.RadioPage
 import com.hypermusic.core.model.ArtistInfo
@@ -185,23 +187,15 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 title = album.title,
                 subtitle = album.artist,
                 artworkUrl = album.artworkUrl,
-                year = album.year,
-                artistId = album.artistId,
-                artists = album.artists?.map { it.toDomain() }
-                    ?: if (!album.artistId.isNullOrBlank()) listOf(ArtistInfo(album.artistId, album.artist)) else null,
+                year = album.year.takeIf { it.isNotBlank() },
+                collectionTypeLabel = album.collectionTypeLabel,
+                itemCountText = album.itemCountText,
+                totalDurationText = album.totalDurationText,
+                description = album.description,
+                artists = album.artists.toDomainArtists(),
+                creator = null,
                 tracks = album.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = item.artist,
-                        artwork = item.artworkUrl,
-                        trackType = item.trackType ?: "song",
-                        isAudioTypeConfirmed = item.trackType == "song",
-                        isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { it.toDomain() },
-                        album = item.album ?: album.title,
-                        albumId = item.albumId ?: browseId
-                    )
+                    item.toCollectionTrack(defaultAlbum = album.title, defaultAlbumId = browseId)
                 },
                 shelves = bottomShelves,
                 radioEndpoint = album.radioEndpoint
@@ -228,28 +222,27 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 title = playlist.title,
                 subtitle = playlist.creator,
                 artworkUrl = playlist.artworkUrl,
-                year = playlist.trackCount,
-                artistId = playlist.creatorId,
-                artists = if (!playlist.creatorId.isNullOrBlank()) listOf(ArtistInfo(playlist.creatorId, playlist.creator, playlist.creatorIsUserProfile)) else null,
+                year = playlist.year,
+                collectionTypeLabel = playlist.collectionTypeLabel ?: "Playlist",
+                itemCountText = playlist.itemCountText ?: playlist.trackCount.takeIf { it.isNotBlank() },
+                totalDurationText = playlist.totalDurationText,
+                description = playlist.description,
+                artists = null,
+                creator = CollectionCreator(
+                    id = playlist.creatorId,
+                    name = playlist.creator,
+                    avatarUrl = playlist.creatorAvatarUrl,
+                    isUserProfile = playlist.creatorIsUserProfile
+                ),
                 tracks = playlist.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = item.artist,
-                        artwork = item.artworkUrl,
-                        trackType = item.trackType ?: "song",
-                        isAudioTypeConfirmed = item.trackType == "song",
-                        isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { it.toDomain() },
-                        album = item.album,
-                        albumId = item.albumId
-                    )
+                    item.toCollectionTrack()
                 },
                 shelves = bottomShelves,
                 radioEndpoint = playlist.radioEndpoint,
                 creatorAvatarUrl = playlist.creatorAvatarUrl,
                 creatorIsUserProfile = playlist.creatorIsUserProfile,
-                continuationToken = playlist.continuationToken
+                continuationToken = playlist.continuationToken,
+                sortOptions = playlist.sortOptions.map { it.toDomain() }
             )
             Result.success(uiCollection)
         } catch (e: Exception) {
@@ -269,27 +262,27 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 title = podcast.title,
                 subtitle = podcast.creator,
                 artworkUrl = podcast.artworkUrl,
-                year = null,
-                artistId = podcast.creatorId,
-                artists = if (!podcast.creatorId.isNullOrBlank()) listOf(ArtistInfo(podcast.creatorId, podcast.creator, podcast.creatorIsUserProfile)) else null,
+                year = podcast.year,
+                collectionTypeLabel = podcast.collectionTypeLabel ?: "Podcast",
+                itemCountText = podcast.itemCountText,
+                totalDurationText = podcast.totalDurationText,
+                description = podcast.description,
+                artists = null,
+                creator = CollectionCreator(
+                    id = podcast.creatorId,
+                    name = podcast.creator,
+                    isUserProfile = podcast.creatorIsUserProfile
+                ),
                 tracks = podcast.episodes.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = item.artist,
-                        artwork = item.artworkUrl,
-                        duration = item.duration.toLong(),
-                        trackType = "podcast_episode",
-                        isExplicitContent = item.isExplicit,
-                        artists = item.artists?.map { it.toDomain() },
-                        description = item.description,
-                        releaseDate = item.releaseDate,
-                        album = podcast.title,
-                        albumId = browseId
+                    item.toCollectionTrack(
+                        trackTypeOverride = "podcast_episode",
+                        defaultAlbum = podcast.title,
+                        defaultAlbumId = browseId
                     )
                 },
                 creatorIsUserProfile = podcast.creatorIsUserProfile,
-                continuationToken = podcast.continuationToken
+                continuationToken = podcast.continuationToken,
+                sortOptions = podcast.sortOptions.map { it.toDomain() }
             )
             Result.success(uiCollection)
         } catch (e: Exception) {
@@ -302,7 +295,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
         continuationToken: String,
         title: String?,
         subtitle: String?,
-        artistId: String?,
+        creatorId: String?,
         artworkUrl: String?,
         collectionId: String?,
         creatorIsUserProfile: Boolean
@@ -314,7 +307,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 type = type,
                 continuationToken = continuationToken,
                 creator = subtitle,
-                creatorId = artistId,
+                creatorId = creatorId,
                 artworkUrl = artworkUrl,
                 creatorIsUserProfile = creatorIsUserProfile,
                 hl = hl,
@@ -322,21 +315,15 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             )
             val explicitAllowed = isExplicitAllowed()
             val tracks = page.tracks.filter { explicitAllowed || !it.isExplicit }.map { item ->
-                Track(
-                    id = item.id,
-                    title = item.title,
-                    artist = item.artist,
-                    artwork = item.artworkUrl,
-                    duration = if (type == "podcast") item.duration.toLong() else null,
-                    trackType = if (type == "podcast") "podcast_episode" else (item.trackType ?: "song"),
-                    isAudioTypeConfirmed = type != "podcast" && item.trackType == "song",
-                    isExplicitContent = item.isExplicit,
-                    artists = item.artists?.map { it.toDomain() },
-                    description = item.description,
-                    releaseDate = item.releaseDate,
-                    album = if (type == "podcast") title ?: item.album else item.album,
-                    albumId = if (type == "podcast") collectionId ?: item.albumId else item.albumId
-                )
+                if (type == "podcast") {
+                    item.toCollectionTrack(
+                        trackTypeOverride = "podcast_episode",
+                        defaultAlbum = title,
+                        defaultAlbumId = collectionId
+                    )
+                } else {
+                    item.toCollectionTrack()
+                }
             }
             val shelves = page.shelves.map { shelf ->
                 shelf.toUiShelf(explicitAllowed)
@@ -345,7 +332,8 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 com.hypermusic.core.model.CollectionContinuationData(
                     tracks = tracks,
                     shelves = shelves,
-                    continuationToken = page.continuationToken
+                    continuationToken = page.continuationToken,
+                    sortOptions = page.sortOptions?.map { it.toDomain() }
                 )
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -376,6 +364,21 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
                 radioEndpoint = artist.radioEndpoint
             )
             Result.success(uiCollection)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun peekCachedArtistAvatar(artistId: String?): String? =
+        YouTubeMusicEngine.peekCachedArtistAvatar(artistId)
+
+    override suspend fun getArtistAvatar(artistId: String): Result<String?> = withContext(Dispatchers.IO) {
+        try {
+            val hl = getLanguage()
+            val gl = getRegion()
+            Result.success(YouTubeMusicEngine.getArtistAvatar(artistId, hl, gl))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -424,6 +427,16 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
         }
     }
 
+    override suspend fun getSongCredits(videoId: String): Result<com.hypermusic.core.model.SongCredits?> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(YouTubeMusicEngine.getSongCredits(videoId, getLanguage(), getRegion()))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     override suspend fun getRelated(videoId: String): Result<List<BrowseShelf>> = withContext(Dispatchers.IO) {
         try {
             val hl = getLanguage()
@@ -464,6 +477,9 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
     )
 }
 
+private fun Array<com.hypermusic.core.extractor.models.ExtractedEntity>?.toDomainArtists(): List<ArtistInfo>? =
+    this?.map { it.toDomain() }?.takeIf { it.isNotEmpty() }
+
 internal fun com.hypermusic.core.extractor.models.BrowseItem.toUiTrack(explicitAllowed: Boolean): Track = Track(
     id = id,
     title = title,
@@ -473,9 +489,10 @@ internal fun com.hypermusic.core.extractor.models.BrowseItem.toUiTrack(explicitA
     isAudioTypeConfirmed = isAudioTypeConfirmed,
     radioEndpoint = radioEndpoint,
     isExplicitContent = isExplicit,
-    artists = artists?.map { it.toDomain() },
+    artists = artists.toDomainArtists(),
     album = album,
     albumId = albumId,
+    hasSongCredits = hasSongCredits,
     chartRank = chartRank,
     chartTrend = chartTrend,
     creatorAvatarUrl = creatorAvatarUrl,
@@ -485,17 +502,48 @@ internal fun com.hypermusic.core.extractor.models.BrowseItem.toUiTrack(explicitA
 private fun com.hypermusic.core.extractor.models.ExtractedEntity.toDomain(): ArtistInfo =
     ArtistInfo(id = id, name = name, isUserProfile = isUserProfile)
 
+private fun com.hypermusic.core.extractor.models.ExtractedSortOption.toDomain(): CollectionSortOption =
+    CollectionSortOption(id = id, label = label, isSelected = isSelected, reloadToken = reloadToken)
+
+private fun com.hypermusic.core.extractor.models.ExtractedTrack.toCollectionTrack(
+    trackTypeOverride: String? = null,
+    defaultAlbum: String? = null,
+    defaultAlbumId: String? = null
+): Track = Track(
+    id = id,
+    title = title,
+    artist = artist,
+    artwork = artworkUrl,
+    duration = duration.toLong().takeIf { it > 0L },
+    trackType = trackTypeOverride ?: trackType ?: "song",
+    isAudioTypeConfirmed = trackTypeOverride == null && trackType == "song",
+    isExplicitContent = isExplicit,
+    artists = artists.toDomainArtists(),
+    album = album ?: defaultAlbum,
+    albumId = albumId ?: defaultAlbumId,
+    description = description,
+    releaseDate = releaseDate,
+    occurrenceId = occurrenceId,
+    trackNumber = trackNumber,
+    playCountText = playCountText,
+    playCountEstimate = playCountEstimate,
+    addedAt = voteSortValue?.let { it * 1000L },
+    publishedAtText = publishedAtText,
+    hasSongCredits = if (trackTypeOverride == "podcast_episode") false else hasSongCredits
+)
+
 private fun com.hypermusic.core.extractor.models.ExtractedTrack.toRadioTrack(isImplicit: Boolean = false): Track = Track(
     id = id,
     title = title,
     artist = artist,
     artwork = artworkUrl,
-    duration = duration.toLong(),
+    duration = duration.toLong().takeIf { it > 0L },
     trackType = trackType ?: "song",
     isAudioTypeConfirmed = trackType == "song",
     isImplicit = isImplicit,
     isExplicitContent = isExplicit,
-    artists = artists?.map { it.toDomain() },
+    artists = artists.toDomainArtists(),
     album = album,
-    albumId = albumId
+    albumId = albumId,
+    hasSongCredits = hasSongCredits
 )

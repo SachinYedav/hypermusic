@@ -41,8 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.currentBackStackEntryAsState
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.TabHomeFilled
 import com.hypermusic.core.designsystem.icon.TabHomeOutline
@@ -105,14 +103,10 @@ fun BottomNavigationBar(navController: NavController, modifier: Modifier = Modif
         1.00f to MaterialTheme.colorScheme.background
     )
 
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
     val currentBackStack by navController.currentBackStack.collectAsState()
 
     val activeTabRoute = remember(currentBackStack) {
-        currentBackStack.mapNotNull { it.destination.route }.lastOrNull { route ->
-            route == "home" || route == "search" || route == "library" || route == "settings"
-        } ?: "home"
+        findActiveTabRoute(currentBackStack)
     }
 
     Box(
@@ -141,20 +135,7 @@ fun BottomNavigationBar(navController: NavController, modifier: Modifier = Modif
                             interactionSource = interactionSource,
                             indication = null
                         ) {
-                            if (isCurrentTab) {
-                                val isAtTabRoot = currentRoute == item.route || currentRoute?.startsWith("${item.route}?") == true
-                                if (!isAtTabRoot) {
-                                    navController.popBackStack(item.route, inclusive = false)
-                                }
-                            } else {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
+                            navController.navigateToBottomTab(item.route)
                         }
                         .padding(top = 4.dp, bottom = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

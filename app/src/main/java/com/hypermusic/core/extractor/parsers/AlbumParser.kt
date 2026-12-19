@@ -19,9 +19,10 @@ object AlbumParser {
         val tracks = mutableListOf<ExtractedTrack>()
         var albumTitle = "Unknown Album"
         var albumArtist = "Unknown Artist"
-        var artistId: String? = null
         var year = ""
         var artworkUrl = ""
+        var headerMeta = ItemParsers.HeaderSubtitleMetadata()
+        var description: String? = null
         val extractedArtists = mutableListOf<ExtractedEntity>()
 
         try {
@@ -75,13 +76,14 @@ object AlbumParser {
                             ?.optJSONObject("browseEndpoint")
                         val bId = browseEndpoint?.optString("browseId")
                         val runText = run.optString("text") ?: ""
-                        if (!bId.isNullOrEmpty() && (bId.startsWith("UC") || bId.startsWith("UCI"))) {
-                            if (artistId == null) {
-                                artistId = bId
+                        if (!bId.isNullOrEmpty() && JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, bId)) {
+                            if (albumArtist == "Unknown Artist" || albumArtist == "Album") {
                                 albumArtist = runText
                             }
-                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, runText))
-                        } else if (runText.isNotEmpty() && runText != " • " && runText != " & ") {
+                            if (extractedArtists.none { it.id == bId }) {
+                                extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, bId, runText))
+                            }
+                        } else if (runText.isNotEmpty() && runText != " • " && runText != " & " && runText != ", ") {
                             if (albumArtist == "Unknown Artist" || albumArtist == "Album") {
                                 albumArtist = runText
                             }
@@ -90,6 +92,9 @@ object AlbumParser {
                 }
 
                 val subtitleRuns = header.optJSONObject("subtitle")?.optJSONArray("runs")
+                val secondSubtitleRuns = header.optJSONObject("secondSubtitle")?.optJSONArray("runs")
+                headerMeta = ItemParsers.parseHeaderSubtitleMetadata(subtitleRuns, secondSubtitleRuns)
+                description = ItemParsers.extractHeaderDescription(header)
                 if (subtitleRuns != null && subtitleRuns.length() > 0) {
                     for (i in 0 until subtitleRuns.length()) {
                         val run = subtitleRuns.optJSONObject(i) ?: continue
@@ -97,21 +102,16 @@ object AlbumParser {
                         val browseEndpoint = run.optJSONObject("navigationEndpoint")
                             ?.optJSONObject("browseEndpoint")
                         val browseId = browseEndpoint?.optString("browseId")
-                        if (!browseId.isNullOrEmpty() && (browseId.startsWith("UC") || browseId.startsWith("UCI"))) {
-                            if (artistId == null) {
-                                artistId = browseId
+                        if (!browseId.isNullOrEmpty() && JsonUtils.isArtistOrProfileEndpoint(browseEndpoint, browseId)) {
+                            if (albumArtist == "Unknown Artist" || albumArtist == "Album") {
                                 albumArtist = text
                             }
-                            extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, text))
-                        }
-                        if (text.matches(Regex("\\d{4}"))) {
-                            year = text
+                            if (extractedArtists.none { it.id == browseId }) {
+                                extractedArtists.add(JsonUtils.toArtistEntity(browseEndpoint, browseId, text))
+                            }
                         }
                     }
-
-                    if (year.isEmpty() && subtitleRuns.length() >= 3) {
-                        year = subtitleRuns.optJSONObject(subtitleRuns.length() - 1)?.optString("text") ?: ""
-                    }
+                    year = headerMeta.year.orEmpty()
                 }
 
                 val thumbnails = header.optJSONObject("thumbnail")
@@ -153,10 +153,11 @@ object AlbumParser {
                         shelfContents = section.optJSONObject("musicPlaylistShelfRenderer")?.optJSONArray("contents")
                     }
 
+                    val primaryArtistId = extractedArtists.firstOrNull()?.id
                     if (shelfContents != null) {
                         for (k in 0 until shelfContents.length()) {
                             val trackItem = shelfContents.optJSONObject(k) ?: continue
-                            ItemParsers.parseTrackItem(trackItem, albumArtist, artistId, artworkUrl, albumTitle, albumBrowseId)?.let {
+                            ItemParsers.parseTrackItem(trackItem, albumArtist, primaryArtistId, artworkUrl, albumTitle, albumBrowseId)?.let {
                                 tracks.add(it)
                             }
                         }
@@ -176,13 +177,16 @@ object AlbumParser {
             return AlbumDetails(
                 title = albumTitle,
                 artist = albumArtist,
-                artistId = artistId,
                 year = year,
                 artworkUrl = artworkUrl,
                 tracks = tracks.toTypedArray(),
                 artists = extractedArtists.toTypedArray(),
                 shelves = if (bottomShelves.isNotEmpty()) bottomShelves.toTypedArray() else null,
-                radioEndpoint = RadioQueueParser.findCollectionMix(root)
+                radioEndpoint = RadioQueueParser.findCollectionMix(root),
+                collectionTypeLabel = headerMeta.typeLabel ?: "Album",
+                itemCountText = headerMeta.itemCountText,
+                totalDurationText = headerMeta.totalDurationText,
+                description = description
             )
         } catch (e: Exception) {
             Logger.e("AlbumParser: Failed to parse Album Details", e)

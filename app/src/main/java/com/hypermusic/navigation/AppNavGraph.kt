@@ -1,185 +1,120 @@
 package com.hypermusic.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.hypermusic.feature.home.HomeScreen
-import com.hypermusic.feature.search.SearchScreen
-import com.hypermusic.feature.library.LibraryScreen
+import androidx.navigation.navArgument
+import com.hypermusic.core.data.repository.AppUpdateRepository
+import com.hypermusic.core.data.repository.LocalMediaRepository
+import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
+import com.hypermusic.core.domain.MusicService
+import com.hypermusic.core.model.RecapEventSpec
+import com.hypermusic.core.model.StatsPeriod
+import com.hypermusic.core.model.StatsSectionType
+import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.feature.downloads.DownloadScreen
+import com.hypermusic.feature.equalizer.EqualizerScreen
+import com.hypermusic.feature.explore.ExploreCategoryScreen
+import com.hypermusic.feature.home.HomeScreen
+import com.hypermusic.feature.library.HistoryScreen
+import com.hypermusic.feature.library.LibraryScreen
+import com.hypermusic.feature.library.LikedSongsScreen
+import com.hypermusic.feature.library.SavedEpisodesScreen
+import com.hypermusic.feature.player.PlayerSheet
+import com.hypermusic.feature.ringtone.RingtoneEditorScreen
+import com.hypermusic.feature.search.SearchScreen
+import com.hypermusic.feature.search.recognition.SongRecognitionSheet
+import com.hypermusic.feature.search.recognition.SoundSearchHistoryScreen
+import com.hypermusic.feature.search.voice.VoiceSearchSheet
+import com.hypermusic.feature.settings.screens.AboutScreen
 import com.hypermusic.feature.settings.screens.AppUpdatesScreen
 import com.hypermusic.feature.settings.screens.LegalScreen
 import com.hypermusic.feature.settings.screens.OpenSourceLicensesScreen
 import com.hypermusic.feature.settings.screens.SettingsScreen
 import com.hypermusic.feature.settings.screens.StorageManagementScreen
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.WindowInsets
-
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.navigation.NavController
-import com.hypermusic.core.data.repository.LocalMediaRepository
-import com.hypermusic.core.model.RadioEndpoint
-import com.hypermusic.core.player.PlaybackSource
-import com.hypermusic.core.utils.Logger
-import com.hypermusic.core.utils.NetworkUtils
-import com.hypermusic.core.utils.ShareType
-import com.hypermusic.feature.shared.state.ToastType
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
+import com.hypermusic.feature.shared.components.ArtistSelectionOverlay
+import com.hypermusic.feature.shared.components.GlobalActionSheetOverlay
+import com.hypermusic.feature.shared.components.GlobalToastOverlay
+import com.hypermusic.feature.shared.screens.ArtistScreen
+import com.hypermusic.feature.shared.screens.CatalogScreen
+import com.hypermusic.feature.shared.screens.CollectionScreen
+import com.hypermusic.feature.shared.screens.SongCreditsScreen
+import com.hypermusic.feature.shared.state.GlobalToastViewModel
+import com.hypermusic.feature.stats.StatsLeaderboardScreen
+import com.hypermusic.feature.stats.StatsScreen
+import com.hypermusic.feature.stats.recap.RecapScreen
+import com.hypermusic.feature.widget.preview.WidgetPreviewScreen
 import org.koin.compose.koinInject
 
 @Composable
 fun AppNavGraph(
-    playerRepository: com.hypermusic.core.player.PlayerRepository = koinInject(),
-    appUpdateRepository: com.hypermusic.core.data.repository.AppUpdateRepository = koinInject(),
-    musicService: com.hypermusic.core.domain.MusicService = koinInject(),
+    playerRepository: PlayerRepository = koinInject(),
+    appUpdateRepository: AppUpdateRepository = koinInject(),
+    musicService: MusicService = koinInject(),
     localMedia: LocalMediaRepository = koinInject(),
-    toastViewModel: com.hypermusic.feature.shared.state.GlobalToastViewModel = koinInject(),
+    toastViewModel: GlobalToastViewModel = koinInject(),
     navigationEventBus: NavigationEventBus = koinInject()
 ) {
     val navController = rememberNavController()
-    val context = LocalContext.current
     val currentTrack by playerRepository.currentTrack.collectAsState()
-    val navTarget by navigationEventBus.navTargetFlow.collectAsState()
 
-    androidx.compose.runtime.LaunchedEffect(navTarget) {
-        navTarget?.let { target ->
-            try {
-                navigateSafely(navController, target)
-                if (target == "library" && navigationEventBus.libraryFilterTrigger.value != null) {
-                    navController.popBackStack("library", inclusive = false)
-                }
-            } catch (e: Exception) {
-                Logger.e("AppNavGraph", "Navigation failed for $target", e)
-            }
-            navigationEventBus.consumeNavTarget()
+    AppNavigationEffects(
+        navController = navController,
+        navigationEventBus = navigationEventBus,
+        playerRepository = playerRepository,
+        musicService = musicService,
+        localMedia = localMedia,
+        toastViewModel = toastViewModel
+    )
+    AppStartupFeedbackEffects(
+        appUpdateRepository = appUpdateRepository,
+        playerRepository = playerRepository,
+        toastViewModel = toastViewModel,
+        onNavigateToUpdates = { navController.navigateSafely("app_updates") }
+    )
+
+    val onNavigateBack: () -> Unit = { navController.popBackStackSafely() }
+    val navigateToCollection: (String, String, String?, String?, String?) -> Unit =
+        { type, id, title, subtitle, artworkUrl ->
+            navController.navigateToCollection(type, id, title, subtitle, artworkUrl)
         }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(navigationEventBus, navController, context) {
-        navigationEventBus.deepLinkFlow.collectLatest { link ->
-            if (link == null) return@collectLatest
-            try {
-                if (link.type.isPlayable) {
-                    val connected = NetworkUtils.isConnected(context)
-                    val track = localMedia.getTrack(link.id) ?: if (connected) {
-                        val endpoint = if (link.type == ShareType.PODCAST_EPISODE) {
-                            RadioEndpoint(videoId = link.id)
-                        } else {
-                            RadioEndpoint.track(link.id)
-                        }
-                        musicService.getRadioPage(endpoint).getOrThrow()
-                            .tracks.firstOrNull { it.id == link.id }
-                    } else null
-                    if (navigationEventBus.deepLinkFlow.value !== link) return@collectLatest
-                    if (track == null) {
-                        val message = if (connected) "This shared item is unavailable"
-                            else "Connect to the internet to open this shared item"
-                        toastViewModel.showToast(message, ToastType.ERROR)
-                        return@collectLatest
-                    }
-                    val resolved = if (link.type == ShareType.PODCAST_EPISODE &&
-                        track.trackType == "song" && !track.isAudioTypeConfirmed) {
-                        track.copy(trackType = "podcast_episode")
-                    } else track
-                    playerRepository.playTracks(
-                        listOf(resolved),
-                        source = PlaybackSource.single(resolved),
-                        requireOfflineWhenDisconnected = true
-                    )
-                } else {
-                    navController.awaitResumedShareDestination()
-                    if (navigationEventBus.deepLinkFlow.value === link) {
-                        navController.navigateToCollection(link.type.parameter, link.id)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logger.e("AppNavGraph", "Deep link failed for ${link.type.parameter}:${link.id}", e)
-                if (navigationEventBus.deepLinkFlow.value === link) {
-                    toastViewModel.showToast("Unable to open shared link", ToastType.ERROR)
-                }
-            } finally {
-                navigationEventBus.consumeDeepLink(link)
-            }
-        }
-    }
-
-    // Quiet startup check for app updates
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        try {
-            val result = appUpdateRepository.checkForUpdates()
-            result.getOrNull()?.let { checkResult ->
-                if (checkResult.isUpdateAvailable && checkResult.updateData != null) {
-                    toastViewModel.showAlertCard(
-                        title = "Update Available",
-                        message = "HyperMusic v${checkResult.updateData.latestVersion} is available with new features and improvements.",
-                        type = com.hypermusic.feature.shared.state.ToastType.INFO,
-                        primaryAction = com.hypermusic.feature.shared.state.ToastAction("Update") {
-                            navigateSafely(navController, "app_updates")
-                        },
-                        secondaryAction = com.hypermusic.feature.shared.state.ToastAction("Later") {
-                            toastViewModel.hideToast()
-                        },
-                        durationMs = 10000L
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            // Silently ignore network failures on launch
-        }
-    }
-
-    val playerError by playerRepository.playerError.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(playerError) {
-        playerError?.let {
-            toastViewModel.showAlertCard(
-                title = "Playback Stopped",
-                message = it.ifBlank { "Unable to stream audio. Check your internet connection and try again." },
-                type = com.hypermusic.feature.shared.state.ToastType.ERROR,
-                primaryAction = com.hypermusic.feature.shared.state.ToastAction("Retry") {
-                    playerRepository.retryPlayback()
-                },
-                secondaryAction = com.hypermusic.feature.shared.state.ToastAction("Dismiss") {
-                    playerRepository.clearPlayerError()
-                    toastViewModel.hideToast()
-                },
-                durationMs = 8000L
-            )
-        }
-    }
-
-    val navigateToCollection: (String, String, String?, String?, String?) -> Unit = { type, id, title, subtitle, artworkUrl ->
-        navController.navigateToCollection(type, id, title, subtitle, artworkUrl)
-    }
-
     val navigateToCatalog: (String, String?, String?) -> Unit = { endpoint, title, subtitle ->
         navController.navigateToCatalog(endpoint, title, subtitle)
     }
-    
-    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-        val density = androidx.compose.ui.platform.LocalDensity.current
+    val navigateToCategory: (String, String) -> Unit = { id, title ->
+        navController.navigateToCategory(id, title)
+    }
+    val navigateToStatsLeaderboard: (StatsSectionType, StatsPeriod, String) -> Unit =
+        { sectionType, period, title ->
+            navController.navigateToStatsLeaderboard(sectionType, period, title)
+        }
+    val navigateToRecap: (RecapEventSpec) -> Unit = { event ->
+        navController.navigateToRecap(event)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
         val navBarBottom = WindowInsets.navigationBars.getBottom(density)
         val navBarBottomDp = with(density) { navBarBottom.toDp() }
         val bottomBarHeightPx = with(density) { BottomNavContentHeight.toPx() } + navBarBottom.toFloat()
 
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val isRingtoneEditor = navBackStackEntry?.destination?.route?.startsWith("ringtone_editor/") == true
+        val isRecap = navBackStackEntry?.destination?.route?.startsWith("recap") == true
 
         val totalBottomPadding = if (currentTrack != null) {
             BottomNavContentHeight + navBarBottomDp + 64.dp + 16.dp
@@ -187,9 +122,7 @@ fun AppNavGraph(
             BottomNavContentHeight + navBarBottomDp + 16.dp
         }
 
-        androidx.compose.runtime.CompositionLocalProvider(
-            com.hypermusic.core.designsystem.theme.LocalBottomContentPadding provides totalBottomPadding
-        ) {
+        CompositionLocalProvider(LocalBottomContentPadding provides totalBottomPadding) {
             NavHost(
                 navController = navController,
                 startDestination = "home",
@@ -199,48 +132,48 @@ fun AppNavGraph(
                     HomeScreen(
                         onNavigateToCollection = navigateToCollection,
                         onNavigateToCatalog = navigateToCatalog,
-                        onNavigateToCategory = { id, title ->
-                            navController.navigateToCategory(id, title)
-                        },
-                        onNavigateToLikedSongs = { navigateSafely(navController, "liked_songs") },
+                        onNavigateToCategory = navigateToCategory,
+                        onNavigateToLikedSongs = { navController.navigateSafely("liked_songs") },
                         onNavigateToDownloads = {
-                            navigationEventBus.setLibraryFilter("Downloads")
-                            navigationEventBus.navigateTo("library")
+                            if (navController.navigateToBottomTab("library", resetToRoot = true)) {
+                                navigationEventBus.setLibraryFilter("Downloads")
+                            }
                         },
-                        onNavigateToSavedEpisodes = { navigateSafely(navController, "saved_episodes") }
+                        onNavigateToSavedEpisodes = { navController.navigateSafely("saved_episodes") },
+                        onNavigateToRecap = navigateToRecap
                     )
                 }
-                composable("search") { SearchScreen(
-                    onNavigateToCategory = { id, title ->
-                        navController.navigateToCategory(id, title)
-                    },
-                    onNavigateToCollection = navigateToCollection
-                ) }
+                composable("search") {
+                    SearchScreen(
+                        onNavigateToCategory = navigateToCategory,
+                        onNavigateToCollection = navigateToCollection
+                    )
+                }
+                composable("sound_search_history") {
+                    SoundSearchHistoryScreen(
+                        onNavigateBack = onNavigateBack,
+                        onOpenInSearch = { query ->
+                            if (navController.popBackStackSafely()) {
+                                navigationEventBus.submitRecognitionSearchQuery(query)
+                            }
+                        }
+                    )
+                }
                 composable(
                     route = "explore/{categoryId}/{title}",
                     arguments = listOf(
-                        androidx.navigation.navArgument("categoryId") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType }
+                        navArgument("categoryId") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType }
                     )
                 ) {
-                    com.hypermusic.feature.explore.ExploreCategoryScreen(
-                        onNavigateBack = { navController.popBackStack() },
+                    ExploreCategoryScreen(
+                        onNavigateBack = onNavigateBack,
                         onNavigateToCollection = navigateToCollection,
                         onNavigateToCatalog = navigateToCatalog,
-                        onNavigateToCategory = { id, title ->
-                            navController.navigateToCategory(id, title)
-                        },
+                        onNavigateToCategory = navigateToCategory,
                         onNavigateToSearch = {
-                            navigationEventBus.triggerAutoFocusSearch()
-                            val popped = navController.popBackStack("search", inclusive = false)
-                            if (!popped) {
-                                navController.navigate("search") {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                            if (navController.navigateToBottomTab("search", resetToRoot = true)) {
+                                navigationEventBus.triggerAutoFocusSearch()
                             }
                         }
                     )
@@ -248,219 +181,244 @@ fun AppNavGraph(
                 composable(
                     route = "collection/{type}/{id}?title={title}&subtitle={subtitle}&artworkUrl={artworkUrl}",
                     arguments = listOf(
-                        androidx.navigation.navArgument("type") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType; nullable = true },
-                        androidx.navigation.navArgument("subtitle") { type = androidx.navigation.NavType.StringType; nullable = true },
-                        androidx.navigation.navArgument("artworkUrl") { type = androidx.navigation.NavType.StringType; nullable = true }
+                        navArgument("type") { type = NavType.StringType },
+                        navArgument("id") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType; nullable = true },
+                        navArgument("subtitle") { type = NavType.StringType; nullable = true },
+                        navArgument("artworkUrl") { type = NavType.StringType; nullable = true }
                     )
                 ) { backStackEntry ->
                     val type = backStackEntry.arguments?.getString("type") ?: "album"
-                    com.hypermusic.feature.shared.screens.CollectionScreen(
+                    CollectionScreen(
                         type = type,
-                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateBack = onNavigateBack,
                         onNavigateToCollection = navigateToCollection
                     )
                 }
-                composable(
+                artistRoute(
                     route = "artist/{id}",
-                    arguments = listOf(
-                        androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType }
-                    )
-                ) {
-                    com.hypermusic.feature.shared.screens.ArtistScreen(
-                        onNavigateBack = { navController.popBackStack() },
-                        onNavigateToCollection = navigateToCollection,
-                        onNavigateToCatalog = navigateToCatalog
-                    )
-                }
-
-                composable(
+                    onNavigateBack = onNavigateBack,
+                    onNavigateToCollection = navigateToCollection,
+                    onNavigateToCatalog = navigateToCatalog
+                )
+                artistRoute(
                     route = "user_profile/{id}",
-                    arguments = listOf(
-                        androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("isUserProfile") {
-                            type = androidx.navigation.NavType.BoolType
-                            defaultValue = true
-                        }
-                    )
-                ) {
-                    com.hypermusic.feature.shared.screens.ArtistScreen(
-                        onNavigateBack = { navController.popBackStack() },
-                        onNavigateToCollection = navigateToCollection,
-                        onNavigateToCatalog = navigateToCatalog
-                    )
-                }
+                    isUserProfileDefault = true,
+                    onNavigateBack = onNavigateBack,
+                    onNavigateToCollection = navigateToCollection,
+                    onNavigateToCatalog = navigateToCatalog
+                )
                 composable(
                     route = "catalog/{endpoint}?title={title}&subtitle={subtitle}",
                     arguments = listOf(
-                        androidx.navigation.navArgument("endpoint") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType; nullable = true },
-                        androidx.navigation.navArgument("subtitle") { type = androidx.navigation.NavType.StringType; nullable = true }
+                        navArgument("endpoint") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType; nullable = true },
+                        navArgument("subtitle") { type = NavType.StringType; nullable = true }
                     )
                 ) {
-                    com.hypermusic.feature.shared.screens.CatalogScreen(
-                        onNavigateBack = { navController.popBackStack() },
+                    CatalogScreen(
+                        onNavigateBack = onNavigateBack,
                         onNavigateToCollection = navigateToCollection
                     )
                 }
                 composable("downloads") {
-                    DownloadScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    DownloadScreen(onNavigateBack = onNavigateBack)
+                }
+                composable("history") {
+                    HistoryScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("library") {
                     LibraryScreen(
-                        onNavigateToLikedSongs = { navigateSafely(navController, "liked_songs") },
-                        onNavigateToSavedEpisodes = { navigateSafely(navController, "saved_episodes") },
+                        onNavigateToLikedSongs = { navController.navigateSafely("liked_songs") },
+                        onNavigateToSavedEpisodes = { navController.navigateSafely("saved_episodes") },
                         onNavigateToCollection = navigateToCollection,
-                        onNavigateToDownloads = { navigateSafely(navController, "downloads") }
-                    ) 
+                        onNavigateToDownloads = { navController.navigateSafely("downloads") },
+                        onNavigateToHistory = { navController.navigateSafely("history") },
+                        onNavigateToStatistics = { navController.navigateSingleTop("statistics") }
+                    )
+                }
+                composable("statistics") {
+                    StatsScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToCollection = navigateToCollection,
+                        onNavigateToStatsLeaderboard = navigateToStatsLeaderboard,
+                        onNavigateToRecap = navigateToRecap
+                    )
+                }
+                composable(
+                    route = "recap?year={year}&key={key}",
+                    arguments = listOf(
+                        navArgument("year") { type = NavType.StringType; nullable = true },
+                        navArgument("key") { type = NavType.StringType; nullable = true }
+                    )
+                ) {
+                    RecapScreen(onNavigateBack = onNavigateBack)
+                }
+                composable(
+                    route = "statistics/{section}?timeframe={timeframe}&year={year}&month={month}&startDay={startDay}&endDay={endDay}&title={title}",
+                    arguments = listOf(
+                        navArgument("section") { type = NavType.StringType },
+                        navArgument("timeframe") { type = NavType.StringType; nullable = true },
+                        navArgument("year") { type = NavType.StringType; nullable = true },
+                        navArgument("month") { type = NavType.StringType; nullable = true },
+                        navArgument("startDay") { type = NavType.StringType; nullable = true },
+                        navArgument("endDay") { type = NavType.StringType; nullable = true },
+                        navArgument("title") { type = NavType.StringType; nullable = true }
+                    )
+                ) {
+                    StatsLeaderboardScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToCollection = navigateToCollection
+                    )
                 }
                 composable("liked_songs") {
-                    com.hypermusic.feature.library.LikedSongsScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    LikedSongsScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("saved_episodes") {
-                    com.hypermusic.feature.library.SavedEpisodesScreen(
-                        onNavigateBack = { navController.popBackStack() }
+                    SavedEpisodesScreen(onNavigateBack = onNavigateBack)
+                }
+                composable("settings") {
+                    SettingsScreen(
+                        onNavigateToStorage = { navController.navigateSafely("storage_management") },
+                        onNavigateToLegal = { navController.navigateSafely("legal") },
+                        onNavigateToOpenSource = { navController.navigateSafely("open_source_licenses") },
+                        onNavigateToEqualizer = { navController.navigateSafely("equalizer") },
+                        onNavigateToWidgets = { navController.navigateSafely("widgets_preview") },
+                        onNavigateToAppUpdates = { navController.navigateSafely("app_updates") },
+                        onNavigateToAbout = { navController.navigateSafely("about") },
+                        onNavigateToStatistics = { navController.navigateSingleTop("statistics") }
                     )
                 }
-                composable("settings") { 
-                    SettingsScreen(
-                        onNavigateToStorage = { navigateSafely(navController, "storage_management") },
-                        onNavigateToLegal = { navigateSafely(navController, "legal") },
-                        onNavigateToOpenSource = { navigateSafely(navController, "open_source_licenses") },
-                        onNavigateToEqualizer = { navigateSafely(navController, "equalizer") },
-                        onNavigateToWidgets = { navigateSafely(navController, "widgets_preview") },
-                        onNavigateToAppUpdates = { navigateSafely(navController, "app_updates") },
-                        onNavigateToAbout = { navigateSafely(navController, "about") }
-                    ) 
-                }
                 composable("about") {
-                    com.hypermusic.feature.settings.screens.AboutScreen(
-                        onNavigateBack = { navController.popBackStack() },
-                        onNavigateToLegal = { navigateSafely(navController, "legal") },
-                        onNavigateToOpenSource = { navigateSafely(navController, "open_source_licenses") }
+                    AboutScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToLegal = { navController.navigateSafely("legal") },
+                        onNavigateToOpenSource = { navController.navigateSafely("open_source_licenses") }
                     )
                 }
                 composable("app_updates") {
-                    AppUpdatesScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    AppUpdatesScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("widgets_preview") {
-                    com.hypermusic.feature.widget.preview.WidgetPreviewScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    WidgetPreviewScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("equalizer") {
-                    com.hypermusic.feature.equalizer.EqualizerScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    EqualizerScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("storage_management") {
-                    StorageManagementScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    StorageManagementScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("legal") {
-                    LegalScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    LegalScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("open_source_licenses") {
-                    OpenSourceLicensesScreen(
-                        onNavigateBack = { navController.popBackStack() }
-                    )
+                    OpenSourceLicensesScreen(onNavigateBack = onNavigateBack)
                 }
                 composable(
                     route = "ringtone_editor/{trackId}?title={title}&artist={artist}&trackType={trackType}&isDeviceLocal={isDeviceLocal}",
                     arguments = listOf(
-                        androidx.navigation.navArgument("trackId") { type = androidx.navigation.NavType.StringType },
-                        androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType; nullable = true },
-                        androidx.navigation.navArgument("artist") { type = androidx.navigation.NavType.StringType; nullable = true },
-                        androidx.navigation.navArgument("trackType") { type = androidx.navigation.NavType.StringType; defaultValue = "song" },
-                        androidx.navigation.navArgument("isDeviceLocal") { type = androidx.navigation.NavType.BoolType; defaultValue = false }
+                        navArgument("trackId") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType; nullable = true },
+                        navArgument("artist") { type = NavType.StringType; nullable = true },
+                        navArgument("trackType") { type = NavType.StringType; defaultValue = "song" },
+                        navArgument("isDeviceLocal") { type = NavType.BoolType; defaultValue = false }
                     )
                 ) {
-                    com.hypermusic.feature.ringtone.RingtoneEditorScreen(
-                        onNavigateBack = { navController.popBackStack() }
+                    RingtoneEditorScreen(onNavigateBack = onNavigateBack)
+                }
+                composable(
+                    route = "song_credits/{trackId}?title={title}&artist={artist}&album={album}&artworkUrl={artworkUrl}&trackType={trackType}&artistsJson={artistsJson}",
+                    arguments = listOf(
+                        navArgument("trackId") { type = NavType.StringType },
+                        navArgument("title") { type = NavType.StringType; nullable = true },
+                        navArgument("artist") { type = NavType.StringType; nullable = true },
+                        navArgument("album") { type = NavType.StringType; nullable = true },
+                        navArgument("artworkUrl") { type = NavType.StringType; nullable = true },
+                        navArgument("trackType") { type = NavType.StringType; defaultValue = "song" },
+                        navArgument("artistsJson") { type = NavType.StringType; nullable = true }
+                    )
+                ) {
+                    SongCreditsScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToArtist = { id, isUserProfile ->
+                            navController.navigateToArtistCredit(id, isUserProfile)
+                        }
                     )
                 }
             }
         }
-        
-        com.hypermusic.feature.player.PlayerSheet(
+
+        PlayerSheet(
             navController = navController,
             bottomBarHeight = bottomBarHeightPx,
-            hideChrome = isRingtoneEditor,
-            onNavigateToEqualizer = { navController.navigate("equalizer") { launchSingleTop = true } },
+            hideChrome = isRingtoneEditor || isRecap,
+            onNavigateToEqualizer = { navController.navigateSingleTop("equalizer") },
             onOpenRingtoneEditor = { track -> navController.navigateToRingtoneEditor(track) },
+            onViewSongCredits = { track -> navController.navigateToSongCredits(track) },
             bottomBar = { modifier ->
                 BottomNavigationBar(navController = navController, modifier = modifier)
             }
         )
-        
-        com.hypermusic.feature.shared.components.GlobalActionSheetOverlay(navController = navController)
-        com.hypermusic.feature.shared.components.ArtistSelectionOverlay(navController = navController)
-        com.hypermusic.feature.shared.components.GlobalToastOverlay()
-    }
-}
 
-@OptIn(ExperimentalCoroutinesApi::class)
-private suspend fun NavController.awaitResumedShareDestination() {
-    currentBackStackEntryFlow.flatMapLatest { entry ->
-        entry.lifecycle.currentStateFlow
-            .filter { it.isAtLeast(Lifecycle.State.RESUMED) }
-            .map { entry }
-    }.first { entry ->
-        currentBackStackEntry === entry && entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-    }
-}
-
-private fun getParentTabForRoute(route: String): String? {
-    return when {
-        route == "downloads" || route == "liked_songs" || route == "saved_episodes" -> "library"
-        route == "about" || route == "app_updates" || route == "storage_management" ||
-        route == "equalizer" || route == "widgets_preview" ||
-        route == "legal" || route == "open_source_licenses" -> "settings"
-        route == "explore" || route.startsWith("explore/") -> "search"
-        else -> null
-    }
-}
-
-private fun navigateSafely(navController: androidx.navigation.NavController, target: String) {
-    val currentRoute = navController.currentBackStackEntry?.destination?.route
-    if (currentRoute == target) {
-        return
-    }
-
-    val parentTab = getParentTabForRoute(target)
-    if (parentTab != null) {
-        val currentParentTab = currentRoute?.let { getParentTabForRoute(it) } ?: currentRoute
-        // If we are NOT already within the parent tab's hierarchy (e.g. coming from external intent or toast),
-        // switch to the parent tab first so the hierarchical backstack is preserved.
-        if (currentParentTab != parentTab && currentRoute != parentTab && currentRoute?.startsWith("$parentTab?") != true) {
-            navController.navigate(parentTab) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
+        val isSongRecognitionOpen by navigationEventBus.isSongRecognitionOpen.collectAsState()
+        if (isSongRecognitionOpen) {
+            SongRecognitionSheet(
+                onDismiss = { navigationEventBus.closeSongRecognition() },
+                onOpenInSearch = { matchedQuery ->
+                    navigationEventBus.closeSongRecognition()
+                    navigationEventBus.submitRecognitionSearchQuery(matchedQuery)
+                },
+                onOpenHistory = {
+                    navigationEventBus.closeSongRecognition()
+                    navController.navigateToSoundSearchHistory()
                 }
-                launchSingleTop = true
-                restoreState = true
-            }
+            )
         }
-        navController.navigate(target) {
-            launchSingleTop = true
+
+        val isVoiceSearchOpen by navigationEventBus.isVoiceSearchOpen.collectAsState()
+        if (isVoiceSearchOpen) {
+            VoiceSearchSheet(
+                onDismiss = { navigationEventBus.closeVoiceSearch() },
+                onSubmitQuery = { voiceQuery ->
+                    navigationEventBus.closeVoiceSearch()
+                    navigationEventBus.submitVoiceSearchQuery(voiceQuery)
+                },
+                onFallbackToSystemVoice = {
+                    navigationEventBus.closeVoiceSearch()
+                    navigationEventBus.triggerSystemVoiceSearch()
+                }
+            )
         }
-    } else {
-        navController.navigate(target) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
+
+        GlobalActionSheetOverlay(navController = navController)
+        ArtistSelectionOverlay(navController = navController)
+        GlobalToastOverlay()
+    }
+}
+
+private fun NavGraphBuilder.artistRoute(
+    route: String,
+    isUserProfileDefault: Boolean? = null,
+    onNavigateBack: () -> Unit,
+    onNavigateToCollection: (String, String, String?, String?, String?) -> Unit,
+    onNavigateToCatalog: (String, String?, String?) -> Unit
+) {
+    val arguments = buildList {
+        add(navArgument("id") { type = NavType.StringType })
+        if (isUserProfileDefault != null) {
+            add(
+                navArgument("isUserProfile") {
+                    type = NavType.BoolType
+                    defaultValue = isUserProfileDefault
+                }
+            )
         }
+    }
+    composable(route = route, arguments = arguments) {
+        ArtistScreen(
+            onNavigateBack = onNavigateBack,
+            onNavigateToCollection = onNavigateToCollection,
+            onNavigateToCatalog = onNavigateToCatalog
+        )
     }
 }
