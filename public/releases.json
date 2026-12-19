@@ -2,6 +2,52 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.6.0",
+      "versionCode": 7,
+      "date": "2026-12-19",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.6.0",
+      "summary": "Pin favorites with Speed Dial, explore listening stats and yearly recaps, and recognize songs playing nearby.",
+      "details": {
+        "features": [
+          "Speed Dial. Pin songs, music videos, albums, playlists, artists, and podcasts for quick access from Home, the player menu, or artist pages. Includes smart suggestions, a Quick Mix card, and menu controls to manage pins.",
+          "Listening statistics. Open Statistics from the Library header button or Settings to review plays, listening time, streaks, daily activity, peak hours, and listening patterns across presets, past years or months, and custom date ranges.",
+          "Top lists. Browse your most-played songs, artists, and albums in Statistics, and sort full lists by plays or listening time.",
+          "Yearly recaps. View annual recap stories with track previews, tap navigation, playback controls, and shareable recap cards. A seasonal banner also appears on Home from December through mid-January.",
+          "Song recognition. Identify music playing nearby from Search, play a matched track directly, like or save it, or open its search query.",
+          "Search and sound search history. Revisit and remove recent text searches in Search, and browse, play, or remove recognized songs on the Sound search history screen.",
+          "Dedicated History screen. Listening history now has its own screen grouped by date with Songs and Podcasts filters, track durations, and long-press actions.",
+          "Song credits. View available track contributors and follow artist links from supported tracks.",
+          "Collection sorting and filters. Sort tracks on supported playlist and collection pages, and filter podcast episodes by listening or download status."
+        ],
+        "improvements": [
+          "Voice search. Added an in-app listening sheet with live transcription, listening feedback, and manual stop and retry controls. System voice input remains available as a fallback.",
+          "Player sheets. Lyrics now uses a blurred artwork background with a cleaner full-height reading layout (tap the handle to close) and an updated translation menu. Related sheet spacing and layout were also refined.",
+          "Search suggestions. Recent searches appear alongside suggestions, can be inserted into the search box with the arrow button, and can be removed on long press.",
+          "Charts country filtering. Existing charts stay visible with a loading outline on the selected chip while switching countries, and a brief message appears if loading fails.",
+          "Artist navigation. Choose which artist to open when a track credits multiple artists, and see artist pictures in more places.",
+          "Artist bios. Use the expand/collapse button below longer descriptions to smoothly show or hide the full text.",
+          "Track and collection menus. Go to Artist, Go to Album, and View song credits appear only when the required information exists. Long press now opens menus on podcast episodes and collection items.",
+          "Collection details. Album, playlist, and podcast headers show creator links separately from collection details. Podcast episode cards display play counts and publish dates.",
+          "Storage and history controls. Added an option in Storage Management to clear saved search and sound search history. Clearing Playback History also clears listening statistics, recap completion state, and dismissed Speed Dial suggestions.",
+          "Clearer confirmations. Confirmation dialogs are more concise and highlight only critical destructive actions."
+        ],
+        "fixes": [
+          "Track details and queue. Restored track durations in queue rows, cleaned up play counts, view counts, and durations in subtitles, enlarged the queue drag handle touch area, and restored missing album and artist links in Home shelves and carousels.",
+          "Artist page contrast. Fixed unreadable light title and subtitle text on artist pages in light theme.",
+          "Charts switching. Fixed stale chart results occasionally overwriting the newly selected country when switching quickly.",
+          "Search categories. If optional Browse categories fail to load, Search no longer shows a full-screen error."
+        ]
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.6.0.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.6.0/HyperMusic-0.6.0.apk",
+        "bytes": 6603255,
+        "sha256": "193b278ea8d3b60ca440cc95c5e853e337534f4269bfbf18217e78cc248269a6"
+      }
+    },
+    {
       "version": "0.5.0",
       "versionCode": 6,
       "date": "2026-12-13",
@@ -194,55 +240,103 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.5.0",
-    "versionCode": 6,
+    "latestVersion": "0.6.0",
+    "versionCode": 7,
     "forceUpdate": false,
-    "releaseDate": "2026-12-13",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.5.0/HyperMusic-0.5.0.apk",
+    "releaseDate": "2026-12-19",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.6.0/HyperMusic-0.6.0.apk",
     "changelog": [
       {
         "type": "feature",
-        "text": "Search filters. Narrow results with the filters offered for your search. Your current results stay visible while new results load."
+        "text": "Speed Dial. Pin songs, music videos, albums, playlists, artists, and podcasts for quick access from Home, the player menu, or artist pages. Includes smart suggestions, a Quick Mix card, and menu controls to manage pins."
       },
       {
         "type": "feature",
-        "text": "Playback speed. Set a speed from 0.75× to 2× for the current music or video track. Podcast speed is remembered for later listening."
+        "text": "Listening statistics. Open Statistics from the Library header button or Settings to review plays, listening time, streaks, daily activity, peak hours, and listening patterns across presets, past years or months, and custom date ranges."
       },
       {
         "type": "feature",
-        "text": "Most played. Sort Library history by play count to find the tracks you listen to most."
+        "text": "Top lists. Browse your most-played songs, artists, and albums in Statistics, and sort full lists by plays or listening time."
+      },
+      {
+        "type": "feature",
+        "text": "Yearly recaps. View annual recap stories with track previews, tap navigation, playback controls, and shareable recap cards. A seasonal banner also appears on Home from December through mid-January."
+      },
+      {
+        "type": "feature",
+        "text": "Song recognition. Identify music playing nearby from Search, play a matched track directly, like or save it, or open its search query."
+      },
+      {
+        "type": "feature",
+        "text": "Search and sound search history. Revisit and remove recent text searches in Search, and browse, play, or remove recognized songs on the Sound search history screen."
+      },
+      {
+        "type": "feature",
+        "text": "Dedicated History screen. Listening history now has its own screen grouped by date with Songs and Podcasts filters, track durations, and long-press actions."
+      },
+      {
+        "type": "feature",
+        "text": "Song credits. View available track contributors and follow artist links from supported tracks."
+      },
+      {
+        "type": "feature",
+        "text": "Collection sorting and filters. Sort tracks on supported playlist and collection pages, and filter podcast episodes by listening or download status."
       },
       {
         "type": "improvement",
-        "text": "Smoother Home browsing. Your current feed stays visible while a selected filter loads, with a loading outline on that filter."
+        "text": "Voice search. Added an in-app listening sheet with live transcription, listening feedback, and manual stop and retry controls. System voice input remains available as a fallback."
       },
       {
         "type": "improvement",
-        "text": "Release notes at a glance. Color-coded sections make features, improvements, and fixes easier to scan."
+        "text": "Player sheets. Lyrics now uses a blurred artwork background with a cleaner full-height reading layout (tap the handle to close) and an updated translation menu. Related sheet spacing and layout were also refined."
       },
       {
         "type": "improvement",
-        "text": "Playlist and album rows. Supported video tracks show a widescreen thumbnail while titles stay aligned."
+        "text": "Search suggestions. Recent searches appear alongside suggestions, can be inserted into the search box with the arrow button, and can be removed on long press."
       },
       {
         "type": "improvement",
-        "text": "Smaller app download. The v0.5.0 APK is about 23% smaller than v0.4.1."
+        "text": "Charts country filtering. Existing charts stay visible with a loading outline on the selected chip while switching countries, and a brief message appears if loading fails."
+      },
+      {
+        "type": "improvement",
+        "text": "Artist navigation. Choose which artist to open when a track credits multiple artists, and see artist pictures in more places."
+      },
+      {
+        "type": "improvement",
+        "text": "Artist bios. Use the expand/collapse button below longer descriptions to smoothly show or hide the full text."
+      },
+      {
+        "type": "improvement",
+        "text": "Track and collection menus. Go to Artist, Go to Album, and View song credits appear only when the required information exists. Long press now opens menus on podcast episodes and collection items."
+      },
+      {
+        "type": "improvement",
+        "text": "Collection details. Album, playlist, and podcast headers show creator links separately from collection details. Podcast episode cards display play counts and publish dates."
+      },
+      {
+        "type": "improvement",
+        "text": "Storage and history controls. Added an option in Storage Management to clear saved search and sound search history. Clearing Playback History also clears listening statistics, recap completion state, and dismissed Speed Dial suggestions."
+      },
+      {
+        "type": "improvement",
+        "text": "Clearer confirmations. Confirmation dialogs are more concise and highlight only critical destructive actions."
       },
       {
         "type": "fix",
-        "text": "Filter errors. If a Home, Search, or queue filter can't load, a brief message appears and your current content stays visible."
+        "text": "Track details and queue. Restored track durations in queue rows, cleaned up play counts, view counts, and durations in subtitles, enlarged the queue drag handle touch area, and restored missing album and artist links in Home shelves and carousels."
       },
       {
         "type": "fix",
-        "text": "Video playback. Play supported music videos and video podcast episodes in the player."
+        "text": "Artist page contrast. Fixed unreadable light title and subtitle text on artist pages in light theme."
       },
       {
         "type": "fix",
-        "text": "Original audio. When an original-language version is available, HyperMusic prefers it over dubbed audio."
+        "text": "Charts switching. Fixed stale chart results occasionally overwriting the newly selected country when switching quickly."
       },
       {
         "type": "fix",
-        "text": "Offline podcast video. Download supported episodes with video for offline viewing. If video isn't available, choose Download audio when audio is offered."
+        "text": "Search categories. If optional Browse categories fail to load, Search no longer shows a full-screen error."
       }
     ]
   }
