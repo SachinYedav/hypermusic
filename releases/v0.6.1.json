@@ -1,0 +1,11 @@
+{
+  "channel": "stable",
+  "summary": "Fixes a database migration crash when upgrading from v0.5.0 to v0.6.0.",
+  "details": {
+    "features": [],
+    "improvements": [],
+    "fixes": [
+      "Database migration. Fixed an index-name mismatch in the v0.5.0-to-v0.6.0 upgrade that could prevent the app from opening."
+    ]
+  }
+}

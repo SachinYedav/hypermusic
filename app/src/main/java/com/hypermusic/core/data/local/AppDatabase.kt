@@ -116,7 +116,7 @@ abstract class AppDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `idx_search_history_searched_at` ON `SearchHistory` (`searchedAt`)"
+                    "CREATE INDEX IF NOT EXISTS `index_SearchHistory_searchedAt` ON `SearchHistory` (`searchedAt`)"
                 )
                 db.execSQL(
                     """
@@ -136,7 +136,7 @@ abstract class AppDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `idx_recognition_history_recognized_at` ON `RecognitionHistory` (`recognizedAt`)"
+                    "CREATE INDEX IF NOT EXISTS `index_RecognitionHistory_recognizedAt` ON `RecognitionHistory` (`recognizedAt`)"
                 )
             }
         }

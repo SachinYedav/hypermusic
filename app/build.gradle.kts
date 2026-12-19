@@ -53,8 +53,8 @@ android {
         applicationId = "com.hypermusic"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.6.1"
         buildConfigField("String", "PROJECT_REPOSITORY_URL", "\"https://github.com/SachinYedav/hypermusic\"")
         buildConfigField("String", "SHARE_SITE_URL", "\"$shareSiteUrl\"")
         manifestPlaceholders["hypermusicShareHost"] = shareSiteHost
