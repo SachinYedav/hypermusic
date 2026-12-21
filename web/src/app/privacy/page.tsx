@@ -8,5 +8,5 @@ const description = "How HyperMusic and this website handle information, storage
 export const metadata = pageMetadata("/privacy", privacy.title + " | HyperMusic", description);
 
 export default function PrivacyPage() {
-  return <LegalPage document={privacy} description={description} />;
+  return <LegalPage activePath="/privacy" document={privacy} description={description} />;
 }

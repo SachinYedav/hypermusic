@@ -8,5 +8,5 @@ const description = "Practical information about using HyperMusic and this websi
 export const metadata = pageMetadata("/terms", terms.title + " | HyperMusic", description);
 
 export default function TermsPage() {
-  return <LegalPage document={terms} description={description} />;
+  return <LegalPage activePath="/terms" document={terms} description={description} />;
 }

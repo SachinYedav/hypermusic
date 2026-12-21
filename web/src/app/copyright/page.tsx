@@ -8,5 +8,5 @@ const description = "Project attribution, licenses, and reporting concerns about
 export const metadata = pageMetadata("/copyright", copyright.title + " | HyperMusic", description);
 
 export default function CopyrightPage() {
-  return <LegalPage document={copyright} description={description} />;
+  return <LegalPage activePath="/copyright" document={copyright} description={description} />;
 }

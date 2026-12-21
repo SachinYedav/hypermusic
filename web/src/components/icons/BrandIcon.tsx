@@ -8,7 +8,7 @@ export interface BrandIconProps extends SVGProps<SVGSVGElement> {
 export function BrandIcon({
   className = "w-4 h-4",
   color = "currentColor",
-  strokeWidth = 2.4,
+  strokeWidth = 2.1,
   ...props
 }: BrandIconProps) {
   return (

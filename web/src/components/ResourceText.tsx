@@ -9,6 +9,6 @@ export function ResourceText({ text, links }: { text: string; links: readonly Re
   const parts = text.split(new RegExp(`(${escaped.join("|")})`, "g"));
   return <>{parts.map((part, index) => {
     const link = links.find(item => item.text === part);
-    return link ? <a key={index} href={link.url} className="text-link">{part}</a> : <Fragment key={index}>{part}</Fragment>;
+    return link ? <a key={index} href={link.url} className="text-zinc-900 underline decoration-zinc-400 underline-offset-4 transition-colors hover:decoration-zinc-900">{part}</a> : <Fragment key={index}>{part}</Fragment>;
   })}</>;
 }

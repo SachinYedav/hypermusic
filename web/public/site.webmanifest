@@ -1,0 +1,21 @@
+{
+  "name": "HyperMusic",
+  "short_name": "HyperMusic",
+  "description": "Independent, open-source YouTube Music client for Android with offline downloads, synced lyrics, video playback, and song recognition.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f7f8",
+  "theme_color": "#f7f7f8",
+  "icons": [
+    {
+      "src": "/images/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/images/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

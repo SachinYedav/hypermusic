@@ -11,7 +11,7 @@ export const metadata = pageMetadata(
 
 export default function OpenPage() {
   return (
-    <main id="main" tabIndex={-1} className="page-shell page-content">
+    <main id="main" tabIndex={-1} className="mx-auto flex min-h-[70vh] w-full max-w-7xl items-center px-4 pb-20 pt-28 sm:px-6 lg:px-8">
       <Suspense fallback={null}>
         <OpenInAppCard siteOrigin={siteUrl} />
       </Suspense>

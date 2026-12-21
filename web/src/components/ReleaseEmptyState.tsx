@@ -1,11 +1,23 @@
 import { repository } from "@/lib/site";
 
-export function ReleaseEmptyState({ headingLevel = 2 }: { headingLevel?: 2 | 3 }) {
-  const Heading = headingLevel === 2 ? "h2" : "h3";
-  return <div className="border-b border-line pb-8">
-    <Heading className="text-lg font-semibold text-ink">No Android release available yet</Heading>
-    <p className="mt-3 max-w-xl text-base text-muted">Published builds and release notes will appear here when available. No APK is available to download from this site yet.</p>
-    <a href={`${repository}/releases`} className="action-link mt-4 text-sm font-medium">Check releases on GitHub</a>
-    <p className="mt-2 text-sm text-metadata">You can also <a href={repository} className="text-link">view the source code</a>.</p>
-  </div>;
+export function ReleaseEmptyState() {
+  return (
+    <section
+      aria-labelledby="no-releases"
+      className="rounded-3xl border border-zinc-200/90 bg-white p-10 text-center"
+    >
+      <h2 id="no-releases" className="text-xl font-semibold tracking-tight text-zinc-900">
+        No published APK yet
+      </h2>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-zinc-600">
+        Check GitHub Releases for upcoming Android builds and release notes.
+      </p>
+      <a
+        href={`${repository}/releases`}
+        className="mt-6 inline-flex min-h-11 items-center rounded-full border border-zinc-300 bg-white px-6 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100"
+      >
+        View GitHub Releases
+      </a>
+    </section>
+  );
 }

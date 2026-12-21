@@ -1,36 +1,63 @@
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import { repository } from "@/lib/site";
 
 export function Footer() {
-  return <footer className="border-t border-line bg-canvas pb-6 pt-10 sm:pt-14">
-    <div className="page-shell">
-      <div className="flex flex-col justify-between gap-8 md:flex-row md:gap-12">
-        <p className="max-w-xs text-base font-normal leading-relaxed text-muted md:pt-2.5">An independent, open-source music player for Android.</p>
-        <div className="flex flex-wrap gap-x-12 gap-y-4 text-sm font-normal text-muted sm:gap-x-16">
-          <nav aria-label="Downloads and releases" className="flex flex-col">
-            <Link className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href="/download">Download for Android</Link>
-            <Link className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href="/releases">Releases</Link>
-            <Link className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href="/changelog">Changelog</Link>
-          </nav>
-          <nav aria-label="About the project" className="flex flex-col">
-            <Link className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href="/#about">About HyperMusic</Link>
-            <a className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href={repository}>Source code on GitHub</a>
-            <a className="action-link w-fit no-underline decoration-1 underline-offset-4 hover:underline" href={`${repository}/issues`}>Report an issue</a>
+  return (
+    <footer className="border-t border-zinc-200/90 bg-[#f7f7f8] pb-6 pt-12 sm:pb-8 sm:pt-20">
+      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="flex flex-col justify-between gap-10 md:flex-row md:gap-12">
+          <div className="max-w-sm">
+            <p className="text-base font-semibold tracking-tight text-zinc-900">HyperMusic</p>
+            <p className="mt-3 text-sm leading-relaxed text-zinc-600">
+              An independent, open-source YouTube Music client for Android. Built for everyday listening with no account and no in-app ads.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-8 gap-y-7 text-sm sm:grid-cols-3 sm:gap-x-16 sm:gap-y-8">
+            <nav aria-label="Downloads and releases" className="flex flex-col gap-1.5">
+              <p className="mb-1.5 font-medium text-zinc-900">Downloads</p>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/download">Download</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/releases">Releases</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/changelog">Changelog</Link>
+            </nav>
+
+            <nav aria-label="Explore" className="flex flex-col gap-1.5">
+              <p className="mb-1.5 font-medium text-zinc-900">Explore</p>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/#features">Features</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/#highlights">What&apos;s new</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/#widgets">Widgets</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/#about">About</Link>
+              <Link className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/#faq">FAQ</Link>
+            </nav>
+
+            <nav aria-label="Project" className="flex flex-col gap-1.5">
+              <p className="mb-1.5 font-medium text-zinc-900">Project</p>
+              <a className="inline-flex items-center gap-1 py-1 text-zinc-600 transition-colors hover:text-zinc-900" href={repository}>
+                GitHub
+                <ArrowUpRight aria-hidden="true" className="size-3.5" />
+              </a>
+              <a className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href={`${repository}/issues`}>Report an issue</a>
+              <a className="py-1 text-zinc-600 transition-colors hover:text-zinc-900" href="/THIRD_PARTY_NOTICES.txt">Notices</a>
+            </nav>
+          </div>
+        </div>
+
+        <div aria-hidden="true" className="@container mx-auto mt-10 w-full max-w-6xl select-none sm:mt-20">
+          <div className="whitespace-nowrap pb-[0.22em] pt-[0.2em] text-center text-[clamp(2.2rem,19.2cqw,15.5rem)] font-semibold leading-[1.04] tracking-[-0.055em] text-zinc-900">
+            HyperMus<span className="relative top-[-0.12em] inline-block">i</span>c
+          </div>
+        </div>
+
+        <div className="mt-8 flex flex-col justify-between gap-4 border-t border-zinc-200/90 pt-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
+          <p>Independent open-source project. Not affiliated with Google LLC, YouTube, or YouTube Music.</p>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-6 gap-y-2">
+            <Link className="transition-colors hover:text-zinc-900" href="/privacy">Privacy</Link>
+            <Link className="transition-colors hover:text-zinc-900" href="/terms">Terms</Link>
+            <Link className="transition-colors hover:text-zinc-900" href="/copyright">Copyright &amp; contact</Link>
           </nav>
         </div>
       </div>
-
-      <div aria-hidden="true" className="@container mx-auto mt-8 w-full max-w-6xl select-none sm:mt-10">
-        <div className="whitespace-nowrap pb-[0.08em] pt-[0.16em] text-center font-sans text-[clamp(2rem,19cqw,15rem)] font-medium leading-[0.98] tracking-[-0.045em] text-ink">
-          HyperMus<span className="relative -top-[0.12em] inline-block">i</span>c
-        </div>
-      </div>
-
-      <nav aria-label="Legal information" className="mt-4 flex flex-wrap justify-end gap-x-6 pt-2 text-sm font-normal text-muted">
-        <Link className="action-link no-underline decoration-1 underline-offset-4 hover:underline" href="/privacy">Privacy</Link>
-        <Link className="action-link no-underline decoration-1 underline-offset-4 hover:underline" href="/terms">Terms</Link>
-        <Link className="action-link no-underline decoration-1 underline-offset-4 hover:underline" href="/copyright">Copyright &amp; contact</Link>
-      </nav>
-    </div>
-  </footer>;
+    </footer>
+  );
 }
