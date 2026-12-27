@@ -6,6 +6,24 @@ import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
 
 const highlights = [
   {
+    tag: "v0.7",
+    title: "Word-Synced Lyrics",
+    body: "Words highlight in time with playback when timing is available, staying in sync across seeks, pauses, and speed changes.",
+    tone: "bg-zinc-100 text-zinc-950 border-zinc-200",
+  },
+  {
+    tag: "v0.7",
+    title: "Custom Mixes",
+    body: "Create mixes from artists and songs with variety, discovery, and mood filters, saved to your library and pinnable to Speed Dial.",
+    tone: "bg-zinc-950 text-white border-zinc-800",
+  },
+  {
+    tag: "v0.7",
+    title: "Explore Tab",
+    body: "Browse new releases, podcasts, charts by country, and moods and genres directly from the bottom bar.",
+    tone: "bg-zinc-100 text-zinc-950 border-zinc-200",
+  },
+  {
     tag: "v0.6",
     title: "Speed Dial",
     body: "Pin favorite songs, videos, albums, playlists, artists, and podcasts on Home alongside Quick Mix.",
