@@ -2,6 +2,46 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.7.0",
+      "versionCode": 9,
+      "date": "2026-12-27",
+      "channel": "stable",
+      "url": "https://github.com/SachinYedav/hypermusic/releases/tag/v0.7.0",
+      "summary": "Create custom mixes, browse Explore, and follow word-synced lyrics, with refreshed Settings and Home discovery.",
+      "details": {
+        "features": [
+          "Word-synced lyrics. Words highlight in time with playback when timing is available. Matching and caching now support word-timed lyrics, and highlighting follows speed changes, seeks, pauses, and buffering.",
+          "Explore tab. Browse new releases, podcasts, charts, and moods and genres from the bottom navigation. Open Settings from the Home screen.",
+          "Create a mix. Use Create in the bottom bar to make a playlist or a mix from artists and songs. Adjust variety, discovery, and available filters, then save your mix to the library.",
+          "Settings redesign. Playback, Audio & Quality, Downloads & Storage, and Content & Privacy have dedicated sections. Theme, Widgets, App Updates, and About are available from Settings. Choose whether to check for updates on launch in App Updates. Listening Statistics is available from Library.",
+          "Cellular streaming quality. Choose a quality for mobile data separately, or use the same quality as Wi-Fi. Data Saver continues to apply its low-quality setting.",
+          "Cache limit. Choose a playback cache limit of 100 MB, 200 MB, 500 MB, or 1 GB. The new limit takes effect after restarting the app.",
+          "Loudness Boost levels. Choose a boost level when Loudness Boost is enabled and supported by your device.",
+          "History controls. Clear listening or search history from Content & Privacy, or clear listening history directly from the History screen."
+        ],
+        "improvements": [
+          "Downloads & Storage. Storage breakdown, download quality, Wi-Fi-only downloads, video podcast downloads, cache limit, and Clear/Remove actions are together on one screen. Clear and Remove are disabled when there is nothing to clear. Open these settings directly from Downloads.",
+          "Home discovery. Daily Discover now shows individual artwork cards that play the selected track. The Play Again shelf has been removed.",
+          "Home mixes. Tap a personalized mix to open its details and save it to Mixes, or long-press for actions. The play button now plays that mix's queue directly.",
+          "Player menu. Removed the duplicate Related & Recommendations, Go to Artist, and Equalizer shortcuts.",
+          "Song recognition. Improved audio capture and recognition feedback, with clearer messages for noisy audio, connection problems, and retry limits.",
+          "Interface polish. Refreshed Quick Mix and Explore and Search category cards with new gradients and larger monograms. Album, playlist, and podcast headers now adapt to wider screens and landscape layouts.",
+          "Browse cards. Removed the three-dot menu from standard square cards. Long-press to open their action sheet. Video and podcast episode cards keep their three-dot menu and download progress.",
+          "Search. Removed recent searches from the main Search screen. Tap the search bar to see your recent search history."
+        ],
+        "fixes": [
+          "Video and podcast cards. Fixed text clipping and kept subtitles directly below the title."
+        ]
+      },
+      "signerSha256": "635f3f312a4cd63b176c5ef7bbbc5e3406a9611a41cf40ac778933aab26e67ae",
+      "apk": {
+        "name": "HyperMusic-0.7.0.apk",
+        "url": "https://github.com/SachinYedav/hypermusic/releases/download/v0.7.0/HyperMusic-0.7.0.apk",
+        "bytes": 6750903,
+        "sha256": "2b040463709ffcfc2c0c763fd31dbb5a788a95697fad1c55d3608e38dde32ef1"
+      }
+    },
+    {
       "version": "0.6.1",
       "versionCode": 8,
       "date": "2026-12-19",
@@ -262,15 +302,79 @@
   ],
   "status": "success",
   "data": {
-    "latestVersion": "0.6.1",
-    "versionCode": 8,
+    "latestVersion": "0.7.0",
+    "versionCode": 9,
     "forceUpdate": false,
-    "releaseDate": "2026-12-19",
-    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.6.1/HyperMusic-0.6.1.apk",
+    "releaseDate": "2026-12-27",
+    "downloadUrl": "https://github.com/SachinYedav/hypermusic/releases/download/v0.7.0/HyperMusic-0.7.0.apk",
     "changelog": [
       {
+        "type": "feature",
+        "text": "Word-synced lyrics. Words highlight in time with playback when timing is available. Matching and caching now support word-timed lyrics, and highlighting follows speed changes, seeks, pauses, and buffering."
+      },
+      {
+        "type": "feature",
+        "text": "Explore tab. Browse new releases, podcasts, charts, and moods and genres from the bottom navigation. Open Settings from the Home screen."
+      },
+      {
+        "type": "feature",
+        "text": "Create a mix. Use Create in the bottom bar to make a playlist or a mix from artists and songs. Adjust variety, discovery, and available filters, then save your mix to the library."
+      },
+      {
+        "type": "feature",
+        "text": "Settings redesign. Playback, Audio & Quality, Downloads & Storage, and Content & Privacy have dedicated sections. Theme, Widgets, App Updates, and About are available from Settings. Choose whether to check for updates on launch in App Updates. Listening Statistics is available from Library."
+      },
+      {
+        "type": "feature",
+        "text": "Cellular streaming quality. Choose a quality for mobile data separately, or use the same quality as Wi-Fi. Data Saver continues to apply its low-quality setting."
+      },
+      {
+        "type": "feature",
+        "text": "Cache limit. Choose a playback cache limit of 100 MB, 200 MB, 500 MB, or 1 GB. The new limit takes effect after restarting the app."
+      },
+      {
+        "type": "feature",
+        "text": "Loudness Boost levels. Choose a boost level when Loudness Boost is enabled and supported by your device."
+      },
+      {
+        "type": "feature",
+        "text": "History controls. Clear listening or search history from Content & Privacy, or clear listening history directly from the History screen."
+      },
+      {
+        "type": "improvement",
+        "text": "Downloads & Storage. Storage breakdown, download quality, Wi-Fi-only downloads, video podcast downloads, cache limit, and Clear/Remove actions are together on one screen. Clear and Remove are disabled when there is nothing to clear. Open these settings directly from Downloads."
+      },
+      {
+        "type": "improvement",
+        "text": "Home discovery. Daily Discover now shows individual artwork cards that play the selected track. The Play Again shelf has been removed."
+      },
+      {
+        "type": "improvement",
+        "text": "Home mixes. Tap a personalized mix to open its details and save it to Mixes, or long-press for actions. The play button now plays that mix's queue directly."
+      },
+      {
+        "type": "improvement",
+        "text": "Player menu. Removed the duplicate Related & Recommendations, Go to Artist, and Equalizer shortcuts."
+      },
+      {
+        "type": "improvement",
+        "text": "Song recognition. Improved audio capture and recognition feedback, with clearer messages for noisy audio, connection problems, and retry limits."
+      },
+      {
+        "type": "improvement",
+        "text": "Interface polish. Refreshed Quick Mix and Explore and Search category cards with new gradients and larger monograms. Album, playlist, and podcast headers now adapt to wider screens and landscape layouts."
+      },
+      {
+        "type": "improvement",
+        "text": "Browse cards. Removed the three-dot menu from standard square cards. Long-press to open their action sheet. Video and podcast episode cards keep their three-dot menu and download progress."
+      },
+      {
+        "type": "improvement",
+        "text": "Search. Removed recent searches from the main Search screen. Tap the search bar to see your recent search history."
+      },
+      {
         "type": "fix",
-        "text": "Database migration. Fixed an index-name mismatch in the v0.5.0-to-v0.6.0 upgrade that could prevent the app from opening."
+        "text": "Video and podcast cards. Fixed text clipping and kept subtitles directly below the title."
       }
     ]
   }
