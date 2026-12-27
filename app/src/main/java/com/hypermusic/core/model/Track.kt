@@ -38,7 +38,8 @@ data class Track(
     val playCountEstimate: Long? = null,
     val addedAt: Long? = null,
     val publishedAtText: String? = null,
-    val hasSongCredits: Boolean? = null
+    val hasSongCredits: Boolean? = null,
+    val accentColor: Long? = null
 )
 
 @Immutable
@@ -130,10 +131,19 @@ data class HomeContinuationData(
 )
 
 @Immutable
+data class LyricWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long? = null
+)
+
+@Immutable
 data class LyricLine(
     val timeMs: Long,
     val text: String,
-    val translatedText: String? = null
+    val translatedText: String? = null,
+    val endTimeMs: Long? = null,
+    val words: List<LyricWord> = emptyList()
 )
 
 @Immutable
@@ -143,7 +153,10 @@ data class Lyrics(
     val lines: List<LyricLine> = emptyList(),
     val isSynced: Boolean = false,
     val translatedPlainText: String? = null,
-    val translatedLang: String? = null
+    val translatedLang: String? = null,
+    val hasWordSync: Boolean = false,
+    val offsetMs: Long? = null,
+    val wordSyncCheckedAt: Long? = null
 )
 
 @Immutable

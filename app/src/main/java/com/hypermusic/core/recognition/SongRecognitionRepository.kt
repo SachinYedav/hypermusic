@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 fun interface SongRecognizer {
     fun recognize(): Flow<RecognitionStage>
@@ -26,7 +28,8 @@ class SongRecognitionRepository(
     private val recognitionClient: ShazamRecognitionClient,
     private val trackMatcher: YouTubeTrackMatcher,
     private val isOnline: () -> Boolean,
-    private val localeProvider: suspend () -> Pair<String, String>
+    private val localeProvider: suspend () -> Pair<String, String>,
+    private val qualityAnalyzer: AudioSignalQualityAnalyzer = AudioSignalQualityAnalyzer()
 ) : SongRecognizer {
 
     override fun recognize(): Flow<RecognitionStage> = channelFlow {
@@ -38,19 +41,35 @@ class SongRecognitionRepository(
         }
 
         val (language, region) = runCatching { localeProvider() }.getOrElse { "en" to "US" }
-        val windows = Channel<PcmCaptureEvent.WindowReady>(Channel.UNLIMITED)
+        // Conflate so slow network calls skip stale windows and process the freshest audio.
+        val windows = Channel<PcmCaptureEvent.WindowReady>(Channel.CONFLATED)
         val isResolved = AtomicBoolean(false)
 
-        fun emitFailureOnce(error: SongRecognitionError, message: String? = null) {
+        fun emitFailureOnce(
+            error: SongRecognitionError,
+            message: String? = null,
+            retryAfterSeconds: Long? = null
+        ) {
             if (isResolved.compareAndSet(false, true)) {
-                trySend(RecognitionStage.Failed(error, message))
+                trySend(RecognitionStage.Failed(error, message, retryAfterSeconds))
             }
         }
 
-        var latestAmplitude = 0f
-        var latestElapsedMs = 0L
-        var maxDurationMs = PcmAudioRecorder.DEFAULT_MAX_DURATION_MS
-        var currentAttempt = 1
+        val latestAmplitudeBits = AtomicInteger(0f.toRawBits())
+        val latestElapsedMs = AtomicLong(0L)
+        val maxDurationMs = AtomicLong(PcmAudioRecorder.DEFAULT_MAX_DURATION_MS)
+        val currentAttempt = AtomicInteger(1)
+        val latestEnqueuedAttempt = AtomicInteger(0)
+        val isMatchingInFlight = AtomicBoolean(false)
+
+        var sawAnyWindow = false
+        var sawUploadedWindow = false
+        var sawClipped = false
+        var sawNoisy = false
+        var sawQuiet = false
+        var networkFailureCount = 0
+        var lastAttemptWasNetworkError = false
+        var lastNetworkErrorMessage: String? = null
 
         val captureJob = launch(Dispatchers.IO) {
             try {
@@ -58,20 +77,29 @@ class SongRecognitionRepository(
                     if (isResolved.get()) return@collect
                     when (event) {
                         is PcmCaptureEvent.Amplitude -> {
-                            latestAmplitude = event.level
-                            latestElapsedMs = event.elapsedMs
-                            maxDurationMs = event.maxDurationMs
-                            trySend(
+                            latestAmplitudeBits.set(event.level.toRawBits())
+                            latestElapsedMs.set(event.elapsedMs)
+                            maxDurationMs.set(event.maxDurationMs)
+                            val stage = if (isMatchingInFlight.get()) {
+                                RecognitionStage.Matching(
+                                    amplitude = event.level,
+                                    elapsedMs = event.elapsedMs,
+                                    maxDurationMs = event.maxDurationMs,
+                                    attempt = currentAttempt.get()
+                                )
+                            } else {
                                 RecognitionStage.Listening(
                                     amplitude = event.level,
                                     elapsedMs = event.elapsedMs,
                                     maxDurationMs = event.maxDurationMs,
-                                    attempt = currentAttempt
+                                    attempt = currentAttempt.get()
                                 )
-                            )
+                            }
+                            trySend(stage)
                         }
                         is PcmCaptureEvent.WindowReady -> {
-                            currentAttempt = event.attempt
+                            currentAttempt.set(event.attempt)
+                            latestEnqueuedAttempt.set(event.attempt)
                             windows.trySend(event)
                         }
                     }
@@ -95,6 +123,30 @@ class SongRecognitionRepository(
         try {
             for (window in windows) {
                 if (isResolved.get()) break
+                sawAnyWindow = true
+
+                val assessment = window.quality ?: qualityAnalyzer.assess(window.samples)
+                when (assessment.band) {
+                    CaptureQualityBand.GOOD -> Unit
+                    CaptureQualityBand.CLIPPED -> sawClipped = true
+                    CaptureQualityBand.LOW_BAND_DOMINATED,
+                    CaptureQualityBand.LOW_CONTRAST_NOISY -> sawNoisy = true
+                    CaptureQualityBand.TOO_QUIET -> sawQuiet = true
+                }
+
+                if (qualityAnalyzer.isNearSilence(assessment)) {
+                    sawQuiet = true
+                    recognitionDebug(
+                        "SongRecognitionRepository",
+                        "Skipping window attempt=${window.attempt} band=${assessment.band} " +
+                            "rmsDbfs=${"%.1f".format(Locale.US, assessment.rmsDbfs)} " +
+                            "inBandRmsDbfs=${"%.1f".format(Locale.US, assessment.inBandRmsDbfs)} " +
+                            "clipRatio=${"%.3f".format(Locale.US, assessment.clipRatio)} " +
+                            "inBandRatio=${"%.3f".format(Locale.US, assessment.inBandEnergyRatio)} " +
+                            "spreadDb=${"%.1f".format(Locale.US, assessment.dynamicSpreadDb)}"
+                    )
+                    continue
+                }
 
                 if (!isOnline()) {
                     captureJob.cancel()
@@ -102,17 +154,29 @@ class SongRecognitionRepository(
                     return@channelFlow
                 }
 
+                isMatchingInFlight.set(true)
                 send(
                     RecognitionStage.Matching(
-                        amplitude = latestAmplitude,
-                        elapsedMs = maxOf(latestElapsedMs, window.elapsedMs),
-                        maxDurationMs = maxDurationMs,
+                        amplitude = Float.fromBits(latestAmplitudeBits.get()),
+                        elapsedMs = maxOf(latestElapsedMs.get(), window.elapsedMs),
+                        maxDurationMs = maxDurationMs.get(),
                         attempt = window.attempt
                     )
                 )
 
                 val signature = withContext(Dispatchers.Default) {
                     signatureEncoder.encode(window.samples)
+                }
+
+                if (!signature.hasPeaks) {
+                    isMatchingInFlight.set(false)
+                    sawQuiet = true
+                    recognitionDebug(
+                        "SongRecognitionRepository",
+                        "Skipping peakless signature attempt=${window.attempt} " +
+                            "samples=${signature.encodedSampleCount} sampleMs=${signature.sampleMs}"
+                    )
+                    continue
                 }
 
                 val recognized = try {
@@ -125,29 +189,71 @@ class SongRecognitionRepository(
                     throw ce
                 } catch (e: ShazamRateLimitException) {
                     captureJob.cancel()
-                    emitFailureOnce(SongRecognitionError.RATE_LIMITED, e.message)
+                    emitFailureOnce(
+                        error = SongRecognitionError.RATE_LIMITED,
+                        message = e.message,
+                        retryAfterSeconds = e.retryAfterSeconds
+                    )
+                    return@channelFlow
+                } catch (e: ShazamServiceException) {
+                    recognitionWarn("SongRecognitionRepository", "Recognition service error on attempt ${window.attempt}", e)
+                    captureJob.cancel()
+                    emitFailureOnce(SongRecognitionError.SERVICE_ERROR, e.message)
                     return@channelFlow
                 } catch (e: IOException) {
+                    isMatchingInFlight.set(false)
+                    networkFailureCount++
+                    lastAttemptWasNetworkError = true
+                    lastNetworkErrorMessage = e.message
                     recognitionWarn("SongRecognitionRepository", "Recognition lookup error on attempt ${window.attempt}", e)
+                    if (!isOnline()) {
+                        captureJob.cancel()
+                        emitFailureOnce(SongRecognitionError.OFFLINE, e.message)
+                        return@channelFlow
+                    }
+                    val hasQueuedWindow = latestEnqueuedAttempt.get() > window.attempt
+                    if (networkFailureCount == 1 && (captureJob.isActive || hasQueuedWindow)) {
+                        continue
+                    }
                     captureJob.cancel()
-                    val errorType = if (!isOnline()) SongRecognitionError.OFFLINE else SongRecognitionError.NETWORK_ERROR
-                    emitFailureOnce(errorType, e.message)
+                    emitFailureOnce(SongRecognitionError.NETWORK_ERROR, e.message)
                     return@channelFlow
                 }
 
+                sawUploadedWindow = true
                 if (recognized != null) {
-                    isResolved.set(true)
+                    if (!isResolved.compareAndSet(false, true)) return@channelFlow
                     captureJob.cancel()
                     send(RecognitionStage.Matched(trackMatcher.match(recognized)))
                     return@channelFlow
+                } else {
+                    isMatchingInFlight.set(false)
+                    lastAttemptWasNetworkError = false
+                    networkFailureCount = 0
                 }
             }
 
             captureJob.join()
-            emitFailureOnce(SongRecognitionError.NO_MATCH)
+            if (isResolved.get()) return@channelFlow
+            when {
+                lastAttemptWasNetworkError ->
+                    emitFailureOnce(SongRecognitionError.NETWORK_ERROR, lastNetworkErrorMessage)
+                sawUploadedWindow ->
+                    emitFailureOnce(SongRecognitionError.NO_MATCH)
+                sawClipped ->
+                    emitFailureOnce(SongRecognitionError.AUDIO_CLIPPED)
+                sawNoisy ->
+                    emitFailureOnce(SongRecognitionError.NOISY_AUDIO)
+                sawQuiet || !sawAnyWindow ->
+                    emitFailureOnce(SongRecognitionError.NO_SIGNAL)
+                else ->
+                    emitFailureOnce(SongRecognitionError.NO_MATCH)
+            }
         } finally {
+            isMatchingInFlight.set(false)
             windows.close()
             if (captureJob.isActive) captureJob.cancel()
+            signatureEncoder.release()
         }
     }
 }

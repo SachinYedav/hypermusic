@@ -23,7 +23,11 @@ enum class SongRecognitionError {
     PERMISSION_DENIED,
     MICROPHONE_BUSY_OR_UNAVAILABLE,
     NO_MATCH,
+    NO_SIGNAL,
+    NOISY_AUDIO,
+    AUDIO_CLIPPED,
     NETWORK_ERROR,
+    SERVICE_ERROR,
     RATE_LIMITED
 }
 
@@ -49,6 +53,7 @@ sealed interface RecognitionStage {
 
     data class Failed(
         val error: SongRecognitionError,
-        val message: String? = null
+        val message: String? = null,
+        val retryAfterSeconds: Long? = null
     ) : RecognitionStage
 }

@@ -25,7 +25,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ShazamRateLimitException(message: String = "Recognition service rate limited") : IOException(message)
+class ShazamRateLimitException(
+    message: String = "Recognition service rate limited",
+    val retryAfterSeconds: Long? = null
+) : IOException(message)
 
 class ShazamServiceException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -94,7 +97,14 @@ class ShazamRecognitionClient(
             executeAsync(request).use { response ->
                 val bodyString = response.body?.string().orEmpty()
                 when {
-                    response.code == 429 -> throw ShazamRateLimitException()
+                    response.code == 429 -> {
+                        val retryAfterSeconds = response.header("Retry-After")
+                            ?.trim()
+                            ?.toLongOrNull()
+                            ?.takeIf { it > 0L }
+                            ?.coerceAtMost(300L)
+                        throw ShazamRateLimitException(retryAfterSeconds = retryAfterSeconds)
+                    }
                     !response.isSuccessful -> {
                         recognitionError("ShazamRecognitionClient", "Shazam recognition failed with HTTP ${response.code}")
                         throw ShazamServiceException("Shazam HTTP ${response.code}")

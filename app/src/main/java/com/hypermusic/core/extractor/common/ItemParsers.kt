@@ -1296,6 +1296,14 @@ object ItemParsers {
                         val params = endpoint?.optString("params") ?: ""
                         val combinedId = if (params.isNotEmpty()) "$browseId|||$params" else browseId
                         if (combinedId.isNotEmpty()) {
+                            // InnerTube encodes leftStripeColor as an unsigned ARGB integer; normalize to opaque ARGB.
+                            val categoryColor = navButton.optJSONObject("solid")
+                                ?.takeIf { it.has("leftStripeColor") && !it.isNull("leftStripeColor") }
+                                ?.let { solid ->
+                                    solid.optLong("leftStripeColor", Long.MIN_VALUE)
+                                        .takeUnless { it == Long.MIN_VALUE || it == 0L }
+                                        ?.let { (it and 0x00FFFFFFL) or 0xFF000000L }
+                                }
                             itemsList.add(
                                 BrowseItem(
                                     id = combinedId,
@@ -1305,7 +1313,8 @@ object ItemParsers {
                                     artworkUrl = "",
                                     album = null,
                                     albumId = null,
-                                    artists = emptyArray()
+                                    artists = emptyArray(),
+                                    accentColor = categoryColor
                                 )
                             )
                         }

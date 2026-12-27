@@ -10,6 +10,7 @@ import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.RecentCollectionEntity
 import com.hypermusic.core.data.local.entity.SpeedDialItemEntity
+import com.hypermusic.core.data.repository.CustomMixRepository
 import com.hypermusic.core.data.repository.DiscoveryRepository
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
@@ -22,6 +23,8 @@ import com.hypermusic.core.data.repository.toTrackSignal
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
+import com.hypermusic.core.model.CustomMix
 import com.hypermusic.core.model.FilterChip
 import com.hypermusic.core.model.HomeRecapBanner
 import com.hypermusic.core.model.RadioEndpoint
@@ -91,7 +94,8 @@ class HomeViewModel(
     private val discoveryRepository: DiscoveryRepository,
     private val preferencesManager: PreferencesManager,
     private val downloadRepository: DownloadRepository? = null,
-    private val statsRepository: StatsRepository? = null
+    private val statsRepository: StatsRepository? = null,
+    private val customMixRepository: CustomMixRepository? = null
 ) : ViewModel() {
 
     private data class SignalSnapshot(
@@ -182,8 +186,6 @@ class HomeViewModel(
 
         viewModelScope.launch {
             var previousRawHistoryStamp: List<Long>? = null
-            var previousPlayAgainStamp: List<Long>? = null
-            var previousPlayAgainTracks: List<Track>? = null
             var previousCollections: List<RecentCollectionEntity>? = null
             var previousLikes: List<Track>? = null
             var previousDownloads: List<Track>? = null
@@ -193,6 +195,7 @@ class HomeViewModel(
             var previousArtists: List<ArtistEntity>? = null
             var previousKeepListening: List<EpisodeProgressEntity>? = null
             var previousPodcasts: List<PodcastEntity>? = null
+            var previousCustomMixes: List<CustomMix>? = null
             var previousSpeedDialEntries: List<SpeedDialItemEntity>? = null
             var previousAllowExplicit: Boolean? = null
             var previousSignalCount = 0
@@ -200,7 +203,6 @@ class HomeViewModel(
             var lastSpeedDialRefreshStamp = -1L
             var speedDialShelf: BrowseShelf? = null
             var currentPinnedIds: Set<String> = emptySet()
-            var playAgain: BrowseShelf? = null
             var jumpBackIn: BrowseShelf? = null
             var libraryBanners: BrowseShelf? = null
             var favoriteArtists: BrowseShelf? = null
@@ -228,8 +230,9 @@ class HomeViewModel(
             )
             val speedDialRefreshFlow = combine(
                 localMediaRepository.observeSpeedDialEntries().distinctUntilChanged(),
+                (customMixRepository?.observeAllMixes() ?: flowOf(emptyList())).distinctUntilChanged(),
                 localShelfRefresh,
-                ::Pair
+                ::Triple
             )
 
             combine(
@@ -238,7 +241,7 @@ class HomeViewModel(
                 localeFlow,
                 discoveryRepository.generationFlow,
                 speedDialRefreshFlow
-            ) { activity, library, localeKey, cacheEpoch, (speedDialEntries, refreshStamp) ->
+            ) { activity, library, localeKey, cacheEpoch, (speedDialEntries, customMixes, refreshStamp) ->
                 val signalRows = activity.signalRows
                 val collections = activity.collections
                 val artists = activity.artists
@@ -273,7 +276,11 @@ class HomeViewModel(
                 val pinnedLibraryChanged = currentPinnedIds.isNotEmpty() && (
                     (previousPlaylists != playlists && playlists.any { it.playlistId in currentPinnedIds }) ||
                         (previousAlbums != albums && albums.any { it.albumId in currentPinnedIds }) ||
-                        (previousPodcasts != podcasts && podcasts.any { it.podcastId in currentPinnedIds })
+                        (previousPodcasts != podcasts && podcasts.any { it.podcastId in currentPinnedIds }) ||
+                        (previousCustomMixes != customMixes && (
+                            customMixes.any { "$CUSTOM_MIX_ID_PREFIX${it.mixId}" in currentPinnedIds } ||
+                                previousCustomMixes.orEmpty().any { "$CUSTOM_MIX_ID_PREFIX${it.mixId}" in currentPinnedIds }
+                            ))
                     )
                 val historyReduced = signalRows.size < previousSignalCount
 
@@ -295,6 +302,7 @@ class HomeViewModel(
                         savedPlaylists = playlists,
                         savedAlbums = albums,
                         savedPodcasts = podcasts,
+                        savedCustomMixes = customMixes,
                         precomputedTrackSeeds = allTrackSeeds,
                         precomputedArtistSeeds = allArtistSeeds,
                         decodePreviewTracks = { json ->
@@ -310,17 +318,14 @@ class HomeViewModel(
                 }
 
                 val speedDialIds = speedDialShelf?.items?.mapTo(mutableSetOf()) { it.id }.orEmpty()
-                val recentTracks = musicSignals
+                val recentTrackIds = musicSignals
                     .asSequence()
-                    .map { it.track }
-                    .filter { it.id !in speedDialIds }
+                    .map { it.track.id }
+                    .filter { it !in speedDialIds }
                     .take(10)
                     .toList()
-                val playAgainStamp = recentTracks.map { it.lastPlayedAt ?: 0L }
-
-                if (previousPlayAgainStamp != playAgainStamp || previousPlayAgainTracks != recentTracks || explicitChanged) {
-                    playAgain = recentTracks.takeIf { it.size >= 3 }?.let(::createPlayAgainShelf)
-                }
+                // Preserve Play Again exclusion semantics for discovery/taste filtering without rendering the shelf.
+                val playAgainIds = if (recentTrackIds.size >= 3) recentTrackIds.toSet() else emptySet()
 
                 if (previousKeepListening != keepListeningEpisodes || explicitChanged) {
                     keepListening = TasteProfileScorer.buildKeepListeningShelf(
@@ -369,8 +374,6 @@ class HomeViewModel(
                 }
 
                 previousRawHistoryStamp = rawHistoryStamp
-                previousPlayAgainStamp = playAgainStamp
-                previousPlayAgainTracks = recentTracks
                 previousSignalCount = signalRows.size
                 previousCollections = collections
                 previousLikes = liked
@@ -381,10 +384,10 @@ class HomeViewModel(
                 previousArtists = artists
                 previousKeepListening = keepListeningEpisodes
                 previousPodcasts = podcasts
+                previousCustomMixes = customMixes
                 previousSpeedDialEntries = speedDialEntries
                 previousAllowExplicit = allowExplicit
 
-                val playAgainIds = playAgain?.items?.map { it.id }?.toSet() ?: emptySet()
                 val trackSeeds = allTrackSeeds.take(8)
                 val artistSeeds = allArtistSeeds.take(8)
                 val topTrack = trackSeeds.firstOrNull()?.track?.id.orEmpty()
@@ -405,7 +408,6 @@ class HomeViewModel(
                 LocalComputation(
                     localShelves = listOfNotNull(
                         speedDialShelf,
-                        playAgain,
                         jumpBackIn,
                         libraryBanners,
                         favoriteArtists,
@@ -555,6 +557,31 @@ class HomeViewModel(
                 throw e
             } catch (_: Exception) {
                 // Keep the shelves already on screen if discovery fails.
+            }
+        }
+    }
+
+    fun playCustomMix(mixId: String, playerRepository: PlayerRepository) {
+        val cleanId = mixId.removePrefix(CUSTOM_MIX_ID_PREFIX).trim()
+        val repository = customMixRepository ?: return
+        if (cleanId.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val mix = repository.getMixById(cleanId) ?: return@launch
+                if (mix.tracks.isEmpty()) return@launch
+                playerRepository.playTracks(
+                    tracks = mix.tracks,
+                    startIndex = 0,
+                    source = PlaybackSource(
+                        kind = PlaybackSource.Kind.MIX,
+                        title = mix.title,
+                        id = "$CUSTOM_MIX_ID_PREFIX${mix.mixId}"
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
+                Logger.w("HomeViewModel", "Unable to play pinned custom mix: $cleanId", error)
             }
         }
     }
@@ -894,15 +921,6 @@ class HomeViewModel(
         }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
     }
 
-    private fun createPlayAgainShelf(tracks: List<Track>): BrowseShelf {
-        return BrowseShelf(
-            id = "local_play_again",
-            title = "Play again",
-            type = "grid",
-            items = tracks
-        )
-    }
-
     companion object {
         private const val PREFETCH_SHELF_THRESHOLD = 4
 
@@ -938,7 +956,6 @@ class HomeViewModel(
             val local = localShelves.associateBy { it.id }
             val personalized = listOfNotNull(
                 local["local_speed_dial"],
-                local["local_play_again"],
                 discoveryShelves.firstOrNull { it.id == "home_daily_discover" },
                 discoveryShelves.firstOrNull { it.id.startsWith("home_seed_track:") },
                 discoveryShelves.firstOrNull {

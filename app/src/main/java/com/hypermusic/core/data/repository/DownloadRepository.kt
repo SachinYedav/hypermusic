@@ -167,7 +167,7 @@ class DownloadRepository(
 
         startQueueProcessor()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        scope.launch {
             if (lyricsDiskCache.load(track.id) == null) {
                 try {
                     val lyrics = com.hypermusic.core.lyrics.LrcLyricsService.fetchLyrics(
@@ -175,7 +175,7 @@ class DownloadRepository(
                         artist = track.artist,
                         durationSeconds = track.duration
                     )
-                    if (lyrics != null && lyrics.text.isNotBlank()) {
+                    if (lyrics != null && lyrics.text.isNotBlank() && lyricsDiskCache.load(track.id) == null) {
                         lyricsDiskCache.save(track.id, lyrics)
                     }
                 } catch (_: Exception) {}
@@ -216,7 +216,7 @@ class DownloadRepository(
 
         startQueueProcessor()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        scope.launch {
             for (track in newTracks) {
                 if (lyricsDiskCache.load(track.id) == null) {
                     try {
@@ -225,7 +225,7 @@ class DownloadRepository(
                             artist = track.artist,
                             durationSeconds = track.duration
                         )
-                        if (lyrics != null && lyrics.text.isNotBlank()) {
+                        if (lyrics != null && lyrics.text.isNotBlank() && lyricsDiskCache.load(track.id) == null) {
                             lyricsDiskCache.save(track.id, lyrics)
                         }
                     } catch (_: Exception) {}

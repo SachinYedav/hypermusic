@@ -39,6 +39,7 @@ import org.koin.compose.koinInject
 @Composable
 fun DownloadScreen(
     onNavigateBack: () -> Unit,
+    onNavigateToStorageSettings: () -> Unit = {},
     downloadRepository: DownloadRepository = koinInject(),
     preferencesManager: com.hypermusic.core.datastore.PreferencesManager = koinInject()
 ) {
@@ -151,6 +152,13 @@ fun DownloadScreen(
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
+                }
+                IconButton(onClick = onNavigateToStorageSettings) {
+                    Icon(
+                        imageVector = AppIcons.Settings2,
+                        contentDescription = "Downloads & Storage settings",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 

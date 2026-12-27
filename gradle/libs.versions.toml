@@ -24,6 +24,7 @@ aboutlibraries = "11.2.3"
 kotlinxSerialization = "1.7.3"
 desugarJdkLibs = "2.1.5"
 songprint = "0.1.0"
+snakeyamlEngine = "3.2"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -67,6 +68,7 @@ aboutlibraries-compose = { group = "com.mikepenz", name = "aboutlibraries-compos
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs_nio", version.ref = "desugarJdkLibs" }
 songprint = { group = "com.github.hitenpatel", name = "songprint", version.ref = "songprint" }
+snakeyaml-engine = { group = "org.snakeyaml", name = "snakeyaml-engine", version.ref = "snakeyamlEngine" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

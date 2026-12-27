@@ -64,6 +64,7 @@ import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.components.rememberCollapsibleHeaderState
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.navigation.NavigationEventBus
@@ -89,7 +90,7 @@ data class LibraryDisplayItem(
     val track: Track? = null
 )
 
-private val libraryFilters = listOf("Playlists", "Albums", "Artists", "Podcasts", "Downloads", "From Device")
+private val libraryFilters = listOf("Playlists", "Mixes", "Albums", "Artists", "Podcasts", "Downloads", "From Device")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,6 +105,7 @@ fun LibraryScreen(
     onNavigateToHistory: () -> Unit = {},
     onNavigateToCollection: (String, String, String?, String?, String?) -> Unit = { _, _, _, _, _ -> },
     onNavigateToStatistics: () -> Unit = {},
+    onNavigateToCustomMix: (mixId: String) -> Unit = {},
     downloadRepository: DownloadRepository = koinInject(),
     navigationEventBus: NavigationEventBus = koinInject(),
     toastViewModel: com.hypermusic.feature.shared.state.GlobalToastViewModel = koinInject()
@@ -221,6 +223,7 @@ fun LibraryScreen(
         val deviceTracks = uiState.deviceTracks
         val podcasts = uiState.podcasts
         val savedEpisodes = uiState.savedEpisodes
+        val customMixes = uiState.customMixes
 
         val configuration = LocalConfiguration.current
         val screenWidthDp = configuration.screenWidthDp
@@ -234,7 +237,7 @@ fun LibraryScreen(
             }
         }
 
-        val sortedOverviewItems = remember(playlists, albums, artists, podcasts, sortMode) {
+        val sortedOverviewItems = remember(playlists, albums, artists, podcasts, customMixes, sortMode) {
             val items = mutableListOf<LibraryDisplayItem>()
             items.addAll(playlists.map {
                 LibraryDisplayItem(
@@ -244,6 +247,16 @@ fun LibraryScreen(
                     imageUrl = it.artworkUrl,
                     trackType = "playlist",
                     timestamp = if (sortMode == "Recently added") it.createdAt else it.updatedAt
+                )
+            })
+            items.addAll(customMixes.map { mix ->
+                LibraryDisplayItem(
+                    id = "${CUSTOM_MIX_ID_PREFIX}${mix.mixId}",
+                    title = mix.title,
+                    subtitle = "Mix • ${if (mix.tracks.size == 1) "1 song" else "${mix.tracks.size} songs"}",
+                    imageUrl = mix.artworkUrls.firstOrNull() ?: mix.tracks.firstOrNull()?.artwork,
+                    trackType = "custom_mix",
+                    timestamp = mix.updatedAt
                 )
             })
             items.addAll(albums.map {
@@ -289,7 +302,7 @@ fun LibraryScreen(
             sortedOverviewItems.chunked(gridColumnCount)
         }
 
-        val rawDisplayItems = remember(activeChip, playlists, albums, artists, podcasts, downloadedTracks, deviceTracks, sortMode) {
+        val rawDisplayItems = remember(activeChip, playlists, albums, artists, podcasts, customMixes, downloadedTracks, deviceTracks, sortMode) {
             when (activeChip) {
                 "Playlists" -> playlists.map {
                     LibraryDisplayItem(
@@ -299,6 +312,16 @@ fun LibraryScreen(
                         imageUrl = it.artworkUrl,
                         trackType = "playlist",
                         timestamp = if (sortMode == "Recently added") it.createdAt else it.updatedAt
+                    )
+                }
+                "Mixes" -> customMixes.map { mix ->
+                    LibraryDisplayItem(
+                        id = "${CUSTOM_MIX_ID_PREFIX}${mix.mixId}",
+                        title = mix.title,
+                        subtitle = "Mix • ${if (mix.tracks.size == 1) "1 song" else "${mix.tracks.size} songs"}",
+                        imageUrl = mix.artworkUrls.firstOrNull() ?: mix.tracks.firstOrNull()?.artwork,
+                        trackType = "custom_mix",
+                        timestamp = mix.updatedAt
                     )
                 }
                 "Albums" -> albums.map {
@@ -372,7 +395,9 @@ fun LibraryScreen(
         }
 
         fun onOverviewClick(item: LibraryDisplayItem) {
-            if (item.track != null) {
+            if (item.trackType == "custom_mix") {
+                onNavigateToCustomMix(item.id.removePrefix(CUSTOM_MIX_ID_PREFIX))
+            } else if (item.track != null) {
                 val onlyTracks = sortedOverviewItems.mapNotNull { it.track }
                 val trackIndex = onlyTracks.indexOf(item.track)
                 if (trackIndex >= 0) {
@@ -428,6 +453,10 @@ fun LibraryScreen(
                 )
             } else if (item.trackType == "artist") {
                 actionSheetViewModel.openSheet(ActionContext.ArtistContext(item.id, item.title, item.imageUrl))
+            } else if (item.trackType == "custom_mix") {
+                val mixId = item.id.removePrefix(CUSTOM_MIX_ID_PREFIX)
+                val mix = customMixes.find { it.mixId == mixId }
+                if (mix != null) actionSheetViewModel.openCustomMixSheet(mix)
             }
         }
 
@@ -446,6 +475,9 @@ fun LibraryScreen(
 
         fun onFilteredItemClick(item: LibraryDisplayItem) {
             when (activeChip) {
+                "Mixes" -> {
+                    onNavigateToCustomMix(item.id.removePrefix(CUSTOM_MIX_ID_PREFIX))
+                }
                 "From Device" -> {
                     val tapToken = ++deviceTapSeq
                     deviceTapJob?.cancel()
@@ -469,6 +501,10 @@ fun LibraryScreen(
                     playFilteredTrack(item)
                 }
                 else -> {
+                    if (item.trackType == "custom_mix") {
+                        onNavigateToCustomMix(item.id.removePrefix(CUSTOM_MIX_ID_PREFIX))
+                        return
+                    }
                     val type = if (activeChip == "Artists") "artist" else if (activeChip == "Albums") "album" else if (activeChip == "Podcasts") "podcast" else "playlist"
                     val subtitleToPass = if (type == "artist") null else item.rawAuthorOrArtist ?: item.subtitle
                     onNavigateToCollection(type, item.id, item.title, subtitleToPass, item.imageUrl)
@@ -498,6 +534,11 @@ fun LibraryScreen(
                             creatorIsUserProfile = playlist?.creatorIsUserProfile == true
                         )
                     )
+                }
+                "Mixes" -> {
+                    val mixId = item.id.removePrefix(CUSTOM_MIX_ID_PREFIX)
+                    val mix = customMixes.find { it.mixId == mixId }
+                    if (mix != null) actionSheetViewModel.openCustomMixSheet(mix)
                 }
                 "Albums" -> {
                     val album = albums.find { it.albumId == item.id }
@@ -818,13 +859,18 @@ fun LibraryScreen(
                                     "Downloads" -> AppIcons.ArrowDown
                                     "Favorites" -> AppIcons.Heart
                                     "Playlists" -> AppIcons.ListMusic
+                                    "Mixes" -> AppIcons.Radio
                                     "Albums" -> AppIcons.Disc3
                                     "Artists" -> AppIcons.User
                                     "Podcasts" -> AppIcons.Podcast
                                     else -> AppIcons.Library
                                 },
                                 title = "No $chipLabel yet",
-                                subtitle = "Your saved and downloaded $chipLabel will show up here.",
+                                subtitle = if (activeChip == "Mixes") {
+                                    "Your custom mixes will show up here."
+                                } else {
+                                    "Your saved and downloaded $chipLabel will show up here."
+                                },
                                 modifier = Modifier.padding(top = 32.dp)
                             )
                         }

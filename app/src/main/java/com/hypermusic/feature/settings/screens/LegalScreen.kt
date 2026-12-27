@@ -21,10 +21,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hypermusic.core.designsystem.icon.AppIcons
-import com.hypermusic.core.designsystem.icon.ArrowLeft
-import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
+import com.hypermusic.feature.settings.components.SettingsScaffold
 import com.hypermusic.feature.settings.data.LegalData
 import com.hypermusic.feature.settings.data.LegalDocument
 import com.hypermusic.feature.settings.data.LegalLink
@@ -42,54 +40,27 @@ fun LegalScreen(
     val documentStates = rememberSaveableStateHolder()
     val tabs = listOf("Privacy", "Terms", "Copyright")
 
-    ScreenWrapper(disableSafeAreaTop = true) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 800.dp)
-                    .fillMaxSize()
-            ) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Legal & Privacy",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = AppIcons.ArrowLeft,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent
-                    )
+    SettingsScaffold(
+        title = "Legal & Privacy",
+        onNavigateBack = onNavigateBack,
+        isScrolled = false
+    ) {
+        PrimaryTabRow(
+            selectedTabIndex = selectedTabIndex,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            tabs.forEachIndexed { index, title ->
+                Tab(
+                    selected = selectedTabIndex == index,
+                    onClick = { selectedTabIndex = index },
+                    text = { Text(title, fontWeight = FontWeight.SemiBold) }
                 )
-
-                PrimaryTabRow(
-                    selectedTabIndex = selectedTabIndex,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            text = { Text(title, fontWeight = FontWeight.SemiBold) }
-                        )
-                    }
-                }
-
-                documentStates.SaveableStateProvider(selectedTabIndex) {
-                    val document = documents[selectedTabIndex]
-                    LegalDocumentContent(document = document, links = links[document.title].orEmpty())
-                }
             }
+        }
+
+        documentStates.SaveableStateProvider(selectedTabIndex) {
+            val document = documents[selectedTabIndex]
+            LegalDocumentContent(document = document, links = links[document.title].orEmpty())
         }
     }
 }

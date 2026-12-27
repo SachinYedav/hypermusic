@@ -2,6 +2,7 @@ package com.hypermusic.feature.shared.components
 
 import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.player.QueuePlacement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +42,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hypermusic.core.data.local.entity.DownloadQueueEntity
 import com.hypermusic.core.designsystem.components.AnimatedEQ
 import com.hypermusic.core.designsystem.components.MediaArtwork
@@ -59,8 +63,10 @@ import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.designsystem.theme.DarkGreen
 import com.hypermusic.core.designsystem.theme.LightGreen
+import com.hypermusic.core.designsystem.theme.ShapeLg
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.ShapeXs
+import com.hypermusic.core.model.AUTO_MIX_ID_PREFIX
 import com.hypermusic.core.model.BrowseShelf
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
@@ -78,6 +84,8 @@ fun FeedCarousel(
     onBannerPlayClick: ((Track) -> Unit)? = null,
     onShelfMoreClick: ((BrowseShelf) -> Unit)? = null,
     onArtistHeaderClick: ((BrowseShelf) -> Unit)? = null,
+    onAutoMixClick: ((seedTrackId: String) -> Unit)? = null,
+    onAutoMixLongClick: ((seedTrackId: String) -> Unit)? = null,
     playerRepository: PlayerRepository = koinInject(),
     downloadRepository: com.hypermusic.core.data.repository.DownloadRepository = koinInject()
 ) {
@@ -88,9 +96,9 @@ fun FeedCarousel(
         shelf.items.isNotEmpty() && shelf.items.all { MediaActionHandler.isArtist(it) || MediaActionHandler.isUserProfile(it) }
     }
 
-    val isCompactGrid = remember(shelf.id, shelf.type, shelf.items, isArtistCarousel) {
-        shelf.id == "local_play_again" || (
-            shelf.type != "chart_artists" &&
+    val isCompactGrid = remember(shelf.type, shelf.items, isArtistCarousel) {
+        shelf.type != "chart_artists" &&
+            shelf.type != "hero_cards" &&
             !isArtistCarousel &&
             shelf.items.isNotEmpty() &&
             shelf.items.all {
@@ -104,7 +112,6 @@ fun FeedCarousel(
                     MediaActionHandler.isGenre(it)
             } &&
             (shelf.items.any { it.trackType == "song" || it.trackType == null || it.trackType == "device_local" } || shelf.type == "grid")
-        )
     }
 
     val isPlayableShelf = remember(shelf.id, shelf.type, shelf.items) {
@@ -140,8 +147,20 @@ fun FeedCarousel(
                     screenWidth = screenWidth,
                     onTrackClick = onTrackClick,
                     onMoreClick = onMoreClick,
+                    onAutoMixClick = onAutoMixClick,
+                    onAutoMixLongClick = onAutoMixLongClick,
                     playerRepository = playerRepository,
                     downloadRepository = downloadRepository
+                )
+            }
+            shelf.type == "hero_cards" -> {
+                HeroCardsCarousel(
+                    displayItems = displayItems,
+                    screenWidth = screenWidth,
+                    playerRepository = playerRepository,
+                    downloadRepository = downloadRepository,
+                    onTrackClick = onTrackClick,
+                    onMoreClick = onMoreClick
                 )
             }
             shelf.type == "banner_cards" -> {
@@ -381,6 +400,8 @@ private fun CollectionCardsCarousel(
     screenWidth: Dp,
     onTrackClick: (Track) -> Unit,
     onMoreClick: ((Track) -> Unit)?,
+    onAutoMixClick: ((seedTrackId: String) -> Unit)?,
+    onAutoMixLongClick: ((seedTrackId: String) -> Unit)?,
     playerRepository: PlayerRepository,
     downloadRepository: com.hypermusic.core.data.repository.DownloadRepository
 ) {
@@ -389,14 +410,14 @@ private fun CollectionCardsCarousel(
     fun playMixCard(mixTrack: Track) {
         val endpoint = mixTrack.radioEndpoint
         val tracks = MediaActionHandler.filterPlayableTracks(mixTrack.previewTracks.orEmpty())
-        if (endpoint != null) {
-            playerRepository.startMix(mixTrack.title, endpoint, tracks.firstOrNull(), fallbackTracks = tracks)
-        } else if (tracks.isNotEmpty()) {
+        if (tracks.isNotEmpty()) {
             playerRepository.playTracks(
                 tracks,
                 source = PlaybackSource(PlaybackSource.Kind.MIX, mixTrack.title, mixTrack.id),
                 requireOfflineWhenDisconnected = true
             )
+        } else if (endpoint != null) {
+            playerRepository.startMix(mixTrack.title, endpoint, null, fallbackTracks = tracks)
         }
     }
 
@@ -407,6 +428,8 @@ private fun CollectionCardsCarousel(
                 collectionTrack = item,
                 isMixShelf = isMixShelf,
                 onPlayMixCard = ::playMixCard,
+                onAutoMixClick = onAutoMixClick,
+                onAutoMixLongClick = onAutoMixLongClick,
                 onTrackClick = onTrackClick,
                 onMoreClick = onMoreClick,
                 playerRepository = playerRepository,
@@ -433,6 +456,8 @@ private fun CollectionCardsCarousel(
                     isMixShelf = isMixShelf,
                     reservedPreviewSlots = reservedPreviewSlots,
                     onPlayMixCard = ::playMixCard,
+                    onAutoMixClick = onAutoMixClick,
+                    onAutoMixLongClick = onAutoMixLongClick,
                     onTrackClick = onTrackClick,
                     onMoreClick = onMoreClick,
                     playerRepository = playerRepository,
@@ -449,6 +474,8 @@ private fun CollectionCarouselCardItem(
     collectionTrack: Track,
     isMixShelf: Boolean,
     onPlayMixCard: (Track) -> Unit,
+    onAutoMixClick: ((seedTrackId: String) -> Unit)?,
+    onAutoMixLongClick: ((seedTrackId: String) -> Unit)?,
     onTrackClick: (Track) -> Unit,
     onMoreClick: ((Track) -> Unit)?,
     playerRepository: PlayerRepository,
@@ -461,16 +488,23 @@ private fun CollectionCarouselCardItem(
         modifier = modifier,
         reservedPreviewSlots = reservedPreviewSlots,
         onCardClick = {
-            if (isMixShelf) {
-                onPlayMixCard(collectionTrack)
-            } else {
-                onTrackClick(collectionTrack)
+            when {
+                isMixShelf && collectionTrack.id.startsWith(AUTO_MIX_ID_PREFIX) -> {
+                    onAutoMixClick?.invoke(collectionTrack.id.removePrefix(AUTO_MIX_ID_PREFIX))
+                        ?: onPlayMixCard(collectionTrack)
+                }
+                isMixShelf -> onPlayMixCard(collectionTrack)
+                else -> onTrackClick(collectionTrack)
             }
         },
-        onCardLongClick = if (!isMixShelf && onMoreClick != null) {
-            { onMoreClick.invoke(collectionTrack) }
-        } else {
-            null
+        onCardLongClick = when {
+            isMixShelf && collectionTrack.id.startsWith(AUTO_MIX_ID_PREFIX) && onAutoMixLongClick != null -> {
+                { onAutoMixLongClick.invoke(collectionTrack.id.removePrefix(AUTO_MIX_ID_PREFIX)) }
+            }
+            !isMixShelf && onMoreClick != null -> {
+                { onMoreClick.invoke(collectionTrack) }
+            }
+            else -> null
         },
         onPlayAllClick = {
             if (isMixShelf) {
@@ -589,9 +623,163 @@ private fun BannerCard(
         onActionClick = onPlayClick,
         modifier = modifier,
         fallbackTrackType = item.trackType,
-        clickLabel = if (item.id == "home_daily_discover") "Play ${item.title}" else "Open ${item.title}",
+        clickLabel = "Open ${item.title}",
         actionContentDescription = "Play ${item.title}"
     )
+}
+
+private val HeroCardTopScrim = Brush.verticalGradient(
+    0.00f to Color.Black.copy(alpha = 0.72f),
+    0.28f to Color.Black.copy(alpha = 0.42f),
+    0.54f to Color.Transparent
+)
+
+@Composable
+private fun HeroCardsCarousel(
+    displayItems: List<Track>,
+    screenWidth: Dp,
+    playerRepository: PlayerRepository,
+    downloadRepository: com.hypermusic.core.data.repository.DownloadRepository,
+    onTrackClick: (Track) -> Unit,
+    onMoreClick: ((Track) -> Unit)?
+) {
+    if (displayItems.size == 1) {
+        val item = displayItems.first()
+        SingleShelfCardBox { cardModifier ->
+            HeroTrackCard(
+                track = item,
+                playerRepository = playerRepository,
+                downloadRepository = downloadRepository,
+                onClick = { onTrackClick(item) },
+                onMoreClick = onMoreClick,
+                modifier = cardModifier
+            )
+        }
+    } else {
+        val cardWidth = minOf(screenWidth * 0.86f, 340.dp)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(
+                items = displayItems,
+                key = { "hero_card_${it.id}" }
+            ) { track ->
+                HeroTrackCard(
+                    track = track,
+                    playerRepository = playerRepository,
+                    downloadRepository = downloadRepository,
+                    onClick = { onTrackClick(track) },
+                    onMoreClick = onMoreClick,
+                    modifier = Modifier.width(cardWidth)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HeroTrackCard(
+    track: Track,
+    playerRepository: PlayerRepository,
+    downloadRepository: com.hypermusic.core.data.repository.DownloadRepository,
+    onClick: () -> Unit,
+    onMoreClick: ((Track) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val isCurrentTrack by rememberIsCurrentTrack(track.id, playerRepository)
+    val isPlaying = if (isCurrentTrack) {
+        val playing by playerRepository.isPlaying.collectAsState()
+        playing
+    } else false
+    val subtitleText = track.subtitleOverride?.takeIf { it.isNotBlank() } ?: track.artist
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(ShapeLg)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(),
+                onClick = onClick,
+                onLongClick = onMoreClick?.let { callback -> { callback(track) } }
+            )
+            .then(
+                if (isCurrentTrack) {
+                    Modifier.semantics {
+                        stateDescription = if (isPlaying) "Playing" else "Current track, paused"
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        MediaArtwork(
+            imageUrl = track.artwork,
+            contentDescription = track.title,
+            trackType = track.trackType,
+            isDeviceLocal = track.isDeviceLocal,
+            contentScale = ContentScale.Crop,
+            quality = ArtworkQuality.HERO,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isCurrentTrack) {
+            AnimatedEQ(
+                isPlaying = isPlaying,
+                color = Color.White,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(HeroCardTopScrim)
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitleText.isNotBlank() || track.isExplicitContent) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    MediaSubtitleText(
+                        text = subtitleText,
+                        isExplicit = track.isExplicitContent,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.84f)
+                    )
+                }
+            }
+            if (onMoreClick != null) {
+                FeedTrackMoreButton(
+                    trackId = track.id,
+                    downloadRepository = downloadRepository,
+                    onClick = { onMoreClick(track) },
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -935,7 +1123,8 @@ private fun FeedTrackMoreButton(
     trackId: String,
     downloadRepository: com.hypermusic.core.data.repository.DownloadRepository,
     onClick: () -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    tint: Color = MaterialTheme.colorScheme.onBackground
 ) {
     val entry by rememberDownloadEntry(trackId, downloadRepository)
     MediaMoreButton(
@@ -943,7 +1132,7 @@ private fun FeedTrackMoreButton(
         downloadProgress = entry?.progress?.div(100f),
         downloadStatus = entry?.status,
         iconSize = 20.dp,
-        tint = MaterialTheme.colorScheme.onBackground,
+        tint = tint,
         modifier = modifier
     )
 }
@@ -957,7 +1146,9 @@ private fun FeedTrackCard(
     onMoreClick: ((Track) -> Unit)?
 ) {
     val isCurrentTrack by rememberIsCurrentTrack(track.id, playerRepository)
-    val entry by rememberDownloadEntry(track.id, downloadRepository)
+    val showDownloadStatus = onMoreClick != null &&
+        (track.trackType == "video" || MediaActionHandler.isPodcastEpisode(track))
+    val entry = if (showDownloadStatus) rememberDownloadEntry(track.id, downloadRepository).value else null
     val isPlaying = if (isCurrentTrack) {
         val playing by playerRepository.isPlaying.collectAsState()
         playing
@@ -966,9 +1157,9 @@ private fun FeedTrackCard(
         track = track,
         onClick = onClick,
         onMoreClick = onMoreClick,
+        downloadProgress = entry?.progress?.div(100f),
+        downloadStatus = entry?.status,
         isCurrentTrack = isCurrentTrack,
         isPlaying = isPlaying,
-        downloadProgress = entry?.progress?.div(100f),
-        downloadStatus = entry?.status
     )
 }

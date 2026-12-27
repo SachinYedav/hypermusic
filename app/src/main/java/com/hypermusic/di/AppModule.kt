@@ -3,6 +3,7 @@ package com.hypermusic.di
 import androidx.room.Room
 import com.hypermusic.core.audio.EqualizerManager
 import com.hypermusic.core.data.local.AppDatabase
+import com.hypermusic.core.data.repository.CustomMixRepository
 import com.hypermusic.core.data.repository.DeviceMediaRepository
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
@@ -20,12 +21,16 @@ import com.hypermusic.core.ringtone.RingtoneExporter
 import com.hypermusic.core.ringtone.RingtoneSourceResolver
 import com.hypermusic.core.ringtone.RingtoneTempRegistry
 import com.hypermusic.core.ringtone.SystemRingtoneWriter
+import com.hypermusic.core.utils.MixArtworkGenerator
 import com.hypermusic.feature.widget.manager.WidgetUpdateManager
 import com.hypermusic.feature.equalizer.EqualizerViewModel
+import com.hypermusic.feature.explore.ExploreHomeViewModel
 import com.hypermusic.feature.explore.ExploreViewModel
 import com.hypermusic.feature.home.HomeViewModel
 import com.hypermusic.feature.library.HistoryViewModel
 import com.hypermusic.feature.library.LibraryViewModel
+import com.hypermusic.feature.mix.CreateMixViewModel
+import com.hypermusic.feature.mix.MixDetailViewModel
 import com.hypermusic.feature.player.PlayerViewModel
 import com.hypermusic.feature.ringtone.RingtoneEditorViewModel
 import com.hypermusic.feature.search.SearchViewModel
@@ -51,6 +56,7 @@ val appModule = module {
 
     single { NetworkClient }
     single { YouTubeMusicEngine }
+    single { MixArtworkGenerator(androidContext()) }
     single<MusicService> { HyperMusicExtractorService(get()) }
 
     single {
@@ -63,7 +69,8 @@ val appModule = module {
             AppDatabase.MIGRATION_1_2,
             AppDatabase.MIGRATION_2_3,
             AppDatabase.MIGRATION_3_4,
-            AppDatabase.MIGRATION_4_5
+            AppDatabase.MIGRATION_4_5,
+            AppDatabase.MIGRATION_5_6
         )
         .fallbackToDestructiveMigrationOnDowngrade()
         .build()
@@ -83,6 +90,7 @@ val appModule = module {
     single { get<AppDatabase>().playbackEventDao() }
     single { get<AppDatabase>().searchHistoryDao() }
     single { get<AppDatabase>().recognitionHistoryDao() }
+    single { get<AppDatabase>().customMixDao() }
     single { com.hypermusic.core.data.repository.SearchHistoryRepository(get(), get()) }
 
     single { com.hypermusic.core.data.repository.DownloadAvailability(get(), get()) }
@@ -93,6 +101,20 @@ val appModule = module {
     single { LocalMediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.hypermusic.core.data.repository.DiscoveryRepository(get(), get(), get()) }
     single { com.hypermusic.core.data.repository.StatsRepository(get(), get(), get()) }
+    single {
+        CustomMixRepository(
+            customMixDao = get(),
+            musicService = get(),
+            discoveryRepository = get(),
+            trackDao = get(),
+            historyDao = get(),
+            artistDao = get(),
+            recentCollectionDao = get(),
+            preferencesManager = get(),
+            mixArtworkGenerator = get(),
+            speedDialDao = get()
+        )
+    }
     single { DownloadRepository(androidContext(), get(), get(), get(), get()) }
     single { DeviceMediaRepository(androidContext()) }
     single { com.hypermusic.core.data.repository.AppUpdateRepository(androidContext()) }
@@ -139,7 +161,7 @@ val appModule = module {
         )
     }
 
-    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { SearchViewModel(get(), get()) }
     viewModel<com.hypermusic.feature.search.recognition.SongRecognitionViewModel> {
         val searchHistoryRepository = get<com.hypermusic.core.data.repository.SearchHistoryRepository>()
@@ -164,12 +186,15 @@ val appModule = module {
             playerRepository = get()
         )
     }
+    viewModel { ExploreHomeViewModel(get()) }
     viewModel { ExploreViewModel(get(), get()) }
     viewModel { CollectionViewModel(get(), get(), get()) }
     viewModel { CatalogViewModel(get(), get()) }
     viewModel { ArtistViewModel(get(), get(), get()) }
     viewModel { SongCreditsViewModel(get(), get()) }
-    viewModel { LibraryViewModel(get(), get(), get()) }
+    viewModel { LibraryViewModel(get(), get(), get(), customMixRepository = get()) }
+    viewModel { CreateMixViewModel(get()) }
+    viewModel { MixDetailViewModel(get(), get(), get()) }
     viewModel { HistoryViewModel(get(), get(), get()) }
     viewModel { StatsViewModel(get()) }
     viewModel { StatsLeaderboardViewModel(get(), get()) }
@@ -178,5 +203,5 @@ val appModule = module {
     viewModel { RingtoneEditorViewModel(get(), get(), get(), get(), get(), get(), get()) }
 
     single { GlobalToastViewModel() }
-    single { ActionSheetViewModel(get(), get(), get(), get(), get(), get()) }
+    single { ActionSheetViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
 }

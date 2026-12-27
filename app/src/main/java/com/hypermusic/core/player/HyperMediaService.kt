@@ -65,7 +65,7 @@ class HyperMediaService : MediaSessionService() {
         val music = koin.get<com.hypermusic.core.domain.MusicService>()
         val mediaSourceFactory = VideoPlaybackSourceFactory(progressiveFactory, dataSourceFactory, this) { request ->
             val settings = preferencesManager.userSettingsFlow.first()
-            val quality = if (settings.dataSaverEnabled) "data_saver" else settings.streamQuality
+            val quality = resolveEffectiveStreamQuality(this, settings)
             resolvePlaybackSource(this, request, quality, downloads, music)
         }
 

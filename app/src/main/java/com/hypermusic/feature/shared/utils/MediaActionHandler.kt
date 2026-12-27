@@ -1,6 +1,7 @@
 package com.hypermusic.feature.shared.utils
 
 import com.hypermusic.core.player.PlaybackSource
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.player.PlayerRepository
@@ -26,13 +27,17 @@ object MediaActionHandler {
 
     fun isAlbum(track: Track): Boolean = track.trackType == "album"
 
+    fun isCustomMix(track: Track): Boolean =
+        track.trackType == "custom_mix" ||
+        track.id.startsWith(CUSTOM_MIX_ID_PREFIX)
+
     fun isGenre(track: Track): Boolean =
         track.trackType == "genre" ||
         track.id.startsWith("FEmusic_genre") ||
         track.id.startsWith("FEmusic_moods")
 
     fun isPlayable(track: Track): Boolean =
-        !isPodcastShow(track) && !isArtist(track) && !isUserProfile(track) && !isPlaylist(track) && !isAlbum(track) && !isGenre(track)
+        !isPodcastShow(track) && !isArtist(track) && !isUserProfile(track) && !isPlaylist(track) && !isAlbum(track) && !isCustomMix(track) && !isGenre(track)
 
     fun extractBrowseId(endpoint: String): String =
         if (endpoint.contains("|||")) endpoint.substringBefore("|||") else endpoint

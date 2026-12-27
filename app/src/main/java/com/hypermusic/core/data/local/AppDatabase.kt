@@ -27,9 +27,10 @@ import com.hypermusic.core.data.local.entity.*
         SpeedDialItemEntity::class,
         PlaybackEventEntity::class,
         SearchHistoryEntity::class,
-        RecognitionHistoryEntity::class
+        RecognitionHistoryEntity::class,
+        CustomMixEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -47,8 +48,31 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playbackEventDao(): PlaybackEventDao
     abstract fun searchHistoryDao(): SearchHistoryDao
     abstract fun recognitionHistoryDao(): RecognitionHistoryDao
+    abstract fun customMixDao(): CustomMixDao
 
     companion object {
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `CustomMixes` (
+                        `mixId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `seedsJson` TEXT NOT NULL,
+                        `variety` TEXT NOT NULL,
+                        `discovery` TEXT NOT NULL,
+                        `selectedFilterLabel` TEXT,
+                        `artworkUrlsJson` TEXT NOT NULL,
+                        `cachedTracksJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`mixId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

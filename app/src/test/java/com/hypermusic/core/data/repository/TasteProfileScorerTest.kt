@@ -487,12 +487,9 @@ class TasteProfileScorerTest {
         )
         assertNotNull(discover)
         assertEquals("home_daily_discover", discover!!.id)
-        assertEquals("banner_cards", discover.type)
-        val discoverTrack = discover.items.single()
+        assertEquals("hero_cards", discover.type)
         assertEquals("Daily Discover", discover.title)
-        assertEquals(discover.title, discoverTrack.title)
-        assertEquals("Alpha, Beta, Gamma", discoverTrack.artist)
-        assertEquals(listOf("new1", "new2", "new3", "new4"), discoverTrack.previewTracks?.map { it.id })
+        assertEquals(listOf("new1", "new2", "new3", "new4"), discover.items.map { it.id })
     }
 
     @Test
@@ -609,5 +606,50 @@ class TasteProfileScorerTest {
         )
         assertEquals("Videos", fallbackVideos!!.headerSubtitle)
         assertEquals("carousel", fallbackVideos.type)
+    }
+
+    @Test
+    fun trackScoringAppliesCompletionBoostAndSkipPenaltyFlooredAtZero() {
+        val now = 1_000_000_000L
+        val signals = listOf(
+            TrackSignal(song("completed"), playCount = 2, lastPlayedAt = now, totalListenTimeMs = 120_000L, isLiked = false, completeCount = 5),
+            TrackSignal(song("baseline"), playCount = 2, lastPlayedAt = now, totalListenTimeMs = 120_000L, isLiked = false),
+            TrackSignal(song("skipped"), playCount = 2, lastPlayedAt = now, totalListenTimeMs = 120_000L, isLiked = false, skipCount = 5),
+            TrackSignal(song("floored"), playCount = 0, lastPlayedAt = 0L, totalListenTimeMs = 0L, isLiked = false, skipCount = 10)
+        )
+
+        val ranked = TasteProfileScorer.scoreTrackSeeds(signals, likedTracks = emptyList(), nowMs = now)
+        assertEquals(listOf("completed", "baseline", "skipped", "floored"), ranked.map { it.track.id })
+
+        val byId = ranked.associateBy { it.track.id }
+        assertTrue(byId.getValue("completed").score > byId.getValue("baseline").score)
+        assertTrue(byId.getValue("skipped").score < byId.getValue("baseline").score)
+        assertEquals(0.0, byId.getValue("floored").score, 0.0001)
+    }
+
+    @Test
+    fun pickMixSeedsRotatesUniqueArtistsWhenOffsetIsNonZero() {
+        val seeds = listOf(
+            ScoredTrackSeed(song("t1", artistId = "UC_art1_000001", artistName = "Artist A"), 40.0),
+            ScoredTrackSeed(song("t2", artistId = "UC_art1_000001", artistName = "Artist A"), 35.0),
+            ScoredTrackSeed(song("t3", artistId = "UC_art2_000002", artistName = "Artist B"), 30.0),
+            ScoredTrackSeed(song("t4", artistId = "UC_art3_000003", artistName = "Artist C"), 20.0),
+            ScoredTrackSeed(song("t5", artistId = "UC_art4_000004", artistName = "Artist D"), 10.0)
+        )
+
+        val rot0 = TasteProfileScorer.pickMixSeeds(seeds, limit = 3, rotationOffset = 0)
+        val rot1 = TasteProfileScorer.pickMixSeeds(seeds, limit = 3, rotationOffset = 1)
+        val rot2 = TasteProfileScorer.pickMixSeeds(seeds, limit = 3, rotationOffset = 2)
+        val rotNeg = TasteProfileScorer.pickMixSeeds(seeds, limit = 3, rotationOffset = -1)
+
+        assertEquals(listOf("t1", "t3", "t4"), rot0.map { it.track.id })
+        assertEquals(listOf("t3", "t4", "t5"), rot1.map { it.track.id })
+        assertEquals(listOf("t4", "t5", "t1"), rot2.map { it.track.id })
+        assertEquals(listOf("t5", "t1", "t3"), rotNeg.map { it.track.id })
+
+        listOf(rot0, rot1, rot2, rotNeg).forEach { pick ->
+            val artistIds = pick.mapNotNull { it.track.artists?.firstOrNull()?.id }
+            assertEquals(artistIds.size, artistIds.toSet().size)
+        }
     }
 }

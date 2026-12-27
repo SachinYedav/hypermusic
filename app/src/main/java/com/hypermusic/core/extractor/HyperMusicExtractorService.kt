@@ -157,7 +157,7 @@ class HyperMusicExtractorService(private val preferencesManager: PreferencesMana
             val hl = getLanguage()
             val region = getRegion()
             val gl = countryCode ?: region
-            val formData = if (browseId == "FEmusic_charts" && !gl.isNullOrBlank()) listOf(gl) else null
+            val formData = if (browseId.substringBefore("|||") == "FEmusic_charts" && !gl.isNullOrBlank()) listOf(gl) else null
             val shelves = YouTubeMusicEngine.getExplorePage(browseId, hl, gl, formData)
             val explicitAllowed = isExplicitAllowed()
             
@@ -496,7 +496,8 @@ internal fun com.hypermusic.core.extractor.models.BrowseItem.toUiTrack(explicitA
     chartRank = chartRank,
     chartTrend = chartTrend,
     creatorAvatarUrl = creatorAvatarUrl,
-    previewTracks = previewTracks?.filter { explicitAllowed || !it.isExplicit }?.map { it.toUiTrack(explicitAllowed) }
+    previewTracks = previewTracks?.filter { explicitAllowed || !it.isExplicit }?.map { it.toUiTrack(explicitAllowed) },
+    accentColor = accentColor
 )
 
 private fun com.hypermusic.core.extractor.models.ExtractedEntity.toDomain(): ArtistInfo =

@@ -8,6 +8,8 @@ import com.hypermusic.core.model.SongRecognitionMatch
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.core.recognition.SongRecognizer
+import com.hypermusic.core.recognition.recognitionError
+import com.hypermusic.core.recognition.recognitionWarn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -62,7 +64,8 @@ sealed interface SongRecognitionUiState {
 
     data class Listening(
         val amplitude: Float = 0f,
-        val elapsedMs: Long = 0L
+        val elapsedMs: Long = 0L,
+        val isMatching: Boolean = false
     ) : SongRecognitionUiState
 
     data class Matched(
@@ -70,7 +73,8 @@ sealed interface SongRecognitionUiState {
     ) : SongRecognitionUiState
 
     data class Error(
-        val reason: SongRecognitionError
+        val reason: SongRecognitionError,
+        val retryAfterSeconds: Long? = null
     ) : SongRecognitionUiState
 }
 
@@ -114,28 +118,42 @@ class SongRecognitionViewModel(
                         is RecognitionStage.Listening -> {
                             _uiState.value = SongRecognitionUiState.Listening(
                                 amplitude = stage.amplitude,
-                                elapsedMs = stage.elapsedMs
+                                elapsedMs = stage.elapsedMs,
+                                isMatching = false
                             )
                         }
                         is RecognitionStage.Matching -> {
                             _uiState.value = SongRecognitionUiState.Listening(
                                 amplitude = stage.amplitude,
-                                elapsedMs = stage.elapsedMs
+                                elapsedMs = stage.elapsedMs,
+                                isMatching = true
                             )
                         }
                         is RecognitionStage.Matched -> {
                             _uiState.value = SongRecognitionUiState.Matched(stage.match)
-                            scope.launch { runCatching { onMatchRecorded(stage.match) } }
+                            scope.launch {
+                                try {
+                                    onMatchRecorded(stage.match)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (e: Exception) {
+                                    recognitionWarn("SongRecognitionViewModel", "Failed to record recognized match", e)
+                                }
+                            }
                         }
                         is RecognitionStage.Failed -> {
-                            _uiState.value = SongRecognitionUiState.Error(stage.error)
+                            _uiState.value = SongRecognitionUiState.Error(
+                                reason = stage.error,
+                                retryAfterSeconds = stage.retryAfterSeconds
+                            )
                         }
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                _uiState.value = SongRecognitionUiState.Error(SongRecognitionError.NETWORK_ERROR)
+            } catch (e: Exception) {
+                recognitionError("SongRecognitionViewModel", "Unexpected recognition error", e)
+                _uiState.value = SongRecognitionUiState.Error(SongRecognitionError.SERVICE_ERROR)
             }
         }
     }

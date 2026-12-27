@@ -11,9 +11,12 @@ import com.hypermusic.core.data.local.entity.SpeedDialItemEntity
 import com.hypermusic.core.data.local.entity.SpeedDialStatus
 import com.hypermusic.core.data.mapper.toDomain
 import com.hypermusic.core.data.mapper.toDomainTrack
+import com.hypermusic.core.model.AUTO_MIX_ID_PREFIX
 import com.hypermusic.core.model.ArtistDetails
 import com.hypermusic.core.model.ArtistInfo
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
+import com.hypermusic.core.model.CustomMix
 import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.normalizedArtistCredits
@@ -26,7 +29,9 @@ data class TrackSignal(
     val playCount: Int,
     val lastPlayedAt: Long,
     val totalListenTimeMs: Long,
-    val isLiked: Boolean
+    val isLiked: Boolean,
+    val skipCount: Int = 0,
+    val completeCount: Int = 0
 )
 
 data class ScoredTrackSeed(
@@ -99,7 +104,9 @@ object TasteProfileScorer {
                 totalListenTimeMs = signal.totalListenTimeMs,
                 lastPlayedAt = signal.lastPlayedAt,
                 isLiked = isLiked,
-                nowMs = nowMs
+                nowMs = nowMs,
+                skipCount = signal.skipCount,
+                completeCount = signal.completeCount
             )
             byId[track.id] = ScoredTrackSeed(track, score)
         }
@@ -123,7 +130,9 @@ object TasteProfileScorer {
         totalListenTimeMs: Long,
         lastPlayedAt: Long,
         isLiked: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        skipCount: Int = 0,
+        completeCount: Int = 0
     ): Double {
         val plays = min(playCount.coerceAtLeast(0), 20) * 1.5
         val minutes = min((totalListenTimeMs.coerceAtLeast(0L) / 60_000.0), 45.0) * 0.8
@@ -136,7 +145,9 @@ object TasteProfileScorer {
             else -> 0.0
         }
         val likeBoost = if (isLiked) 10.0 else 0.0
-        return plays + minutes + recency + likeBoost
+        val completeBoost = min(completeCount.coerceAtLeast(0), 10) * 1.0
+        val skipPenalty = min(skipCount.coerceAtLeast(0), 10) * 2.0
+        return (plays + minutes + recency + likeBoost + completeBoost - skipPenalty).coerceAtLeast(0.0)
     }
 
     fun scoreArtistSeeds(
@@ -564,25 +575,35 @@ object TasteProfileScorer {
         return (primary + overflow).take(targetCount)
     }
 
-    /** Keeps one seed per known lead artist. */
+    /** Keeps one seed per known lead artist, rotating across candidates when [rotationOffset] is non-zero. */
     fun pickMixSeeds(
         trackSeeds: List<ScoredTrackSeed>,
-        limit: Int = 3
+        limit: Int = 3,
+        rotationOffset: Int = 0
     ): List<ScoredTrackSeed> {
         if (limit <= 0) return emptyList()
-        val chosen = mutableListOf<ScoredTrackSeed>()
+        val uniqueCandidates = mutableListOf<ScoredTrackSeed>()
         val usedArtists = mutableSetOf<String>()
         for (seed in trackSeeds) {
             if (!isMusicSeedCandidate(seed.track)) continue
             val artistKey = leadArtistKey(seed.track)
             if (artistKey != null && !usedArtists.add(artistKey)) continue
-            chosen.add(seed)
-            if (chosen.size >= limit) return chosen
+            uniqueCandidates.add(seed)
         }
-        return chosen
+        if (rotationOffset == 0 || uniqueCandidates.size <= limit) {
+            return uniqueCandidates.take(limit)
+        }
+        val start = Math.floorMod(rotationOffset, uniqueCandidates.size)
+        return List(limit) { idx -> uniqueCandidates[(start + idx) % uniqueCandidates.size] }
     }
 
-    fun buildMixCardTrack(seed: Track, rawTracks: List<Track>, allowExplicit: Boolean = true): Track? {
+    fun buildMixCardTrack(
+        seed: Track,
+        rawTracks: List<Track>,
+        allowExplicit: Boolean = true,
+        coverArtworkUrl: String? = null,
+        vibeLabel: String? = null
+    ): Track? {
         val tracks = rawTracks.asSequence()
             .filter { isMusicSeedCandidate(it) && it.id != seed.id && (allowExplicit || !it.isExplicitContent) }
             .distinctBy { it.id }
@@ -592,12 +613,18 @@ object TasteProfileScorer {
 
         val leadArtist = leadArtistDisplayName(seed)
         val title = if (leadArtist.isNotBlank()) "$leadArtist & more" else "${seed.title} Mix"
-        val subtitle = if (seed.title.isNotBlank()) "Mix • Based on ${seed.title}" else "Mix"
+        val trimmedVibe = vibeLabel?.trim().orEmpty()
+        val subtitle = when {
+            trimmedVibe.isNotEmpty() && seed.title.isNotBlank() -> "$trimmedVibe Mix • Based on ${seed.title}"
+            trimmedVibe.isNotEmpty() -> "$trimmedVibe Mix"
+            seed.title.isNotBlank() -> "Mix • Based on ${seed.title}"
+            else -> "Mix"
+        }
         return Track(
-            id = "home_mix:${seed.id}",
+            id = "$AUTO_MIX_ID_PREFIX${seed.id}",
             title = title,
             artist = subtitle,
-            artwork = diversified.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork ?: seed.artwork,
+            artwork = coverArtworkUrl ?: diversified.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork ?: seed.artwork,
             trackType = "playlist",
             radioEndpoint = RadioEndpoint.track(seed.id),
             previewTracks = diversified
@@ -621,28 +648,11 @@ object TasteProfileScorer {
         val curated = applySoftArtistDiversity(unseen, maxPerArtist = 1, targetCount = 15)
         if (curated.size < 4) return null
 
-        val artistSummary = curated.asSequence()
-            .mapNotNull { leadArtistDisplayName(it).takeIf(String::isNotBlank) }
-            .distinct()
-            .take(3)
-            .toList()
-            .joinToString(", ")
-            .ifBlank { "Fresh picks for you" }
-
         return BrowseShelf(
             id = "home_daily_discover",
             title = "Daily Discover",
-            type = "banner_cards",
-            items = listOf(
-                Track(
-                    id = "home_daily_discover",
-                    title = "Daily Discover",
-                    artist = artistSummary,
-                    artwork = curated.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork,
-                    trackType = "playlist",
-                    previewTracks = curated
-                )
-            )
+            type = "hero_cards",
+            items = curated
         )
     }
 
@@ -816,6 +826,7 @@ object TasteProfileScorer {
         savedPlaylists: List<PlaylistEntity> = emptyList(),
         savedAlbums: List<AlbumEntity> = emptyList(),
         savedPodcasts: List<PodcastEntity> = emptyList(),
+        savedCustomMixes: List<CustomMix> = emptyList(),
         precomputedTrackSeeds: List<ScoredTrackSeed>? = null,
         precomputedArtistSeeds: List<ScoredArtistSeed>? = null,
         decodePreviewTracks: (String) -> List<Track> = { emptyList() },
@@ -829,6 +840,7 @@ object TasteProfileScorer {
         val savedPlaylistsById = savedPlaylists.associateBy { it.playlistId }
         val savedAlbumsById = savedAlbums.associateBy { it.albumId }
         val savedPodcastsById = savedPodcasts.associateBy { it.podcastId }
+        val savedCustomMixesById = savedCustomMixes.associateBy { "$CUSTOM_MIX_ID_PREFIX${it.mixId}" }
 
         val pinnedEntries = speedDialEntries
             .asSequence()
@@ -869,6 +881,20 @@ object TasteProfileScorer {
                         title = saved?.title?.takeIf { it.isNotBlank() } ?: restored.title,
                         artwork = saved?.artworkUrl?.takeIf { it.isNotBlank() } ?: restored.artwork,
                         trackType = "podcast",
+                        previewTracks = null
+                    )
+                }
+                "custom_mix" -> {
+                    val saved = savedCustomMixesById[restored.id]
+                    val savedSubtitle = saved?.let {
+                        if (it.tracks.size == 1) "Mix • 1 song" else "Mix • ${it.tracks.size} songs"
+                    }
+                    val savedArtwork = saved?.let { it.artworkUrls.firstOrNull() ?: it.tracks.firstOrNull()?.artwork }
+                    restored.copy(
+                        title = saved?.title?.takeIf { it.isNotBlank() } ?: restored.title,
+                        artist = savedSubtitle ?: restored.artist,
+                        artwork = savedArtwork?.takeIf { it.isNotBlank() } ?: restored.artwork,
+                        trackType = "custom_mix",
                         previewTracks = null
                     )
                 }
@@ -1111,7 +1137,7 @@ object TasteProfileScorer {
     private fun countLabel(count: Int, singular: String): String =
         if (count == 1) "1 $singular" else "$count ${singular}s"
 
-    private fun leadArtistDisplayName(track: Track): String {
+    internal fun leadArtistDisplayName(track: Track): String {
         val structured = track.artists.normalizedArtistCredits().firstOrNull { !it.isUserProfile }?.name
         val candidate = (structured ?: track.artist.substringBefore(",").substringBefore("&")).trim()
         return candidate.takeUnless { it.equals("Unknown Artist", ignoreCase = true) }.orEmpty()

@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.hypermusic.BuildConfig
 import com.hypermusic.core.data.repository.AppUpdateRepository
 import com.hypermusic.core.model.AppUpdateData
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -25,6 +27,9 @@ class AppUpdateViewModel(
 
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
+
+    private val _errorEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val errorEvents = _errorEvents.asSharedFlow()
 
     init {
         checkForUpdates()
@@ -47,9 +52,9 @@ class AppUpdateViewModel(
                     }
                 },
                 onFailure = { error ->
-                    _uiState.value = UpdateUiState.Error(
-                        error.message ?: "Failed to check for updates. Check internet connection."
-                    )
+                    val message = error.message ?: "Failed to check for updates. Check internet connection."
+                    _uiState.value = UpdateUiState.Error(message)
+                    _errorEvents.tryEmit(message)
                 }
             )
         }

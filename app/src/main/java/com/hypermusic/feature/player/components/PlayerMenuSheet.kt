@@ -1,10 +1,8 @@
 package com.hypermusic.feature.player.components
 
 import com.hypermusic.core.model.canOpenAlbum
-import com.hypermusic.core.model.canOpenArtist
 import com.hypermusic.core.model.canStartMusicMix
 import com.hypermusic.core.model.canViewSongCredits
-import com.hypermusic.core.model.normalizedArtistCredits
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,10 +46,7 @@ fun PlayerMenuSheet(
     track: Track?,
     onStartMix: (Track) -> Unit,
     onDismissRequest: () -> Unit,
-    onOpenRelated: () -> Unit,
-    onNavigateToEqualizer: () -> Unit,
     onSetAsRingtone: (Track) -> Unit = {},
-    onGoToArtist: (Track) -> Unit,
     onGoToAlbum: (Track) -> Unit,
     onGoToPodcastShow: ((Track) -> Unit)? = null,
     onClearQueue: () -> Unit,
@@ -133,13 +128,6 @@ fun PlayerMenuSheet(
             val isDeviceTrack = track?.isDeviceOrigin() == true
             LazyColumn {
                 if (!isDeviceTrack) {
-                    item(key = "related") {
-                        PlayerMenuItemRow(
-                            icon = AppIcons.AudioWaveform,
-                            label = "Related & Recommendations",
-                            onClick = onOpenRelated
-                        )
-                    }
                     if (track != null && track.canStartMusicMix()) {
                         item(key = "start_mix") {
                             PlayerMenuItemRow(icon = AppIcons.Radio, label = "Start mix", onClick = { onStartMix(track) })
@@ -164,17 +152,6 @@ fun PlayerMenuSheet(
                             )
                         }
                     } else {
-                        if (track != null && track.canOpenArtist()) {
-                            val singleArtist = track.artists.normalizedArtistCredits().singleOrNull()
-                            val isUserProfile = singleArtist?.isUserProfile == true
-                            item(key = "artist") {
-                                PlayerMenuItemRow(
-                                    icon = if (isUserProfile) AppIcons.User else AppIcons.ArtistNote,
-                                    label = if (isUserProfile) "Go to Profile" else "Go to Artist",
-                                    onClick = { onGoToArtist(track) }
-                                )
-                            }
-                        }
                         if (track != null && track.canOpenAlbum()) {
                             item(key = "album") {
                                 PlayerMenuItemRow(
@@ -204,13 +181,6 @@ fun PlayerMenuSheet(
                             onClick = onOpenPlaybackSpeed
                         )
                     }
-                }
-                item(key = "equalizer") {
-                    PlayerMenuItemRow(
-                        icon = AppIcons.Sliders,
-                        label = "Equalizer",
-                        onClick = onNavigateToEqualizer
-                    )
                 }
                 if (track != null && canSetRingtone) {
                     item(key = "set_as_ringtone") {

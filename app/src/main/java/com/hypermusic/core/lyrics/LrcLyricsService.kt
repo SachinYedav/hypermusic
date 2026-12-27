@@ -7,26 +7,38 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+sealed interface WordSyncLookupResult {
+    data class Found(val lyrics: Lyrics) : WordSyncLookupResult
+    data object Unavailable : WordSyncLookupResult
+}
+
 /**
- * Service for fetching synchronized (karaoke-style) and plain lyrics from LRCLIB.
+ * Service for fetching word-synced, line-synced, and plain lyrics from LRCLIB.
  */
 object LrcLyricsService {
 
     private const val USER_AGENT = "HyperMusic/${BuildConfig.VERSION_NAME} (${BuildConfig.PROJECT_REPOSITORY_URL})"
+    private const val MAX_DURATION_DELTA_SECONDS = 5.0
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
     private val lrcRegex = Regex("""\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)""")
+    private val nonWordCharsRegex = Regex("""[^\p{L}\p{N}\s]""")
+    private val whitespaceRegex = Regex("""\s+""")
+    private val variantKeywords = setOf(
+        "slowed", "sped", "nightcore", "remix", "acoustic", "live",
+        "cover", "karaoke", "instrumental", "reverb", "8d", "lofi"
+    )
 
     fun fetchLyrics(
         title: String,
@@ -35,16 +47,19 @@ object LrcLyricsService {
     ): Lyrics? {
         val cleanTitle = cleanTitle(title, artist)
         val cleanArtist = cleanArtist(artist)
+        val nowMs = System.currentTimeMillis()
 
-        // Step 1: Exact lookup via /api/get
-        val exactLookup = runCatching { queryLrcLibGet(cleanTitle, cleanArtist, durationSeconds) }
+        val exactLookup = runCatching {
+            queryLrcLibGet(cleanTitle, cleanArtist, durationSeconds, nowMs, markWordSyncChecked = false)
+        }
         val exactResult = exactLookup.getOrNull()
         if (exactResult != null && exactResult.isSynced) {
             return exactResult
         }
 
-        // Step 2: Fuzzy search fallback via /api/search
-        val searchLookup = runCatching { queryLrcLibSearch(cleanTitle, cleanArtist, durationSeconds) }
+        val searchLookup = runCatching {
+            queryLrcLibSearch(cleanTitle, cleanArtist, durationSeconds, requireWordSync = false, nowMs = nowMs)
+        }
         val searchResult = searchLookup.getOrNull()
         if (searchResult != null && searchResult.isSynced) {
             return searchResult
@@ -63,7 +78,48 @@ object LrcLyricsService {
         return null
     }
 
-    private fun queryLrcLibGet(title: String, artist: String, durationSeconds: Long?): Lyrics? {
+    /**
+     * Background upgrade lookup: checks /api/get first and also checks /api/search when
+     * the exact record lacks word-level timings, enforcing duration and track-identity checks.
+     * Throws on network/HTTP failures so callers leave cache entries eligible for retry.
+     */
+    internal fun fetchWordSyncUpgrade(
+        title: String,
+        artist: String,
+        durationSeconds: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): WordSyncLookupResult {
+        val cleanTitle = cleanTitle(title, artist)
+        val cleanArtist = cleanArtist(artist)
+
+        val exactLookup = runCatching {
+            queryLrcLibGet(cleanTitle, cleanArtist, durationSeconds, nowMs, markWordSyncChecked = true)
+        }
+        val exactResult = exactLookup.getOrNull()
+        if (exactResult != null && exactResult.hasWordSync) {
+            return WordSyncLookupResult.Found(exactResult)
+        }
+
+        val searchLookup = runCatching {
+            queryLrcLibSearch(cleanTitle, cleanArtist, durationSeconds, requireWordSync = true, nowMs = nowMs)
+        }
+        val searchResult = searchLookup.getOrNull()
+        if (searchResult != null && searchResult.hasWordSync) {
+            return WordSyncLookupResult.Found(searchResult)
+        }
+
+        exactLookup.exceptionOrNull()?.let { throw it }
+        searchLookup.exceptionOrNull()?.let { throw it }
+        return WordSyncLookupResult.Unavailable
+    }
+
+    private fun queryLrcLibGet(
+        title: String,
+        artist: String,
+        durationSeconds: Long?,
+        nowMs: Long,
+        markWordSyncChecked: Boolean = true
+    ): Lyrics? {
         val queryParams = mutableListOf<String>()
         queryParams.add("track_name=${URLEncoder.encode(title, "UTF-8")}")
         queryParams.add("artist_name=${URLEncoder.encode(artist, "UTF-8")}")
@@ -83,11 +139,18 @@ object LrcLyricsService {
             if (!response.isSuccessful) throw IOException("LRCLIB HTTP ${response.code}")
             val body = response.body?.string() ?: return null
             val json = JSONObject(body)
-            parseLyricsJson(json)
+            if (json.optSafeBoolean("instrumental")) return null
+            parseLyricsJson(json, nowMs, markWordSyncChecked = markWordSyncChecked)
         }
     }
 
-    private fun queryLrcLibSearch(title: String, artist: String, durationSeconds: Long?): Lyrics? {
+    private fun queryLrcLibSearch(
+        title: String,
+        artist: String,
+        durationSeconds: Long?,
+        requireWordSync: Boolean,
+        nowMs: Long
+    ): Lyrics? {
         val query = "$title $artist".trim()
         val url = "https://lrclib.net/api/search?q=" + URLEncoder.encode(query, "UTF-8")
         val request = Request.Builder()
@@ -100,43 +163,112 @@ object LrcLyricsService {
             if (!response.isSuccessful) throw IOException("LRCLIB HTTP ${response.code}")
             val body = response.body?.string() ?: return null
             val array = JSONArray(body)
+            selectBestSearchCandidate(
+                array = array,
+                expectedTitle = title,
+                expectedArtist = artist,
+                durationSeconds = durationSeconds,
+                requireWordSync = requireWordSync,
+                nowMs = nowMs
+            )
+        }
+    }
 
-            var bestPlainCandidate: Lyrics? = null
+    internal fun selectBestSearchCandidate(
+        array: JSONArray,
+        expectedTitle: String,
+        expectedArtist: String,
+        durationSeconds: Long?,
+        requireWordSync: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Lyrics? {
+        val cleanExpectedTitle = cleanTitle(expectedTitle, expectedArtist)
+        val cleanExpectedArtist = cleanArtist(expectedArtist)
 
-            for (i in 0 until array.length()) {
-                val candidate = array.optJSONObject(i) ?: continue
-                if (candidate.optBoolean("instrumental", false)) continue
+        var bestSyncedCandidate: Lyrics? = null
+        var bestPlainCandidate: Lyrics? = null
 
-                val candidateDur = candidate.optDouble("duration", 0.0)
-                if (durationSeconds != null && durationSeconds > 0 && candidateDur > 0) {
-                    if (abs(candidateDur - durationSeconds) > 5.0) continue
-                }
+        for (i in 0 until array.length()) {
+            val candidate = array.optJSONObject(i) ?: continue
+            if (candidate.optSafeBoolean("instrumental")) continue
 
-                val lyrics = parseLyricsJson(candidate) ?: continue
+            val candidateDur = candidate.optNonNullDouble("duration")
+            if (durationSeconds != null && durationSeconds > 0 && candidateDur > 0.0) {
+                if (abs(candidateDur - durationSeconds) > MAX_DURATION_DELTA_SECONDS) continue
+            }
+
+            val candidateTrackName = candidate.optNonNullString("trackName")
+                .ifBlank { candidate.optNonNullString("name") }
+            val candidateArtistName = candidate.optNonNullString("artistName")
+            if (!isCandidateTrackMatch(cleanExpectedTitle, cleanExpectedArtist, candidateTrackName, candidateArtistName)) {
+                continue
+            }
+
+            val candidateHasWordSync = candidate.optSafeBoolean("hasWordSync")
+            if (requireWordSync && !candidateHasWordSync) continue
+
+            // Avoid parsing non-word-sync candidates once we already hold a line-synced fallback.
+            if (!candidateHasWordSync && bestSyncedCandidate != null) continue
+
+            val lyrics = parseLyricsJson(candidate, nowMs) ?: continue
+            if (lyrics.hasWordSync) {
+                return lyrics
+            }
+            if (!requireWordSync) {
                 if (lyrics.isSynced) {
-                    return lyrics
+                    if (bestSyncedCandidate == null) bestSyncedCandidate = lyrics
                 } else if (bestPlainCandidate == null) {
                     bestPlainCandidate = lyrics
                 }
             }
-            bestPlainCandidate
         }
+        return if (requireWordSync) null else (bestSyncedCandidate ?: bestPlainCandidate)
     }
 
-    private fun parseLyricsJson(json: JSONObject): Lyrics? {
-        val syncedLyrics = json.optString("syncedLyrics", "").trim()
-        val plainLyrics = json.optString("plainLyrics", "").trim()
+    internal fun parseLyricsJson(
+        json: JSONObject,
+        nowMs: Long = System.currentTimeMillis(),
+        markWordSyncChecked: Boolean = true
+    ): Lyrics? {
+        val hasWordSyncFlag = json.optSafeBoolean("hasWordSync")
+        val lyricsfile = json.optNonNullString("lyricsfile")
+        val syncedLyrics = json.optNonNullString("syncedLyrics").trim()
+        val plainLyrics = json.optNonNullString("plainLyrics").trim()
+
+        if (hasWordSyncFlag && lyricsfile.isNotBlank()) {
+            val parsed = LyricsfileParser.parse(lyricsfile)
+            if (parsed != null) {
+                val rawText = plainLyrics
+                    .ifEmpty { parsed.plainText.orEmpty() }
+                    .ifEmpty { parsed.lines.joinToString("\n") { it.text } }
+                if (isValidLyricsContent(rawText, parsed.lines)) {
+                    return Lyrics(
+                        text = rawText,
+                        source = "LRCLIB",
+                        lines = parsed.lines,
+                        isSynced = true,
+                        hasWordSync = true,
+                        offsetMs = parsed.offsetMs,
+                        wordSyncCheckedAt = nowMs
+                    )
+                }
+            }
+        }
 
         if (syncedLyrics.isNotEmpty()) {
             val lines = parseLrc(syncedLyrics)
-            val rawText = if (plainLyrics.isNotEmpty()) plainLyrics else lines.joinToString("\n") { it.text }
-            if (isValidLyricsContent(rawText, lines)) {
-                return Lyrics(
-                    text = rawText,
-                    source = "LRCLIB",
-                    lines = lines,
-                    isSynced = true
-                )
+            if (lines.isNotEmpty()) {
+                val rawText = if (plainLyrics.isNotEmpty()) plainLyrics else lines.joinToString("\n") { it.text }
+                if (isValidLyricsContent(rawText, lines)) {
+                    return Lyrics(
+                        text = rawText,
+                        source = "LRCLIB",
+                        lines = lines,
+                        isSynced = true,
+                        hasWordSync = false,
+                        wordSyncCheckedAt = if (markWordSyncChecked) nowMs else 0L
+                    )
+                }
             }
         }
 
@@ -145,11 +277,92 @@ object LrcLyricsService {
                 text = plainLyrics,
                 source = "LRCLIB",
                 lines = emptyList(),
-                isSynced = false
+                isSynced = false,
+                hasWordSync = false,
+                wordSyncCheckedAt = nowMs
             )
         }
 
         return null
+    }
+
+    internal fun isCandidateTrackMatch(
+        expectedCleanTitle: String,
+        expectedCleanArtist: String,
+        candidateTrackName: String,
+        candidateArtistName: String
+    ): Boolean {
+        val normExpectedTitle = normalizeForMatch(expectedCleanTitle)
+        val normExpectedArtist = normalizeForMatch(expectedCleanArtist)
+        if (normExpectedTitle.isEmpty()) return false
+
+        val cleanedCandidateTitle = cleanTitle(candidateTrackName, candidateArtistName)
+        val cleanedCandidateArtist = cleanArtist(candidateArtistName)
+        val normCandidateTitle = normalizeForMatch(cleanedCandidateTitle)
+        val normCandidateArtist = normalizeForMatch(cleanedCandidateArtist)
+
+        val titleMatches = isTextMatch(normExpectedTitle, normCandidateTitle)
+        if (!titleMatches) return false
+
+        val expectedVariants = normExpectedTitle.split(' ').filter { it in variantKeywords }.toSet()
+        val candidateVariants = normCandidateTitle.split(' ').filter { it in variantKeywords }.toSet()
+        if (expectedVariants != candidateVariants) return false
+
+        if (normExpectedArtist.isEmpty() || normExpectedArtist == "unknown artist") {
+            return true
+        }
+        if (normCandidateArtist.isEmpty()) return false
+
+        return isArtistMatch(normExpectedArtist, normCandidateArtist)
+    }
+
+    private fun isTextMatch(expected: String, candidate: String): Boolean {
+        if (expected.isEmpty() || candidate.isEmpty()) return false
+        if (expected == candidate) return true
+        val shorter = if (expected.length <= candidate.length) expected else candidate
+        val longer = if (expected.length > candidate.length) expected else candidate
+        if (shorter.length < 4) return false
+        val ratio = shorter.length.toDouble() / longer.length.toDouble()
+        if (ratio >= 0.6 && longer.contains(shorter)) {
+            return true
+        }
+        val expectedTokens = expected.split(' ').filter { it.isNotEmpty() }.toSet()
+        val candidateTokens = candidate.split(' ').filter { it.isNotEmpty() }.toSet()
+        if (expectedTokens.isEmpty() || candidateTokens.isEmpty()) return false
+        return expectedTokens == candidateTokens
+    }
+
+    private fun isArtistMatch(expected: String, candidate: String): Boolean {
+        if (expected == candidate) return true
+        val shorter = if (expected.length <= candidate.length) expected else candidate
+        val longer = if (expected.length > candidate.length) expected else candidate
+        if (shorter.length >= 3 && longer.contains(shorter)) {
+            return true
+        }
+        val expectedTokens = expected.split(' ').filter { it.length >= 2 }.toSet()
+        val candidateTokens = candidate.split(' ').filter { it.length >= 2 }.toSet()
+        if (expectedTokens.isEmpty() || candidateTokens.isEmpty()) return false
+        return expectedTokens.all { it in candidateTokens } || candidateTokens.all { it in expectedTokens }
+    }
+
+    internal fun normalizeForMatch(raw: String): String =
+        raw.lowercase()
+            .replace("'", "")
+            .replace("’", "")
+            .replace(nonWordCharsRegex, " ")
+            .replace(whitespaceRegex, " ")
+            .trim()
+
+    private fun JSONObject.optNonNullString(key: String): String =
+        if (!has(key) || isNull(key)) "" else optString(key, "")
+
+    private fun JSONObject.optSafeBoolean(key: String): Boolean =
+        has(key) && !isNull(key) && optBoolean(key, false)
+
+    private fun JSONObject.optNonNullDouble(key: String): Double {
+        if (!has(key) || isNull(key)) return 0.0
+        val value = optDouble(key, 0.0)
+        return if (value.isFinite()) value else 0.0
     }
 
     fun isValidLyricsContent(text: String, lines: List<LyricLine>): Boolean {

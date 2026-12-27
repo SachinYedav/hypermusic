@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hypermusic.navigation.NavigationEventBus
 import com.hypermusic.MainActivity
+import com.hypermusic.core.designsystem.components.AppInputModal
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.model.Track
@@ -214,64 +215,11 @@ fun CreatePlaylistDialog(
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "New Playlist",
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold
-                )
-            )
-        },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Playlist Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = ShapeMd,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    focusedLabelColor = MaterialTheme.colorScheme.primary
-                )
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onCreate(name.trim())
-                    }
-                },
-                shape = ShapeSm
-            ) {
-                Text(
-                    "Create",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = ShapeSm
-            ) {
-                Text(
-                    "Cancel",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
-            }
-        },
-        shape = ShapeLg,
-        containerColor = MaterialTheme.colorScheme.surface
+    AppInputModal(
+        title = "New Playlist",
+        label = "Playlist Name",
+        confirmText = "Create",
+        onConfirm = onCreate,
+        onDismiss = onDismiss
     )
 }

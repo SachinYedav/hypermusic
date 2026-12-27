@@ -1,0 +1,29 @@
+{
+  "channel": "stable",
+  "summary": "Create custom mixes, browse Explore, and follow word-synced lyrics, with refreshed Settings and Home discovery.",
+  "details": {
+    "features": [
+      "Word-synced lyrics. Words highlight in time with playback when timing is available. Matching and caching now support word-timed lyrics, and highlighting follows speed changes, seeks, pauses, and buffering.",
+      "Explore tab. Browse new releases, podcasts, charts, and moods and genres from the bottom navigation. Open Settings from the Home screen.",
+      "Create a mix. Use Create in the bottom bar to make a playlist or a mix from artists and songs. Adjust variety, discovery, and available filters, then save your mix to the library.",
+      "Settings redesign. Playback, Audio & Quality, Downloads & Storage, and Content & Privacy have dedicated sections. Theme, Widgets, App Updates, and About are available from Settings. Choose whether to check for updates on launch in App Updates. Listening Statistics is available from Library.",
+      "Cellular streaming quality. Choose a quality for mobile data separately, or use the same quality as Wi-Fi. Data Saver continues to apply its low-quality setting.",
+      "Cache limit. Choose a playback cache limit of 100 MB, 200 MB, 500 MB, or 1 GB. The new limit takes effect after restarting the app.",
+      "Loudness Boost levels. Choose a boost level when Loudness Boost is enabled and supported by your device.",
+      "History controls. Clear listening or search history from Content & Privacy, or clear listening history directly from the History screen."
+    ],
+    "improvements": [
+      "Downloads & Storage. Storage breakdown, download quality, Wi-Fi-only downloads, video podcast downloads, cache limit, and Clear/Remove actions are together on one screen. Clear and Remove are disabled when there is nothing to clear. Open these settings directly from Downloads.",
+      "Home discovery. Daily Discover now shows individual artwork cards that play the selected track. The Play Again shelf has been removed.",
+      "Home mixes. Tap a personalized mix to open its details and save it to Mixes, or long-press for actions. The play button now plays that mix's queue directly.",
+      "Player menu. Removed the duplicate Related & Recommendations, Go to Artist, and Equalizer shortcuts.",
+      "Song recognition. Improved audio capture and recognition feedback, with clearer messages for noisy audio, connection problems, and retry limits.",
+      "Interface polish. Refreshed Quick Mix and Explore and Search category cards with new gradients and larger monograms. Album, playlist, and podcast headers now adapt to wider screens and landscape layouts.",
+      "Browse cards. Removed the three-dot menu from standard square cards. Long-press to open their action sheet. Video and podcast episode cards keep their three-dot menu and download progress.",
+      "Search. Removed recent searches from the main Search screen. Tap the search bar to see your recent search history."
+    ],
+    "fixes": [
+      "Video and podcast cards. Fixed text clipping and kept subtitles directly below the title."
+    ]
+  }
+}

@@ -7,10 +7,15 @@ import com.hypermusic.core.data.local.entity.RecentCollectionEntity
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.ArtistDetails
+import com.hypermusic.core.model.AutoMixSnapshot
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.MixDiscovery
+import com.hypermusic.core.model.MixSeed
+import com.hypermusic.core.model.MixVariety
 import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.UserSettings
+import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,6 +57,7 @@ class DiscoveryRepository private constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cacheWriteMutex = Mutex()
     private val keyLocks = ConcurrentHashMap<String, Mutex>()
+    private val autoMixSnapshots = ConcurrentHashMap<String, Pair<String, AutoMixSnapshot>>()
     private val _generationFlow = MutableStateFlow(0L)
     private val refreshRotationOffset = AtomicInteger(0)
     val generationFlow: StateFlow<Long> = _generationFlow.asStateFlow()
@@ -384,21 +391,34 @@ class DiscoveryRepository private constructor(
         val requestGeneration = _generationFlow.value
         val now = clockMs()
         val locale = currentLocaleSnapshot()
+        val dayOffset = (now / DAY_MS).toInt() + refreshRotationOffset.get()
+        val vibeLabel = currentVibeLabel(now)
+        val knownTrackIds = buildKnownMixTrackIds(trackSignals, playAgainIds)
+        val likedTrackIds = likedTracks.mapTo(mutableSetOf()) { it.id }
         val trackSeeds = precomputedTrackSeeds
             ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
-        val mixSeeds = TasteProfileScorer.pickMixSeeds(trackSeeds, limit = MAX_MIX_CANDIDATE_SEEDS)
+        val mixSeeds = TasteProfileScorer.pickMixSeeds(
+            trackSeeds = trackSeeds,
+            limit = MAX_MIX_CANDIDATE_SEEDS,
+            rotationOffset = dayOffset
+        )
 
         val mixCards = mutableListOf<Track>()
         val pool = mutableListOf<Track>()
         for (seed in mixSeeds) {
             val cached = readValidEntry(mixCacheKey(seed.track.id, locale), locale.key, now) ?: continue
             if (cached.isFailure) continue
-            val tracks = decodeMixPayload(cached.payloadJson)
-                ?.let { filterTracksByExplicit(it.tracks, locale.allowExplicit) }
-                .orEmpty()
+            val tracks = decodeCachedMixTracks(cached, locale).orEmpty()
             pool.addAll(tracks)
-            if (mixCards.size < MAX_MIX_CARDS) {
-                TasteProfileScorer.buildMixCardTrack(seed.track, tracks, locale.allowExplicit)?.let(mixCards::add)
+            if (mixCards.size < MAX_MIX_CARDS && tracks.isNotEmpty()) {
+                buildAndCacheHomeMixCard(
+                    seedTrack = seed.track,
+                    rawTracks = tracks,
+                    knownTrackIds = knownTrackIds,
+                    likedTrackIds = likedTrackIds,
+                    locale = locale,
+                    vibeLabel = vibeLabel
+                )?.let(mixCards::add)
             }
         }
         collectCachedTrackDiscoveryPool(trackSeeds, locale, now, pool)
@@ -417,9 +437,17 @@ class DiscoveryRepository private constructor(
         val requestGeneration = _generationFlow.value
         val now = clockMs()
         val locale = currentLocaleSnapshot()
+        val dayOffset = (now / DAY_MS).toInt() + refreshRotationOffset.get()
+        val vibeLabel = currentVibeLabel(now)
+        val knownTrackIds = buildKnownMixTrackIds(trackSignals, playAgainIds)
+        val likedTrackIds = likedTracks.mapTo(mutableSetOf()) { it.id }
         val trackSeeds = precomputedTrackSeeds
             ?: TasteProfileScorer.scoreTrackSeeds(trackSignals, likedTracks, now, limit = 8)
-        val mixSeeds = TasteProfileScorer.pickMixSeeds(trackSeeds, limit = MAX_MIX_CANDIDATE_SEEDS)
+        val mixSeeds = TasteProfileScorer.pickMixSeeds(
+            trackSeeds = trackSeeds,
+            limit = MAX_MIX_CANDIDATE_SEEDS,
+            rotationOffset = dayOffset
+        )
 
         val mixCards = mutableListOf<Track>()
         val pool = mutableListOf<Track>()
@@ -453,13 +481,181 @@ class DiscoveryRepository private constructor(
             }
             if (!tracks.isNullOrEmpty()) {
                 pool.addAll(tracks)
-                TasteProfileScorer.buildMixCardTrack(seed.track, tracks, locale.allowExplicit)?.let(mixCards::add)
+                buildAndCacheHomeMixCard(
+                    seedTrack = seed.track,
+                    rawTracks = tracks,
+                    knownTrackIds = knownTrackIds,
+                    likedTrackIds = likedTrackIds,
+                    locale = locale,
+                    vibeLabel = vibeLabel
+                )?.let(mixCards::add)
             }
         }
         collectCachedTrackDiscoveryPool(trackSeeds, locale, now, pool)
 
         if (_generationFlow.value != requestGeneration) return@withContext emptyList()
         buildMixAndDiscoverShelves(mixCards, pool, trackSignals, likedTracks, playAgainIds, locale.allowExplicit)
+    }
+
+    suspend fun getAutoMixSnapshot(seedTrackId: String): AutoMixSnapshot? = withContext(Dispatchers.IO) {
+        if (seedTrackId.isBlank()) return@withContext null
+        val locale = currentLocaleSnapshot()
+        autoMixSnapshots[seedTrackId]?.takeIf { it.first == locale.key }?.second?.let { cachedSnap ->
+            return@withContext cachedSnap
+        }
+        val now = clockMs()
+        val key = mixCacheKey(seedTrackId, locale)
+        var entry = readValidEntry(key, locale.key, now)
+        if (entry == null || entry.isFailure) {
+            val fetched = runCatching { getTrackMixCached(seedTrackId) }
+            val error = fetched.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null) {
+                logWarning("DiscoveryRepository: Auto mix snapshot fetch failed ($seedTrackId)", error)
+            }
+            entry = readValidEntry(key, locale.key, clockMs())
+        }
+        if (entry == null || entry.isFailure) return@withContext null
+        val payload = decodeMixPayload(entry.payloadJson) ?: return@withContext null
+        val cleanSeedTitle = payload.seedTitle.ifBlank { entry.seedTitle }.trim()
+        buildAutoMixResult(
+            seedTrack = payload.tracks.firstOrNull { it.id == seedTrackId },
+            seedTrackId = seedTrackId,
+            cleanSeedTitle = cleanSeedTitle,
+            rawTracks = payload.tracks,
+            knownTrackIds = emptySet(),
+            likedTrackIds = emptySet(),
+            allowExplicit = locale.allowExplicit,
+            vibeLabel = currentVibeLabel(now)
+        )?.also { autoMixSnapshots[seedTrackId] = locale.key to it }
+    }
+
+    private fun currentVibeLabel(nowMs: Long): String {
+        val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+        return when (hour) {
+            in 5..11 -> "Morning"
+            in 12..16 -> "Focus"
+            in 17..21 -> "Evening"
+            else -> "Late night"
+        }
+    }
+
+    private fun buildKnownMixTrackIds(
+        trackSignals: List<TrackSignal>,
+        playAgainIds: Set<String>
+    ): Set<String> = buildSet {
+        trackSignals.forEach { add(it.track.id) }
+        addAll(playAgainIds)
+    }
+
+    private fun buildAndCacheHomeMixCard(
+        seedTrack: Track,
+        rawTracks: List<Track>,
+        knownTrackIds: Set<String>,
+        likedTrackIds: Set<String>,
+        locale: LocaleSnapshot,
+        vibeLabel: String
+    ): Track? {
+        val prepared = buildAutoMixResult(
+            seedTrack = seedTrack,
+            seedTrackId = seedTrack.id,
+            cleanSeedTitle = seedTrack.title,
+            rawTracks = rawTracks,
+            knownTrackIds = knownTrackIds,
+            likedTrackIds = likedTrackIds,
+            allowExplicit = locale.allowExplicit,
+            vibeLabel = vibeLabel
+        ) ?: return null
+        return TasteProfileScorer.buildMixCardTrack(
+            seed = seedTrack,
+            rawTracks = prepared.tracks,
+            allowExplicit = locale.allowExplicit,
+            vibeLabel = vibeLabel
+        )?.also { autoMixSnapshots[seedTrack.id] = locale.key to prepared }
+    }
+
+    private fun buildAutoMixResult(
+        seedTrack: Track?,
+        seedTrackId: String,
+        cleanSeedTitle: String,
+        rawTracks: List<Track>,
+        knownTrackIds: Set<String>,
+        likedTrackIds: Set<String>,
+        allowExplicit: Boolean,
+        vibeLabel: String
+    ): AutoMixSnapshot? {
+        val filtered = filterTracksByExplicit(rawTracks, allowExplicit)
+            .filter { TasteProfileScorer.isMusicSeedCandidate(it) && it.id != seedTrackId }
+            .distinctBy { it.id }
+        if (filtered.isEmpty()) return null
+
+        val seedTitle = cleanSeedTitle.ifBlank { seedTrack?.title.orEmpty() }.trim()
+        val firstTrack = filtered.firstOrNull()
+        val seeds = if (seedTrack != null || seedTitle.isNotEmpty()) {
+            listOf(
+                MixSeed(
+                    id = seedTrackId,
+                    title = seedTitle.ifBlank { seedTrack?.artist.orEmpty().ifBlank { "Mix" } },
+                    subtitle = seedTrack?.artist?.takeIf { it.isNotBlank() },
+                    artworkUrl = seedTrack?.artwork,
+                    type = seedTrack?.trackType ?: "song"
+                )
+            )
+        } else {
+            val primaryArtist = firstTrack?.artists.normalizedArtistCredits().firstOrNull { !it.isUserProfile }
+            val artistName = primaryArtist?.name?.takeIf { it.isNotBlank() }
+                ?: firstTrack?.artist?.takeIf { it.isNotBlank() }
+                ?: "Mix"
+            listOf(
+                MixSeed(
+                    id = primaryArtist?.id?.takeIf { it.isNotBlank() } ?: seedTrackId,
+                    title = artistName,
+                    subtitle = if (primaryArtist != null) "Artist" else null,
+                    artworkUrl = firstTrack?.artwork,
+                    type = if (primaryArtist != null) "artist" else (firstTrack?.trackType ?: "song")
+                )
+            )
+        }
+
+        val ranked = CustomMixEngine.rankAndFilterTracks(
+            candidates = filtered,
+            seeds = seeds,
+            variety = MixVariety.MEDIUM,
+            discovery = MixDiscovery.BLEND,
+            knownTrackIds = knownTrackIds,
+            likedTrackIds = likedTrackIds,
+            knownArtistKeys = emptySet(),
+            allowExplicit = allowExplicit
+        )
+        val baseTracks = if (ranked.size >= 3) ranked else filtered
+        val tracks = TasteProfileScorer.applySoftArtistDiversity(
+            items = baseTracks,
+            maxPerArtist = 2,
+            targetCount = 15
+        )
+        if (tracks.size < 3) return null
+
+        val leadArtist = seedTrack?.let { TasteProfileScorer.leadArtistDisplayName(it) }.orEmpty()
+        val title = when {
+            leadArtist.isNotBlank() -> "$leadArtist & more"
+            seedTitle.isNotEmpty() -> "$seedTitle Mix"
+            else -> "${seeds.first().title} Mix"
+        }
+        val subtitle = if (seedTitle.isNotEmpty()) {
+            "$vibeLabel Mix • Based on $seedTitle"
+        } else {
+            "$vibeLabel Mix"
+        }
+        val artworkUrl = tracks.firstOrNull { !it.artwork.isNullOrBlank() }?.artwork ?: seedTrack?.artwork
+
+        return AutoMixSnapshot(
+            seedTrackId = seedTrackId,
+            title = title,
+            subtitle = subtitle,
+            seeds = seeds,
+            artworkUrl = artworkUrl,
+            tracks = tracks
+        )
     }
 
     private suspend fun collectCachedTrackDiscoveryPool(
@@ -515,6 +711,7 @@ class DiscoveryRepository private constructor(
         cacheWriteMutex.withLock {
             _generationFlow.value = _generationFlow.value + 1L
             refreshRotationOffset.set(0)
+            autoMixSnapshots.clear()
             cacheDao.clearAll()
         }
     }
@@ -920,6 +1117,7 @@ class DiscoveryRepository private constructor(
         private const val SEED_ARTIST = "artist"
         private const val SEED_MIX = "mix"
         const val CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+        const val DAY_MS = 86_400_000L
         const val ARTIST_ROTATION_BUCKET_MS = 6L * 60L * 60L * 1000L
         const val FAILURE_COOLDOWN_MS = 60L * 60L * 1000L
         const val TOUCH_THROTTLE_MS = 15L * 60L * 1000L

@@ -147,8 +147,6 @@ fun ExploreCategoryScreen(
                                 shelves = shelves,
                                 isLoading = false,
                                 gridState = categoryGridState,
-                                showTopShortcuts = false,
-                                headerTitle = null,
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     top = minHeaderHeight + 8.dp,

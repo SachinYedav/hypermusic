@@ -396,7 +396,7 @@ object YouTubeMusicEngine {
     ): Array<com.hypermusic.core.extractor.models.BrowseShelf> {
         return try {
             Logger.d("Engine: Fetching Explore Page for $browseId (gl=$gl, formData=$formDataValues)")
-            val finalFormData = formDataValues ?: if (browseId == "FEmusic_charts" && !gl.isNullOrBlank()) listOf(gl) else null
+            val finalFormData = formDataValues ?: if (browseId.substringBefore("|||") == "FEmusic_charts" && !gl.isNullOrBlank()) listOf(gl) else null
             val responseBody = fetchBrowse(browseId, null, hl, gl, finalFormData)
             val feed = Parsers.parseHomeFeed(responseBody)
             feed.shelves

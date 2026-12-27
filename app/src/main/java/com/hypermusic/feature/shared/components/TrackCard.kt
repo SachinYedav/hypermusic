@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +63,15 @@ fun TrackCard(
 
     val cardWidth = if (isVideo) minOf(screenWidth * 0.88f, 340.dp) else 160.dp
     val cardAspectRatio = if (isVideo) 16f / 9f else 1f
+    val titleStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+        textAlign = if (isCircularProfile) TextAlign.Center else TextAlign.Start
+    )
+    val subtitleStyle = MaterialTheme.typography.bodySmall
+    val videoTextMinHeight = with(LocalDensity.current) {
+        titleStyle.lineHeight.toDp() * 2 + subtitleStyle.lineHeight.toDp() + 2.dp
+    }
 
     Column(
         modifier = Modifier
@@ -72,7 +82,7 @@ fun TrackCard(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
                 onClick = { onClick(track) },
-                onLongClick = { onMoreClick?.invoke(track) }
+                onLongClick = onMoreClick?.let { action -> { action(track) } }
             )
             .then(
                 if (isCurrentTrack) {
@@ -127,16 +137,12 @@ fun TrackCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .height(56.dp),
+                    .then(if (isVideo) Modifier.heightIn(min = videoTextMinHeight) else Modifier.height(56.dp)),
                 horizontalAlignment = if (isCircularProfile) Alignment.CenterHorizontally else Alignment.Start
             ) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = if (isCircularProfile) TextAlign.Center else TextAlign.Start
-                    ),
+                    style = titleStyle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -146,22 +152,19 @@ fun TrackCard(
                     MediaSubtitleText(
                         text = subtitle,
                         isExplicit = showExplicitBadge,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = subtitleStyle,
+                        maxLines = 1,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = if (isCircularProfile) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
             }
-            if (onMoreClick != null) {
+            if (isVideo && onMoreClick != null) {
                 MediaMoreButton(
                     onClick = { onMoreClick(track) },
                     downloadProgress = downloadProgress,
-                    downloadStatus = downloadStatus,
-                    iconSize = 16.dp,
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .size(24.dp)
+                    downloadStatus = downloadStatus
                 )
             }
         }

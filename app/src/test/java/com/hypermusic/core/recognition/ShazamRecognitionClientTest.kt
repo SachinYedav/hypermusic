@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class ShazamRecognitionClientTest {
@@ -122,5 +123,70 @@ class ShazamRecognitionClientTest {
 
             ShazamRecognitionClient(httpClient = mockHttp).identify(dummySignature)
         }
+    }
+
+    @Test(expected = ShazamServiceException::class)
+    fun `identify throws ShazamServiceException on HTTP 500`() {
+        runBlocking {
+            val mockHttp = mockClient(code = 500, body = "server error")
+            ShazamRecognitionClient(httpClient = mockHttp).identify(dummySignature)
+        }
+    }
+
+    @Test(expected = ShazamServiceException::class)
+    fun `identify throws ShazamServiceException on empty HTTP 200 body`() {
+        runBlocking {
+            val mockHttp = mockClient(code = 200, body = "   ")
+            ShazamRecognitionClient(httpClient = mockHttp).identify(dummySignature)
+        }
+    }
+
+    @Test
+    fun `identify parses Retry-After header on HTTP 429`() = runBlocking {
+        val mockHttp = mockClient(code = 429, body = "", retryAfter = "45")
+        val error = captureRateLimit(mockHttp)
+        assertEquals(45L, error.retryAfterSeconds)
+    }
+
+    @Test
+    fun `identify clamps huge Retry-After header to 300 seconds`() = runBlocking {
+        val mockHttp = mockClient(code = 429, body = "", retryAfter = "9999")
+        val error = captureRateLimit(mockHttp)
+        assertEquals(300L, error.retryAfterSeconds)
+    }
+
+    @Test
+    fun `identify leaves retryAfterSeconds null when Retry-After header is invalid or absent`() = runBlocking {
+        val invalidError = captureRateLimit(mockClient(code = 429, body = "", retryAfter = "invalid"))
+        val absentError = captureRateLimit(mockClient(code = 429, body = "", retryAfter = null))
+
+        assertNull(invalidError.retryAfterSeconds)
+        assertNull(absentError.retryAfterSeconds)
+    }
+
+    private fun mockClient(code: Int, body: String, retryAfter: String? = null): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val builder = Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("Mock")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                if (retryAfter != null) {
+                    builder.header("Retry-After", retryAfter)
+                }
+                builder.build()
+            })
+            .build()
+
+    private suspend fun captureRateLimit(mockHttp: OkHttpClient): ShazamRateLimitException {
+        try {
+            ShazamRecognitionClient(httpClient = mockHttp).identify(dummySignature)
+            fail("Expected ShazamRateLimitException")
+        } catch (e: ShazamRateLimitException) {
+            return e
+        }
+        error("Unreachable")
     }
 }

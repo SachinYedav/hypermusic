@@ -10,6 +10,8 @@ import androidx.media3.datasource.cache.*
 import com.hypermusic.core.data.repository.DownloadAvailability
 import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
+import com.hypermusic.core.model.UserSettings
+import com.hypermusic.core.utils.NetworkUtils
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.koin.java.KoinJavaComponent.getKoin
@@ -47,6 +49,29 @@ object SourceAttempts {
 }
 
 internal class VideoUnavailable(val availability: VideoAvailability) : IOException()
+
+internal fun resolveEffectiveStreamQuality(
+    context: Context,
+    streamQuality: String,
+    cellularStreamQuality: String,
+    dataSaverEnabled: Boolean
+): String {
+    if (dataSaverEnabled) return "data_saver"
+    val isUnmetered = NetworkUtils.isUnmeteredConnection(context)
+    return if (!isUnmetered && cellularStreamQuality != "same") {
+        cellularStreamQuality
+    } else {
+        streamQuality
+    }
+}
+
+internal fun resolveEffectiveStreamQuality(context: Context, settings: UserSettings): String =
+    resolveEffectiveStreamQuality(
+        context = context,
+        streamQuality = settings.streamQuality,
+        cellularStreamQuality = settings.cellularStreamQuality,
+        dataSaverEnabled = settings.dataSaverEnabled
+    )
 
 /** Chooses a compatible resource without changing the current player or downloading alternate bytes. */
 internal suspend fun resolvePlaybackSource(
@@ -164,7 +189,7 @@ class HyperDataSource(
             val id = request.host ?: throw IOException("Missing media identity")
             val type = request.pathSegments.firstOrNull() ?: "audio"
             val settings = runBlocking { preferences.userSettingsFlow.first() }
-            val quality = if (settings.dataSaverEnabled) "data_saver" else settings.streamQuality
+            val quality = resolveEffectiveStreamQuality(context, settings)
 
             openedTrackId = id
             openedType = type
@@ -345,7 +370,7 @@ object HyperCache {
     }
     fun getInstance(context: Context): SimpleCache = instance ?: synchronized(this) {
         instance ?: SimpleCache(File(context.cacheDir, "hyper_media_cache"),
-            LeastRecentlyUsedCacheEvictor(200L * 1024 * 1024),
+            LeastRecentlyUsedCacheEvictor(PreferencesManager.getCachedMediaCacheLimitMb(context).toLong() * 1024L * 1024L),
             StandaloneDatabaseProvider(context.applicationContext)).also { instance = it }
     }
     suspend fun clearCache(context: Context) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

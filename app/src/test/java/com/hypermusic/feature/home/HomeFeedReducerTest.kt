@@ -13,8 +13,8 @@ import org.junit.Test
 class HomeFeedReducerTest {
 
     private val localShelf = BrowseShelf(
-        id = "local_play_again",
-        title = "Play again",
+        id = "local_speed_dial",
+        title = "Speed dial",
         items = listOf(Track("t1", title = "Song", artist = "Artist"))
     )
     private val discoveryShelf = BrowseShelf(
@@ -57,7 +57,7 @@ class HomeFeedReducerTest {
 
         assertTrue(next is HomeUiState.Success)
         val success = next as HomeUiState.Success
-        assertEquals(listOf("local_play_again", "home_seed_track:t1"), success.shelves.map { it.id })
+        assertEquals(listOf("local_speed_dial", "home_seed_track:t1"), success.shelves.map { it.id })
         assertEquals("https://lh3.googleusercontent.com/backdrop=w1500-h844-l90-rj", success.headerBackdropUrl)
         assertTrue(success.isExhausted)
     }
@@ -109,7 +109,7 @@ class HomeFeedReducerTest {
         assertTrue(merged is HomeUiState.Success)
         val success = merged as HomeUiState.Success
         assertEquals("https://lh3.googleusercontent.com/default=w1500-h844-l90-rj", success.headerBackdropUrl)
-        assertEquals(listOf("local_play_again", "remote_1"), success.shelves.map { it.id })
+        assertEquals(listOf("local_speed_dial", "remote_1"), success.shelves.map { it.id })
     }
 
     @Test
@@ -146,19 +146,19 @@ class HomeFeedReducerTest {
             currentState = initial,
             requestedChip = null,
             cachedDefaultState = null,
-            localShelves = listOf(speedDial, localShelf),
+            localShelves = listOf(speedDial, jumpBackIn),
             discoveryShelves = emptyList(),
             speedDialPinnedIds = emptySet()
         ) as HomeUiState.Success
 
-        assertEquals(listOf("local_speed_dial", "remote_1", "local_play_again", "remote_2"), first.shelves.map { it.id })
+        assertEquals(listOf("local_speed_dial", "remote_1", "local_jump_back_in", "remote_2"), first.shelves.map { it.id })
         assertTrue(first.speedDialPinnedIds.isEmpty())
 
         val pinned = HomeViewModel.reducePersonalizedState(
             currentState = first,
             requestedChip = null,
             cachedDefaultState = null,
-            localShelves = listOf(speedDial, localShelf),
+            localShelves = listOf(speedDial, jumpBackIn),
             discoveryShelves = emptyList(),
             speedDialPinnedIds = setOf("t1")
         ) as HomeUiState.Success
@@ -234,15 +234,15 @@ class HomeFeedReducerTest {
         val state = HomeUiState.Success(remoteShelves = remoteShelves(14), chips = emptyList())
         val local = listOf(localShelf, jumpBackIn, libraryBanners, keepListening, shows, favoriteArtists)
         val first = merged(state, local, listOf(secondaryArtist))
-        val updatedPlayAgain = localShelf.copy(items = discoveryShelf.items)
-        val updated = merged(first, listOf(updatedPlayAgain) + local.drop(1), listOf(primaryArtist, mixes, secondaryArtist, discover))
+        val updatedSpeedDial = localShelf.copy(items = discoveryShelf.items)
+        val updated = merged(first, listOf(updatedSpeedDial) + local.drop(1), listOf(primaryArtist, mixes, secondaryArtist, discover))
         val remoteIds = state.remoteShelves.map { it.id }.toSet()
         val existingPersonalizedIds = first.shelves.map { it.id }.filterNot { it in remoteIds }
         val updatedIds = updated.shelves.map { it.id }
 
         assertEquals(existingPersonalizedIds, updatedIds.filter { it in existingPersonalizedIds })
         assertEquals(state.remoteShelves.map { it.id }, updatedIds.filter { it in remoteIds })
-        assertEquals(updatedPlayAgain, updated.shelves.first())
+        assertEquals(updatedSpeedDial, updated.shelves.first())
     }
 
     @Test

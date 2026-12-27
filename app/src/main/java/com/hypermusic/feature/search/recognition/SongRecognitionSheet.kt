@@ -155,7 +155,7 @@ fun SongRecognitionSheet(
                         .height(stageMinHeight)
                 )
                 is SongRecognitionUiState.Error -> {
-                    val (headline, detail) = errorCopyFor(stage.reason)
+                    val (headline, detail) = errorCopyFor(stage.reason, stage.retryAfterSeconds)
                     RetryListeningContent(
                         headline = headline,
                         detail = detail,
@@ -179,7 +179,9 @@ private fun ListeningStageContent(
     onStopListening: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val promptText = remember(state.elapsedMs) {
+    val promptText = if (state.isMatching) {
+        "Checking..."
+    } else {
         when {
             state.elapsedMs < 2_500L -> "Play a song to search"
             state.elapsedMs < 5_800L -> "Listening..."
@@ -426,15 +428,34 @@ private fun MatchedResultContent(
     }
 }
 
-private fun errorCopyFor(reason: SongRecognitionError): Pair<String, String?> = when (reason) {
-    SongRecognitionError.NO_MATCH -> "Try playing a song to search" to null
-    SongRecognitionError.OFFLINE -> "You're offline" to "Connect to the internet and try again."
+private fun errorCopyFor(
+    reason: SongRecognitionError,
+    retryAfterSeconds: Long? = null
+): Pair<String, String?> = when (reason) {
+    SongRecognitionError.NO_MATCH ->
+        "Couldn't find a match" to "Try playing another part of the song or move closer."
+    SongRecognitionError.NO_SIGNAL ->
+        "Couldn't hear a song" to "Turn up the volume or hold your phone closer."
+    SongRecognitionError.NOISY_AUDIO ->
+        "Too noisy to match" to "Move closer to the speaker or reduce background noise."
+    SongRecognitionError.AUDIO_CLIPPED ->
+        "Audio is distorting" to "Step back slightly from the speaker and try again."
+    SongRecognitionError.OFFLINE ->
+        "You're offline" to "Connect to the internet and try again."
     SongRecognitionError.MICROPHONE_BUSY_OR_UNAVAILABLE ->
         "Microphone unavailable" to "Close other apps using the mic and try again."
-    SongRecognitionError.RATE_LIMITED ->
-        "Too many requests" to "Wait a moment before trying again."
+    SongRecognitionError.RATE_LIMITED -> {
+        val detail = if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+            "Wait ${retryAfterSeconds}s before trying again."
+        } else {
+            "Wait a moment before trying again."
+        }
+        "Too many requests" to detail
+    }
     SongRecognitionError.NETWORK_ERROR ->
-        "Something went wrong" to "Couldn't reach the recognition service."
+        "Connection problem" to "Couldn't reach the recognition service."
+    SongRecognitionError.SERVICE_ERROR ->
+        "Recognition unavailable" to "The recognition service returned an unexpected error. Try again shortly."
     SongRecognitionError.PERMISSION_DENIED ->
         "Microphone access required" to "Allow microphone permission in App Settings to listen."
 }

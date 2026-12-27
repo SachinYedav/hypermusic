@@ -17,19 +17,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -439,47 +434,10 @@ fun SearchScreen(
                         }
                         is SearchUiState.Categories -> {
                             val state = (uiState as SearchUiState.Categories)
-                            val defaultPreviewHistory = remember(recentHistory) {
-                                recentHistory.take(DEFAULT_RECENT_HISTORY_LIMIT)
-                            }
                             CategoryCards(
                                 shelves = state.shelves,
                                 isLoading = state.isLoading,
                                 gridState = categoryGridState,
-                                topContent = if (defaultPreviewHistory.isNotEmpty()) {
-                                    {
-                                        item(span = { GridItemSpan(maxLineSpan) }, key = "recent_searches_hdr") {
-                                            Text(
-                                                text = "Recent searches",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onBackground
-                                            )
-                                        }
-                                        items(
-                                            count = defaultPreviewHistory.size,
-                                            span = { GridItemSpan(maxLineSpan) },
-                                            key = { idx -> "default_hist_${defaultPreviewHistory[idx].normalizedQuery}" },
-                                            contentType = { "history" }
-                                        ) { idx ->
-                                            val entry = defaultPreviewHistory[idx]
-                                            SuggestionRow(
-                                                suggestion = entry.query,
-                                                currentQuery = "",
-                                                leadingIcon = AppIcons.History,
-                                                horizontalPadding = 0.dp,
-                                                onClick = {
-                                                    focusManager.clearFocus()
-                                                    viewModel.submitSearch(entry.query)
-                                                },
-                                                onLongClick = { pendingRemoveHistoryEntry = entry },
-                                                onInsertClick = { fillSearchInput(entry.query) }
-                                            )
-                                        }
-                                        item(span = { GridItemSpan(maxLineSpan) }, key = "recent_searches_gap") {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                        }
-                                    }
-                                } else null,
                                 onCategoryPress = { id, title ->
                                     onNavigateToCategory(id, title)
                                 }
@@ -644,8 +602,6 @@ fun SearchScreen(
         )
     }
 }
-
-private const val DEFAULT_RECENT_HISTORY_LIMIT = 4
 
 private enum class PendingMicFeature {
     VOICE_SEARCH,

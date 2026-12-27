@@ -123,6 +123,9 @@ fun PlayerScreen(
     val uiState by playerViewModel.uiState.collectAsState()
     val playbackPositionState = playerViewModel.playbackPosition.collectAsState()
     val playbackPositionProvider: () -> Long = remember(playbackPositionState) { { playbackPositionState.value } }
+    val playbackPositionSampleState = playerViewModel.playbackPositionSample.collectAsState()
+    val positionSampleProvider: () -> com.hypermusic.core.player.PlaybackPositionSample =
+        remember(playbackPositionSampleState) { { playbackPositionSampleState.value } }
 
     val currentTrack = uiState.currentTrack
     val isPlaying = uiState.isPlaying
@@ -680,6 +683,7 @@ fun PlayerScreen(
                             lyricsState = lyricsState,
                             colors = colors,
                             playbackPositionProvider = playbackPositionProvider,
+                            positionSampleProvider = positionSampleProvider,
                             bottomPadding = navBarBottom,
                             isTranslationEnabled = isTranslationEnabled,
                             isTranslatingLyrics = isTranslatingLyrics,
@@ -775,14 +779,6 @@ fun PlayerScreen(
                     showPlayerMenu = false
                     onViewSongCredits(tr)
                 },
-                onOpenRelated = {
-                    showPlayerMenu = false
-                    onOpenRelated()
-                },
-                onNavigateToEqualizer = {
-                    showPlayerMenu = false
-                    onNavigateToEqualizer()
-                },
                 onSetAsRingtone = { tr ->
                     showPlayerMenu = false
                     onOpenRingtoneEditor(tr)
@@ -793,10 +789,6 @@ fun PlayerScreen(
                 },
                 sleepTimerOption = sleepTimerOption,
                 sleepTimerRemainingMs = sleepTimerRemainingMs,
-                onGoToArtist = { tr ->
-                    showPlayerMenu = false
-                    openTrackArtistOrCreator(tr, actionSheetViewModel, toastViewModel, onNavigateToCollection)
-                },
                 onGoToAlbum = { track ->
                     showPlayerMenu = false
                     if (!track.albumId.isNullOrEmpty()) {

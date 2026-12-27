@@ -48,6 +48,7 @@ import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.normalizedArtistCredits
 import com.hypermusic.core.utils.rememberDominantColor
 import com.hypermusic.core.designsystem.theme.ShapeFull
+import com.hypermusic.core.designsystem.theme.ShapeMd
 import com.hypermusic.core.designsystem.theme.ShapeSm
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.feature.shared.screens.PodcastEpisodeFilter
@@ -146,11 +147,16 @@ fun CollectionDetailsTemplate(
     val topSafeArea = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val minHeaderHeight = topSafeArea + 56.dp
     val isCompactHeight = configuration.screenHeightDp < 500
+    val isWideOrLandscape = configuration.screenWidthDp >= 600 || isCompactHeight
 
     val screenWidth = configuration.screenWidthDp.dp
     val isPodcast = type == "podcast"
     val podcastHeroHeight = topSafeArea + 280.dp
-    val artworkSize = if (isCompactHeight) 130.dp else minOf(screenWidth * 0.56f, 230.dp)
+    val artworkSize = when {
+        isCompactHeight -> 152.dp
+        isWideOrLandscape -> 220.dp
+        else -> minOf(screenWidth * 0.56f, 230.dp)
+    }
 
     val context = LocalContext.current
     val highResUrl = collectionDetails?.artworkUrl
@@ -158,10 +164,10 @@ fun CollectionDetailsTemplate(
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val collapseThresholdPx = with(density) {
-        if (isPodcast) {
-            (topSafeArea + 190.dp).toPx().coerceAtLeast(1f)
-        } else {
-            (minHeaderHeight + artworkSize + 32.dp).toPx().coerceAtLeast(1f)
+        when {
+            isWideOrLandscape -> 120.dp.toPx()
+            isPodcast -> (topSafeArea + 190.dp).toPx().coerceAtLeast(1f)
+            else -> (minHeaderHeight + artworkSize + 32.dp).toPx().coerceAtLeast(1f)
         }
     }
 
@@ -235,7 +241,63 @@ fun CollectionDetailsTemplate(
                     contentPadding = PaddingValues(bottom = LocalBottomContentPadding.current)
                 ) {
                     item(key = "collection_header") {
-                        if (isPodcast) {
+                        if (isWideOrLandscape) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to dominantColor.copy(alpha = 0.46f),
+                                            0.65f to dominantColor.copy(alpha = 0.16f),
+                                            1.0f to backgroundColor
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .widthIn(max = 960.dp)
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 24.dp,
+                                            end = 24.dp,
+                                            top = minHeaderHeight + 12.dp,
+                                            bottom = 20.dp
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MediaArtwork(
+                                        imageUrl = highResUrl,
+                                        contentDescription = collectionDetails.title,
+                                        trackType = type,
+                                        contentScale = ContentScale.Crop,
+                                        quality = ArtworkQuality.HERO,
+                                        modifier = Modifier
+                                            .size(artworkSize)
+                                            .clip(ShapeMd)
+                                    )
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        CollectionInfoSection(
+                                            details = collectionDetails,
+                                            onPlayAll = onPlayAll,
+                                            onShufflePlay = onShufflePlay,
+                                            onDownloadAll = onDownloadAll,
+                                            isSaved = isSaved,
+                                            onToggleSave = onToggleSave,
+                                            type = type,
+                                            downloadState = downloadState,
+                                            isDownloadEnqueuing = isDownloadEnqueuing,
+                                            onNavigateToCollection = onNavigateToCollection,
+                                            onArtistClick = onArtistClick,
+                                            onCreatorClick = onCreatorClick
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (isPodcast) {
                             Column(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -412,7 +474,22 @@ fun CollectionDetailsTemplate(
                             key = ::collectionTrackKey,
                             contentType = { _, _ -> "track" }
                         ) { index, track ->
-                            itemContent(index, track)
+                            if (isWideOrLandscape) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = 960.dp)
+                                            .fillMaxWidth()
+                                    ) {
+                                        itemContent(index, track)
+                                    }
+                                }
+                            } else {
+                                itemContent(index, track)
+                            }
                         }
                     }
 
@@ -483,7 +560,8 @@ fun CollectionDetailsTemplate(
             
             val hasArtwork = !collectionDetails?.artworkUrl.isNullOrBlank() && !isLoading && error == null
             val targetOnBackground = MaterialTheme.colorScheme.onBackground
-            val topBarTint = if (isPodcast && hasArtwork) {
+            val usePodcastPortraitScrim = isPodcast && !isWideOrLandscape && hasArtwork
+            val topBarTint = if (usePodcastPortraitScrim) {
                 androidx.compose.ui.graphics.lerp(
                     start = Color.White,
                     stop = targetOnBackground,
@@ -493,7 +571,7 @@ fun CollectionDetailsTemplate(
                 targetOnBackground
             }
 
-            if (isPodcast && hasArtwork) {
+            if (usePodcastPortraitScrim) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

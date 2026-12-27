@@ -76,6 +76,12 @@ private val SpeedDialBottomScrim = Brush.verticalGradient(
     1.00f to Color.Black.copy(alpha = 0.86f)
 )
 
+private val SpeedDialQuickMixPremiumColors = listOf(
+    Color(0xFF5452DE),
+    Color(0xFF7D3E84),
+    Color(0xFFD14558)
+)
+
 private val ArtistBackdropFallback = Color(0xFF282020)
 
 internal sealed interface SpeedDialGridSlot {
@@ -336,15 +342,7 @@ private fun SpeedDialQuickMixTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val backdropColors = remember(
-        colorScheme.primaryContainer,
-        colorScheme.surfaceVariant,
-        colorScheme.tertiaryContainer
-    ) {
-        listOf(colorScheme.primaryContainer, colorScheme.surfaceVariant, colorScheme.tertiaryContainer)
-    }
-    val pipColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+    val pipColor = Color.White.copy(alpha = 0.92f)
 
     Box(
         modifier = modifier
@@ -352,7 +350,7 @@ private fun SpeedDialQuickMixTile(
             .clip(ShapeSm)
             .drawWithCache {
                 val backdropBrush = Brush.linearGradient(
-                    colors = backdropColors,
+                    colors = SpeedDialQuickMixPremiumColors,
                     start = Offset(size.width, 0f),
                     end = Offset(0f, size.height)
                 )
@@ -386,7 +384,7 @@ private fun SpeedDialQuickMixTile(
                 fontSize = 11.5.sp,
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = Color.White
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -414,7 +412,8 @@ private fun SpeedDialTile(
     val isCollection = MediaActionHandler.isAlbum(item) ||
         MediaActionHandler.isPlaylist(item) ||
         MediaActionHandler.isPodcastShow(item)
-    val showQuickPlay = onPlayClick != null && (isCollection || (isArtist && item.radioEndpoint != null))
+    val isCustomMix = MediaActionHandler.isCustomMix(item)
+    val showQuickPlay = onPlayClick != null && (isCollection || isCustomMix || (isArtist && item.radioEndpoint != null))
 
     Box(
         modifier = modifier

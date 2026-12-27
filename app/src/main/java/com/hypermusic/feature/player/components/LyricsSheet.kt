@@ -59,6 +59,7 @@ import com.hypermusic.core.designsystem.icon.Share2
 import com.hypermusic.core.designsystem.icon.X
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.player.LyricsUiState
+import com.hypermusic.core.player.PlaybackPositionSample
 import com.hypermusic.core.utils.DynamicColors
 import com.hypermusic.core.designsystem.theme.DarkBackground
 import com.hypermusic.core.designsystem.theme.DarkBorder
@@ -96,6 +97,13 @@ fun LyricsSheet(
     colors: DynamicColors? = null,
     playbackPosition: Long = 0L,
     playbackPositionProvider: () -> Long = { playbackPosition },
+    positionSampleProvider: () -> PlaybackPositionSample = {
+        PlaybackPositionSample(
+            trackId = track?.id,
+            positionMs = playbackPositionProvider(),
+            isPlaying = false
+        )
+    },
     bottomPadding: Dp = 0.dp,
     isTranslationEnabled: Boolean = false,
     isTranslatingLyrics: Boolean = false,
@@ -352,12 +360,21 @@ fun LyricsSheet(
                                                     .clickable { onSeek(line.timeMs) }
                                                     .padding(horizontal = 8.dp, vertical = 8.dp)
                                             ) {
-                                                Text(
-                                                    text = line.text,
-                                                    color = animatedColor,
-                                                    style = if (isCurrent) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                                                )
+                                                if (isCurrent && lyrics.hasWordSync && line.words.isNotEmpty()) {
+                                                    WordSyncedLyricLine(
+                                                        line = line,
+                                                        activeColor = DarkText,
+                                                        upcomingColor = DarkText.copy(alpha = 0.50f),
+                                                        positionSampleProvider = positionSampleProvider
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = line.text,
+                                                        color = animatedColor,
+                                                        style = if (isCurrent) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                }
                                                 if (isTranslationEnabled && !line.translatedText.isNullOrBlank()) {
                                                     Text(
                                                         text = line.translatedText,

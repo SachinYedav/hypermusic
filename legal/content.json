@@ -1,7 +1,7 @@
 {
   "privacy": {
     "title": "Privacy Policy",
-    "lastUpdated": "December 19, 2026",
+    "lastUpdated": "December 27, 2026",
     "sections": [
       {
         "title": "This website",
@@ -14,7 +14,7 @@
       {
         "title": "Your Android library and backups",
         "paragraphs": [
-          "HyperMusic stores playlists, liked tracks, listening history, listening statistics, recap completion state, Speed Dial pins and dismissals, search history, sound search history, preferences, and downloaded tracks on your device. There are no HyperMusic accounts or app-managed library cloud sync. Android backup is enabled. Eligible app data may be backed up or restored according to your device settings and Android's backup behavior."
+          "HyperMusic stores playlists, custom mixes (including their generated cover images), liked tracks, listening history, listening statistics, recap completion state, Speed Dial pins and dismissals, search history, sound search history, preferences, and downloaded tracks on your device. There are no HyperMusic accounts or app-managed library cloud sync. Android backup is enabled. Eligible app data may be backed up or restored according to your device settings and Android's backup behavior."
         ]
       },
       {
@@ -35,14 +35,14 @@
       {
         "title": "App updates",
         "paragraphs": [
-          "HyperMusic requests release information from GitHub at startup and when the App Updates screen checks for a new version. When you choose to download an update, Android opens the published download link."
+          "HyperMusic requests release information from GitHub at startup (when Check Automatically is enabled in App Updates) and when the App Updates screen checks for a new version. When you choose to download an update, Android opens the published download link."
         ]
       },
       {
         "title": "Permissions and data removal",
         "paragraphs": [
           "Media permission lets HyperMusic find and play audio on your device. Microphone permission supports voice search and song recognition. Notification and foreground-service permissions support playback and downloads. Review or revoke permissions in Android Settings.",
-          "Storage Management lets you clear the cache, listening history (along with related listening statistics, recap completion state, and dismissed Speed Dial suggestions), search and sound search history, or downloads. To remove all local app data, use Clear storage for HyperMusic in Android Settings. This removes data from the installed copy. Android backup and restore are managed separately."
+          "Downloads & Storage lets you clear the cache or downloads. Content & Privacy lets you clear listening history (along with related listening statistics, recap completion state, and dismissed Speed Dial suggestions) or search and sound search history. You can also clear listening history directly from the History screen. To remove all local app data, use Clear storage for HyperMusic in Android Settings. This removes data from the installed copy. Android backup and restore are managed separately."
         ]
       },
       {
@@ -67,13 +67,13 @@
   },
   "terms": {
     "title": "Terms of Use",
-    "lastUpdated": "November 24, 2026",
+    "lastUpdated": "December 27, 2026",
     "sections": [
       {
         "title": "Scope and software license",
         "paragraphs": [
           "These Terms cover the HyperMusic Android app and project website. The website provides information, release notes, and links to Android downloads.",
-          "HyperMusic is an independently maintained project. It is not affiliated with, endorsed by, or sponsored by Google, YouTube, or YouTube Music. Trademarks belong to their respective owners.",
+          "HyperMusic is an independently maintained project. It is not affiliated with, endorsed by, or sponsored by Google, YouTube, YouTube Music, Shazam, or LRCLIB. Trademarks belong to their respective owners.",
           "HyperMusic is distributed under the GNU General Public License, version 3 or later. The repository LICENSE governs rights to run, copy, modify, and redistribute the software. These Terms do not limit rights or change termination conditions under that license."
         ]
       },

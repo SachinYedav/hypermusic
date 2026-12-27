@@ -72,6 +72,8 @@ class PlayerViewModel(
     // High-frequency 4Hz position tick is kept completely decoupled from PlayerUiState
     // so that full-screen recomposition is not triggered every 250ms.
     val playbackPosition: StateFlow<Long> = playerRepository.playbackPosition
+    val playbackPositionSample: StateFlow<com.hypermusic.core.player.PlaybackPositionSample> =
+        playerRepository.playbackPositionSample
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val isLikedFlow: Flow<Boolean> = playerRepository.currentTrack.flatMapLatest { track ->

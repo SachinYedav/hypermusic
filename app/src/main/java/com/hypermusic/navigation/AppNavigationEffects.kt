@@ -9,6 +9,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavController
 import com.hypermusic.core.data.repository.AppUpdateRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
+import com.hypermusic.core.datastore.PreferencesManager
 import com.hypermusic.core.domain.MusicService
 import com.hypermusic.core.model.RadioEndpoint
 import com.hypermusic.core.player.PlaybackSource
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import org.koin.compose.koinInject
 
 @Composable
 internal fun AppNavigationEffects(
@@ -122,10 +124,14 @@ internal fun AppStartupFeedbackEffects(
     appUpdateRepository: AppUpdateRepository,
     playerRepository: PlayerRepository,
     toastViewModel: GlobalToastViewModel,
-    onNavigateToUpdates: () -> Unit
+    onNavigateToUpdates: () -> Unit,
+    preferencesManager: PreferencesManager = koinInject()
 ) {
     LaunchedEffect(Unit) {
         try {
+            if (!preferencesManager.userSettingsFlow.first().autoCheckUpdates) {
+                return@LaunchedEffect
+            }
             val result = appUpdateRepository.checkForUpdates()
             result.getOrNull()?.let { checkResult ->
                 if (checkResult.isUpdateAvailable && checkResult.updateData != null) {

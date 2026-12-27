@@ -54,9 +54,10 @@ class ExploreViewModel(
 ) : ViewModel() {
 
     private val categoryId: String = checkNotNull(savedStateHandle["categoryId"])
+    private val baseCategoryId: String = categoryId.substringBefore("|||")
     val title: String = checkNotNull(savedStateHandle["title"])
 
-    val isCharts: Boolean = categoryId == "charts" || categoryId == "FEmusic_charts"
+    val isCharts: Boolean = baseCategoryId == "charts" || baseCategoryId == "FEmusic_charts"
     val isMoodsAndGenres: Boolean = (categoryId == "moods" ||
         categoryId == "FEmusic_moods_and_genres" ||
         categoryId == "moods_and_genres") && !categoryId.contains("|||")
@@ -144,12 +145,13 @@ class ExploreViewModel(
 
         fetchJob = viewModelScope.launch {
             try {
-                val browseId = when (categoryId) {
-                    "charts" -> "FEmusic_charts"
-                    "new" -> "FEmusic_new_releases"
-                    "moods" -> "FEmusic_moods_and_genres"
-                    "podcasts" -> "FEmusic_podcasts"
-                    else -> if (categoryId.startsWith("FEmusic_")) categoryId else "FEmusic_$categoryId"
+                val browseId = when {
+                    isCharts -> "FEmusic_charts"
+                    categoryId == "new" -> "FEmusic_new_releases"
+                    categoryId == "moods" -> "FEmusic_moods_and_genres"
+                    categoryId == "podcasts" -> "FEmusic_podcasts"
+                    categoryId.startsWith("FEmusic_") -> categoryId
+                    else -> "FEmusic_$categoryId"
                 }
 
                 val result = musicService.getExplorePage(browseId, targetCountry)

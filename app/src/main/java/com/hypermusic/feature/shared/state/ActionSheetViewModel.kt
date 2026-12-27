@@ -9,11 +9,19 @@ import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.mapper.toDomain
+import com.hypermusic.core.data.repository.CustomMixRepository
+import com.hypermusic.core.data.repository.DiscoveryRepository
 import com.hypermusic.core.data.repository.DownloadEnqueueResult
 import com.hypermusic.core.data.repository.DownloadRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.domain.MusicService
+import com.hypermusic.core.model.AUTO_MIX_ID_PREFIX
 import com.hypermusic.core.model.ArtistInfo
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
+import com.hypermusic.core.model.CustomMix
+import com.hypermusic.core.model.MixDiscovery
+import com.hypermusic.core.model.MixSeed
+import com.hypermusic.core.model.MixVariety
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 import com.hypermusic.core.model.normalizedArtistCredits
@@ -21,6 +29,7 @@ import com.hypermusic.core.player.PlaybackSource
 import com.hypermusic.core.player.QueuePlacement
 import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.navigation.NavigationEventBus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +92,23 @@ sealed class ActionContext {
         val isKeepListening: Boolean = false,
         val isFromSpeedDial: Boolean = false
     ) : ActionContext()
+    data class CustomMixContext(
+        val mixId: String,
+        val title: String,
+        val artworkUrl: String?,
+        val subtitle: String,
+        val tracks: List<Track>,
+        val isDetailsScreen: Boolean = false
+    ) : ActionContext()
+    data class AutoMixContext(
+        val seedTrackId: String,
+        val title: String,
+        val subtitle: String,
+        val artworkUrl: String?,
+        val tracks: List<Track>,
+        val seeds: List<MixSeed> = emptyList(),
+        val isDetailsScreen: Boolean = false
+    ) : ActionContext()
 }
 
 class ActionSheetViewModel(
@@ -91,7 +117,9 @@ class ActionSheetViewModel(
     private val localMediaRepository: LocalMediaRepository,
     private val downloadRepository: DownloadRepository,
     private val musicService: MusicService,
-    private val navigationEventBus: NavigationEventBus
+    private val navigationEventBus: NavigationEventBus,
+    private val customMixRepository: CustomMixRepository,
+    private val discoveryRepository: DiscoveryRepository
 ) : ViewModel() {
     private val _currentContext = MutableStateFlow<ActionContext?>(null)
     val currentContext = _currentContext.asStateFlow()
@@ -101,6 +129,23 @@ class ActionSheetViewModel(
 
     private val _artistSelectorArtists = MutableStateFlow<List<ArtistInfo>?>(null)
     val artistSelectorArtists = _artistSelectorArtists.asStateFlow()
+
+    private val pendingMixActions = mutableSetOf<String>()
+
+    private fun runMixAction(mixId: String, failureMessage: String, action: suspend () -> Unit) {
+        if (!pendingMixActions.add(mixId)) return
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toastViewModel.showToast(failureMessage, ToastType.ERROR)
+            } finally {
+                pendingMixActions.remove(mixId)
+            }
+        }
+    }
 
     fun openSheet(context: ActionContext) {
         val isLocalPlaylistCleanup = context is ActionContext.PlaylistTrackContext && context.isLocalPlaylist
@@ -461,6 +506,189 @@ class ActionSheetViewModel(
                 toastViewModel.showToast("Following artist", ToastType.LIKED)
             }
             closeSheet()
+        }
+    }
+
+    fun openCustomMixSheet(mix: CustomMix, isDetailsScreen: Boolean = false) {
+        openSheet(
+            ActionContext.CustomMixContext(
+                mixId = mix.mixId,
+                title = mix.title,
+                artworkUrl = mix.artworkUrls.firstOrNull() ?: mix.tracks.firstOrNull()?.artwork,
+                subtitle = if (mix.tracks.size == 1) "Mix • 1 song" else "Mix • ${mix.tracks.size} songs",
+                tracks = mix.tracks,
+                isDetailsScreen = isDetailsScreen
+            )
+        )
+    }
+
+    fun openCustomMixSheet(mixId: String, isDetailsScreen: Boolean = false) {
+        val cleanId = mixId.removePrefix(CUSTOM_MIX_ID_PREFIX).trim()
+        if (cleanId.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val mix = customMixRepository.getMixById(cleanId) ?: return@launch
+                openCustomMixSheet(mix, isDetailsScreen)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toastViewModel.showToast("Couldn't open mix", ToastType.ERROR)
+            }
+        }
+    }
+
+    fun playCustomMix(ctx: ActionContext.CustomMixContext, shuffle: Boolean) {
+        closeSheet()
+        if (ctx.tracks.isEmpty()) return
+        val source = PlaybackSource(PlaybackSource.Kind.MIX, ctx.title, "$CUSTOM_MIX_ID_PREFIX${ctx.mixId}")
+        if (shuffle) {
+            playerRepository.playTracksShuffled(ctx.tracks, source = source)
+        } else {
+            playerRepository.playTracks(ctx.tracks, startIndex = 0, source = source)
+        }
+    }
+
+    fun queueCustomMix(ctx: ActionContext.CustomMixContext, placement: QueuePlacement) {
+        if (ctx.tracks.isEmpty()) {
+            closeSheet()
+            return
+        }
+        playContainer(
+            source = PlaybackSource(PlaybackSource.Kind.MIX, ctx.title, "$CUSTOM_MIX_ID_PREFIX${ctx.mixId}"),
+            placement = placement,
+            localOnly = false,
+            loadedTracks = ctx.tracks
+        )
+    }
+
+    fun saveCustomMixAsPlaylist(ctx: ActionContext.CustomMixContext) {
+        closeSheet()
+        if (ctx.tracks.isEmpty()) return
+        runMixAction(ctx.mixId, "Couldn't save mix as playlist") {
+            val playlistId = localMediaRepository.createPlaylist(name = ctx.title, description = ctx.subtitle)
+            localMediaRepository.addTracksToPlaylist(playlistId, ctx.tracks)
+            toastViewModel.showToast("Saved as playlist", ToastType.SUCCESS)
+        }
+    }
+
+    fun deleteCustomMix(mixId: String) {
+        runMixAction(mixId, "Couldn't delete mix") {
+            customMixRepository.deleteMix(mixId)
+            toastViewModel.showToast("Mix deleted", ToastType.INFO)
+        }
+    }
+
+    fun openAutoMixSheet(mix: CustomMix, isDetailsScreen: Boolean = false) {
+        val seedTrackId = mix.mixId.removePrefix(AUTO_MIX_ID_PREFIX).trim()
+        if (seedTrackId.isEmpty()) return
+        openSheet(
+            ActionContext.AutoMixContext(
+                seedTrackId = seedTrackId,
+                title = mix.title,
+                subtitle = if (mix.tracks.size == 1) "Auto Mix • 1 song" else "Auto Mix • ${mix.tracks.size} songs",
+                artworkUrl = mix.artworkUrls.firstOrNull() ?: mix.tracks.firstOrNull()?.artwork,
+                tracks = mix.tracks,
+                seeds = mix.seeds,
+                isDetailsScreen = isDetailsScreen
+            )
+        )
+    }
+
+    fun openAutoMixSheet(seedTrackId: String, isDetailsScreen: Boolean = false) {
+        val cleanId = seedTrackId.removePrefix(AUTO_MIX_ID_PREFIX).trim()
+        if (cleanId.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val snapshot = discoveryRepository.getAutoMixSnapshot(cleanId) ?: return@launch
+                openSheet(
+                    ActionContext.AutoMixContext(
+                        seedTrackId = snapshot.seedTrackId,
+                        title = snapshot.title,
+                        subtitle = snapshot.subtitle,
+                        artworkUrl = snapshot.artworkUrl,
+                        tracks = snapshot.tracks,
+                        seeds = snapshot.seeds,
+                        isDetailsScreen = isDetailsScreen
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toastViewModel.showToast("Couldn't open mix", ToastType.ERROR)
+            }
+        }
+    }
+
+    fun playAutoMix(ctx: ActionContext.AutoMixContext, shuffle: Boolean) {
+        closeSheet()
+        if (ctx.tracks.isEmpty()) return
+        val source = PlaybackSource(PlaybackSource.Kind.MIX, ctx.title, "$AUTO_MIX_ID_PREFIX${ctx.seedTrackId}")
+        if (shuffle) {
+            playerRepository.playTracksShuffled(ctx.tracks, source = source)
+        } else {
+            playerRepository.playTracks(ctx.tracks, startIndex = 0, source = source)
+        }
+    }
+
+    fun queueAutoMix(ctx: ActionContext.AutoMixContext, placement: QueuePlacement) {
+        if (ctx.tracks.isEmpty()) {
+            closeSheet()
+            return
+        }
+        playContainer(
+            source = PlaybackSource(PlaybackSource.Kind.MIX, ctx.title, "$AUTO_MIX_ID_PREFIX${ctx.seedTrackId}"),
+            placement = placement,
+            localOnly = false,
+            loadedTracks = ctx.tracks
+        )
+    }
+
+    fun saveAutoMixAsPlaylist(ctx: ActionContext.AutoMixContext) {
+        closeSheet()
+        if (ctx.tracks.isEmpty()) return
+        runMixAction("$AUTO_MIX_ID_PREFIX${ctx.seedTrackId}", "Couldn't save mix as playlist") {
+            val playlistId = localMediaRepository.createPlaylist(name = ctx.title, description = ctx.subtitle)
+            localMediaRepository.addTracksToPlaylist(playlistId, ctx.tracks)
+            toastViewModel.showToast("Saved as playlist", ToastType.SUCCESS)
+        }
+    }
+
+    fun saveAutoMixToMixes(ctx: ActionContext.AutoMixContext) {
+        closeSheet()
+        runMixAction("$AUTO_MIX_ID_PREFIX${ctx.seedTrackId}", "Couldn't save mix") {
+            val seeds = ctx.seeds.ifEmpty {
+                val seedTrack = ctx.tracks.firstOrNull { it.id == ctx.seedTrackId }
+                    ?: ctx.tracks.firstOrNull()
+                if (seedTrack != null) {
+                    listOf(
+                        MixSeed(
+                            id = seedTrack.id,
+                            title = seedTrack.title,
+                            subtitle = seedTrack.artist.takeIf { it.isNotBlank() },
+                            artworkUrl = seedTrack.artwork ?: ctx.artworkUrl,
+                            type = if (seedTrack.trackType == "video") "video" else "song"
+                        )
+                    )
+                } else {
+                    listOf(
+                        MixSeed(
+                            id = ctx.seedTrackId,
+                            title = ctx.title,
+                            subtitle = ctx.subtitle.takeIf { it.isNotBlank() },
+                            artworkUrl = ctx.artworkUrl,
+                            type = "song"
+                        )
+                    )
+                }
+            }
+            customMixRepository.createAndSaveMix(
+                seeds = seeds,
+                variety = MixVariety.MEDIUM,
+                discovery = MixDiscovery.BLEND,
+                selectedFilterLabels = emptyList(),
+                customTitle = ctx.title
+            ).getOrThrow()
+            toastViewModel.showToast("Saved to Mixes", ToastType.SUCCESS)
         }
     }
 }

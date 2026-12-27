@@ -25,10 +25,20 @@ class SettingsViewModel(
             initialValue = UserSettings()
         )
 
+    val loudnessSupported = equalizerManager.loudnessSupported
     val loudnessEnabled = equalizerManager.loudnessEnabled
+    val loudnessGain = equalizerManager.loudnessGain
 
     fun toggleLoudnessBoost(enabled: Boolean) {
         equalizerManager.setLoudnessEnabled(enabled)
+    }
+
+    fun setLoudnessGain(gainMb: Int) {
+        equalizerManager.setLoudnessGain(gainMb)
+    }
+
+    fun setPodcastPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { preferencesManager.setPodcastPlaybackSpeed(speed) }
     }
 
     fun toggleSkipSilence(enabled: Boolean) {
@@ -43,8 +53,20 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesManager.setStreamQuality(quality) }
     }
 
+    fun setCellularStreamQuality(quality: String) {
+        viewModelScope.launch { preferencesManager.setCellularStreamQuality(quality) }
+    }
+
     fun setDownloadQuality(quality: String) {
         viewModelScope.launch { preferencesManager.setDownloadQuality(quality) }
+    }
+
+    fun setMediaCacheLimitMb(limitMb: Int) {
+        viewModelScope.launch { preferencesManager.setMediaCacheLimitMb(limitMb) }
+    }
+
+    fun toggleAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.toggleAutoCheckUpdates(enabled) }
     }
 
     fun toggleDataSaver(enabled: Boolean) {

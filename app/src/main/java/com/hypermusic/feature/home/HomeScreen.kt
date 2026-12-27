@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,8 +60,11 @@ import com.hypermusic.core.designsystem.components.ErrorStateView
 import com.hypermusic.core.designsystem.components.ScreenWrapper
 import com.hypermusic.core.designsystem.components.WaveLoader
 import com.hypermusic.core.designsystem.components.rememberCollapsibleHeaderState
+import com.hypermusic.core.designsystem.icon.AppIcons
+import com.hypermusic.core.designsystem.icon.TabSettingsOutline
 import com.hypermusic.core.designsystem.theme.LocalBottomContentPadding
 import com.hypermusic.core.model.BrowseShelf
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
 import com.hypermusic.core.model.HomeRecapBanner
 import com.hypermusic.core.model.RecapEventSpec
 import com.hypermusic.core.player.PlayerRepository
@@ -90,6 +96,9 @@ fun HomeScreen(
     onNavigateToDownloads: () -> Unit = {},
     onNavigateToSavedEpisodes: () -> Unit = {},
     onNavigateToRecap: (RecapEventSpec) -> Unit = {},
+    onNavigateToSettings: () -> Unit = {},
+    onNavigateToAutoMix: (seedTrackId: String) -> Unit = {},
+    onNavigateToCustomMix: (mixId: String) -> Unit = {},
     viewModel: HomeViewModel = koinViewModel(),
     playerRepository: PlayerRepository = koinInject(),
     actionSheetViewModel: ActionSheetViewModel = koinInject(),
@@ -233,7 +242,8 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -243,6 +253,14 @@ fun HomeScreen(
                                             color = MaterialTheme.colorScheme.onBackground
                                         )
                                     )
+                                    IconButton(onClick = onNavigateToSettings) {
+                                        Icon(
+                                            imageVector = AppIcons.TabSettingsOutline,
+                                            contentDescription = "Settings",
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
 
                                 AppFilterChipsRow(
@@ -298,7 +316,9 @@ fun HomeScreen(
                                                 pinnedIds = successState.speedDialPinnedIds,
                                                 playerRepository = playerRepository,
                                                 onTrackClick = { track ->
-                                                    if (MediaActionHandler.isPlayable(track)) {
+                                                    if (MediaActionHandler.isCustomMix(track)) {
+                                                        onNavigateToCustomMix(track.id.removePrefix(CUSTOM_MIX_ID_PREFIX))
+                                                    } else if (MediaActionHandler.isPlayable(track)) {
                                                         playerRepository.playTracks(
                                                             tracks = listOf(track),
                                                             source = PlaybackSource.single(track),
@@ -315,6 +335,9 @@ fun HomeScreen(
                                                 },
                                                 onPlayClick = { item ->
                                                     when {
+                                                        MediaActionHandler.isCustomMix(item) -> {
+                                                            viewModel.playCustomMix(item.id, playerRepository)
+                                                        }
                                                         MediaActionHandler.isArtist(item) && item.radioEndpoint != null -> {
                                                             playerRepository.startMix(item.title, item.radioEndpoint)
                                                         }
@@ -345,11 +368,15 @@ fun HomeScreen(
                                                     }
                                                 },
                                                 onMoreClick = { track ->
-                                                    MediaActionHandler.handleTrackMoreClick(
-                                                        track = track,
-                                                        actionSheetViewModel = actionSheetViewModel,
-                                                        isFromSpeedDial = true
-                                                    )
+                                                    if (MediaActionHandler.isCustomMix(track)) {
+                                                        actionSheetViewModel.openCustomMixSheet(track.id)
+                                                    } else {
+                                                        MediaActionHandler.handleTrackMoreClick(
+                                                            track = track,
+                                                            actionSheetViewModel = actionSheetViewModel,
+                                                            isFromSpeedDial = true
+                                                        )
+                                                    }
                                                 },
                                                 onDiceClick = { items ->
                                                     viewModel.playSpeedDialQuickMix(
@@ -367,12 +394,11 @@ fun HomeScreen(
                                                         track.id == "local_liked_songs" -> onNavigateToLikedSongs()
                                                         track.id == "local_downloads" -> onNavigateToDownloads()
                                                         track.id == "local_saved_episodes" -> onNavigateToSavedEpisodes()
-                                                        track.id == "home_daily_discover" -> {
-                                                            val playable = MediaActionHandler.filterPlayableTracks(track.previewTracks.orEmpty())
-                                                            if (playable.isNotEmpty()) {
+                                                        shelf.id == "home_daily_discover" -> {
+                                                            if (MediaActionHandler.isPlayable(track)) {
                                                                 playerRepository.playTracks(
-                                                                    playable,
-                                                                    source = PlaybackSource(PlaybackSource.Kind.SHELF, track.title, track.id),
+                                                                    tracks = listOf(track),
+                                                                    source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id),
                                                                     requireOfflineWhenDisconnected = true
                                                                 )
                                                             }
@@ -445,8 +471,16 @@ fun HomeScreen(
                                                 onPlayAll = { tracks ->
                                                     val playableTracks = MediaActionHandler.filterPlayableTracks(tracks)
                                                     if (playableTracks.isNotEmpty()) {
-                                                        playerRepository.playTracks(playableTracks, source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id))
+                                                        playerRepository.playTracks(
+                                                            playableTracks,
+                                                            source = PlaybackSource(PlaybackSource.Kind.SHELF, shelf.title, shelf.id),
+                                                            requireOfflineWhenDisconnected = shelf.id == "home_daily_discover"
+                                                        )
                                                     }
+                                                },
+                                                onAutoMixClick = onNavigateToAutoMix,
+                                                onAutoMixLongClick = { seedId ->
+                                                    actionSheetViewModel.openAutoMixSheet(seedId)
                                                 }
                                             )
                                         }

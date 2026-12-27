@@ -10,8 +10,6 @@ data class UserSettings(
     val dataSaverEnabled: Boolean = false,
     val downloadOverWifiOnly: Boolean = false,
     val isAutoplayEnabled: Boolean = true,
-    val repeatMode: String = "off",
-    val isShuffleEnabled: Boolean = false,
     val downloadPodcastsAsVideo: Boolean = true,
     val allowExplicitContent: Boolean = true,
     val contentLanguage: String = "auto",
@@ -19,5 +17,8 @@ data class UserSettings(
     val isPersistentQueueEnabled: Boolean = true,
     val isSkipSilenceEnabled: Boolean = false,
     val keepScreenAwakeInVideo: Boolean = true,
-    val podcastPlaybackSpeed: Float = 1f
+    val podcastPlaybackSpeed: Float = 1f,
+    val cellularStreamQuality: String = "same",
+    val mediaCacheLimitMb: Int = 200,
+    val autoCheckUpdates: Boolean = true
 )

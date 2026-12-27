@@ -1,13 +1,19 @@
 package com.hypermusic.navigation
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -29,11 +35,14 @@ import com.hypermusic.core.player.PlayerRepository
 import com.hypermusic.feature.downloads.DownloadScreen
 import com.hypermusic.feature.equalizer.EqualizerScreen
 import com.hypermusic.feature.explore.ExploreCategoryScreen
+import com.hypermusic.feature.explore.ExploreHomeScreen
 import com.hypermusic.feature.home.HomeScreen
 import com.hypermusic.feature.library.HistoryScreen
 import com.hypermusic.feature.library.LibraryScreen
 import com.hypermusic.feature.library.LikedSongsScreen
 import com.hypermusic.feature.library.SavedEpisodesScreen
+import com.hypermusic.feature.mix.CreateMixScreen
+import com.hypermusic.feature.mix.MixDetailScreen
 import com.hypermusic.feature.player.PlayerSheet
 import com.hypermusic.feature.ringtone.RingtoneEditorScreen
 import com.hypermusic.feature.search.SearchScreen
@@ -42,10 +51,13 @@ import com.hypermusic.feature.search.recognition.SoundSearchHistoryScreen
 import com.hypermusic.feature.search.voice.VoiceSearchSheet
 import com.hypermusic.feature.settings.screens.AboutScreen
 import com.hypermusic.feature.settings.screens.AppUpdatesScreen
+import com.hypermusic.feature.settings.screens.AudioSettingsScreen
+import com.hypermusic.feature.settings.screens.ContentPrivacySettingsScreen
+import com.hypermusic.feature.settings.screens.DownloadsSettingsScreen
 import com.hypermusic.feature.settings.screens.LegalScreen
 import com.hypermusic.feature.settings.screens.OpenSourceLicensesScreen
+import com.hypermusic.feature.settings.screens.PlaybackSettingsScreen
 import com.hypermusic.feature.settings.screens.SettingsScreen
-import com.hypermusic.feature.settings.screens.StorageManagementScreen
 import com.hypermusic.feature.shared.components.ArtistSelectionOverlay
 import com.hypermusic.feature.shared.components.GlobalActionSheetOverlay
 import com.hypermusic.feature.shared.components.GlobalToastOverlay
@@ -54,11 +66,15 @@ import com.hypermusic.feature.shared.screens.CatalogScreen
 import com.hypermusic.feature.shared.screens.CollectionScreen
 import com.hypermusic.feature.shared.screens.SongCreditsScreen
 import com.hypermusic.feature.shared.state.GlobalToastViewModel
+import com.hypermusic.feature.shared.state.ToastType
 import com.hypermusic.feature.stats.StatsLeaderboardScreen
 import com.hypermusic.feature.stats.StatsScreen
 import com.hypermusic.feature.stats.recap.RecapScreen
 import com.hypermusic.feature.widget.preview.WidgetPreviewScreen
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import org.koin.compose.koinInject
+import kotlin.math.roundToInt
 
 @Composable
 fun AppNavGraph(
@@ -71,6 +87,9 @@ fun AppNavGraph(
 ) {
     val navController = rememberNavController()
     val currentTrack by playerRepository.currentTrack.collectAsState()
+    var isCreateOpen by remember { mutableStateOf(false) }
+    var isCreatingPlaylist by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     AppNavigationEffects(
         navController = navController,
@@ -113,10 +132,20 @@ fun AppNavGraph(
         val bottomBarHeightPx = with(density) { BottomNavContentHeight.toPx() } + navBarBottom.toFloat()
 
         val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val isRingtoneEditor = navBackStackEntry?.destination?.route?.startsWith("ringtone_editor/") == true
-        val isRecap = navBackStackEntry?.destination?.route?.startsWith("recap") == true
+        val currentRoute = navBackStackEntry?.destination?.route
+        val isRingtoneEditor = currentRoute?.startsWith("ringtone_editor/") == true
+        val isRecap = currentRoute?.startsWith("recap") == true
+        val isCreateMix = currentRoute == "create_mix"
+        val isSettingsFlow = isSettingsRoute(currentRoute)
+        val hideChrome = isRingtoneEditor || isRecap || isCreateMix || isSettingsFlow
 
-        val totalBottomPadding = if (currentTrack != null) {
+        LaunchedEffect(navBackStackEntry?.id, hideChrome) {
+            isCreateOpen = false
+        }
+
+        val totalBottomPadding = if (hideChrome) {
+            navBarBottomDp + 16.dp
+        } else if (currentTrack != null) {
             BottomNavContentHeight + navBarBottomDp + 64.dp + 16.dp
         } else {
             BottomNavContentHeight + navBarBottomDp + 16.dp
@@ -140,7 +169,26 @@ fun AppNavGraph(
                             }
                         },
                         onNavigateToSavedEpisodes = { navController.navigateSafely("saved_episodes") },
-                        onNavigateToRecap = navigateToRecap
+                        onNavigateToRecap = navigateToRecap,
+                        onNavigateToSettings = { navController.navigateSafely("settings") },
+                        onNavigateToAutoMix = { seedTrackId ->
+                            navController.navigateSafely("auto_mix/${Uri.encode(seedTrackId)}")
+                        },
+                        onNavigateToCustomMix = { mixId ->
+                            navController.navigateSafely("custom_mix/${Uri.encode(mixId)}")
+                        }
+                    )
+                }
+                composable("explore") {
+                    ExploreHomeScreen(
+                        onNavigateToCollection = navigateToCollection,
+                        onNavigateToCatalog = navigateToCatalog,
+                        onNavigateToCategory = navigateToCategory,
+                        onNavigateToSearch = {
+                            if (navController.navigateToBottomTab("search", resetToRoot = true)) {
+                                navigationEventBus.triggerAutoFocusSearch()
+                            }
+                        }
                     )
                 }
                 composable("search") {
@@ -222,7 +270,10 @@ fun AppNavGraph(
                     )
                 }
                 composable("downloads") {
-                    DownloadScreen(onNavigateBack = onNavigateBack)
+                    DownloadScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToStorageSettings = { navController.navigateSafely("settings/downloads") }
+                    )
                 }
                 composable("history") {
                     HistoryScreen(onNavigateBack = onNavigateBack)
@@ -234,7 +285,43 @@ fun AppNavGraph(
                         onNavigateToCollection = navigateToCollection,
                         onNavigateToDownloads = { navController.navigateSafely("downloads") },
                         onNavigateToHistory = { navController.navigateSafely("history") },
-                        onNavigateToStatistics = { navController.navigateSingleTop("statistics") }
+                        onNavigateToStatistics = { navController.navigateSingleTop("statistics") },
+                        onNavigateToCustomMix = { mixId ->
+                            navController.navigateSafely("custom_mix/${Uri.encode(mixId)}")
+                        }
+                    )
+                }
+                composable("create_mix") {
+                    CreateMixScreen(
+                        onNavigateBack = onNavigateBack,
+                        onMixCreated = { mixId ->
+                            navController.navigate("custom_mix/${Uri.encode(mixId)}") {
+                                popUpTo("create_mix") { inclusive = true }
+                            }
+                        }
+                    )
+                }
+                composable(
+                    route = "custom_mix/{mixId}",
+                    arguments = listOf(navArgument("mixId") { type = NavType.StringType })
+                ) {
+                    MixDetailScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToCollection = navigateToCollection
+                    )
+                }
+                composable(
+                    route = "auto_mix/{autoSeedId}",
+                    arguments = listOf(navArgument("autoSeedId") { type = NavType.StringType })
+                ) {
+                    MixDetailScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToCollection = navigateToCollection,
+                        onPromotedToCustomMix = { newMixId ->
+                            navController.navigate("custom_mix/${Uri.encode(newMixId)}") {
+                                popUpTo("auto_mix/{autoSeedId}") { inclusive = true }
+                            }
+                        }
                     )
                 }
                 composable("statistics") {
@@ -279,15 +366,30 @@ fun AppNavGraph(
                 }
                 composable("settings") {
                     SettingsScreen(
-                        onNavigateToStorage = { navController.navigateSafely("storage_management") },
-                        onNavigateToLegal = { navController.navigateSafely("legal") },
-                        onNavigateToOpenSource = { navController.navigateSafely("open_source_licenses") },
-                        onNavigateToEqualizer = { navController.navigateSafely("equalizer") },
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToPlayback = { navController.navigateSafely("settings/playback") },
+                        onNavigateToAudio = { navController.navigateSafely("settings/audio") },
+                        onNavigateToDownloads = { navController.navigateSafely("settings/downloads") },
+                        onNavigateToContent = { navController.navigateSafely("settings/content") },
                         onNavigateToWidgets = { navController.navigateSafely("widgets_preview") },
                         onNavigateToAppUpdates = { navController.navigateSafely("app_updates") },
-                        onNavigateToAbout = { navController.navigateSafely("about") },
-                        onNavigateToStatistics = { navController.navigateSingleTop("statistics") }
+                        onNavigateToAbout = { navController.navigateSafely("about") }
                     )
+                }
+                composable("settings/playback") {
+                    PlaybackSettingsScreen(onNavigateBack = onNavigateBack)
+                }
+                composable("settings/audio") {
+                    AudioSettingsScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToEqualizer = { navController.navigateSafely("equalizer") }
+                    )
+                }
+                composable("settings/downloads") {
+                    DownloadsSettingsScreen(onNavigateBack = onNavigateBack)
+                }
+                composable("settings/content") {
+                    ContentPrivacySettingsScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("about") {
                     AboutScreen(
@@ -304,9 +406,6 @@ fun AppNavGraph(
                 }
                 composable("equalizer") {
                     EqualizerScreen(onNavigateBack = onNavigateBack)
-                }
-                composable("storage_management") {
-                    StorageManagementScreen(onNavigateBack = onNavigateBack)
                 }
                 composable("legal") {
                     LegalScreen(onNavigateBack = onNavigateBack)
@@ -351,14 +450,48 @@ fun AppNavGraph(
         PlayerSheet(
             navController = navController,
             bottomBarHeight = bottomBarHeightPx,
-            hideChrome = isRingtoneEditor || isRecap,
+            hideChrome = hideChrome,
             onNavigateToEqualizer = { navController.navigateSingleTop("equalizer") },
             onOpenRingtoneEditor = { track -> navController.navigateToRingtoneEditor(track) },
             onViewSongCredits = { track -> navController.navigateToSongCredits(track) },
             bottomBar = { modifier ->
-                BottomNavigationBar(navController = navController, modifier = modifier)
+                BottomNavigationBar(
+                    navController = navController,
+                    isCreateOpen = isCreateOpen,
+                    onCreateClick = { isCreateOpen = !isCreateOpen },
+                    modifier = modifier
+                )
             }
         )
+
+        if (!hideChrome) {
+            CreatePopoverOverlay(
+                visible = isCreateOpen,
+                bottomBarHeightPx = bottomBarHeightPx.roundToInt(),
+                onDismiss = { isCreateOpen = false },
+                onCreatePlaylist = { name ->
+                    if (!isCreatingPlaylist) {
+                        isCreatingPlaylist = true
+                        coroutineScope.launch {
+                            try {
+                                val newId = localMedia.createPlaylist(name, null)
+                                toastViewModel.showToast("Playlist created", ToastType.SUCCESS)
+                                navigateToCollection("playlist", newId, name, null, null)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                toastViewModel.showToast("Couldn't create playlist", ToastType.ERROR)
+                            } finally {
+                                isCreatingPlaylist = false
+                            }
+                        }
+                    }
+                },
+                onOpenMixCreator = {
+                    navController.navigateSafely("create_mix")
+                }
+            )
+        }
 
         val isSongRecognitionOpen by navigationEventBus.isSongRecognitionOpen.collectAsState()
         if (isSongRecognitionOpen) {

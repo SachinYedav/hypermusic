@@ -52,7 +52,8 @@ data class BrowseItem(
     val creatorAvatarUrl: String? = null,
     val previewTracks: Array<BrowseItem>? = null,
     val isAudioTypeConfirmed: Boolean = false,
-    val hasSongCredits: Boolean? = null
+    val hasSongCredits: Boolean? = null,
+    val accentColor: Long? = null
 )
 
 data class BrowseShelf(

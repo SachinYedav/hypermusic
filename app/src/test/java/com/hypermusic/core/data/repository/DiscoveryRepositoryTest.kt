@@ -354,7 +354,8 @@ class DiscoveryRepositoryTest {
         assertTrue(mixShelf.items.all { card -> card.previewTracks.orEmpty().none { it.isExplicitContent } })
 
         val discoverShelf = liveShelves.first { it.id == "home_daily_discover" }
-        val discoverTracks = discoverShelf.items.single().previewTracks.orEmpty()
+        assertEquals("hero_cards", discoverShelf.type)
+        val discoverTracks = discoverShelf.items
         assertTrue(discoverTracks.size >= 4)
         assertTrue(discoverTracks.none { it.id in setOf("seed_1", "seed_2", "seed_3", "seed_4") || it.isExplicitContent })
 

@@ -64,8 +64,10 @@ class PlaybackCoordinator(
     private var autoplay = false
     private var persistent = true
     private var quality = "normal"
+    private var cellularQuality = "same"
     private var saver = false
-    private val effectiveQuality: String get() = if (saver) "data_saver" else quality
+    private val effectiveQuality: String
+        get() = resolveEffectiveStreamQuality(context, quality, cellularQuality, saver)
     private var radio: Job? = null
     private var station: RadioStation? = null
     private var podcastPlaybackSpeed = 1f
@@ -176,8 +178,11 @@ class PlaybackCoordinator(
         scope.launch {
             preferences.userSettingsFlow.collect { settings ->
                 allowExplicit = settings.allowExplicitContent
-                val changed = quality != settings.streamQuality || saver != settings.dataSaverEnabled
+                val changed = quality != settings.streamQuality ||
+                    cellularQuality != settings.cellularStreamQuality ||
+                    saver != settings.dataSaverEnabled
                 quality = settings.streamQuality
+                cellularQuality = settings.cellularStreamQuality
                 saver = settings.dataSaverEnabled
                 val disableAutoplay = autoplay && !settings.isAutoplayEnabled && station?.intentional != true
                 autoplay = settings.isAutoplayEnabled

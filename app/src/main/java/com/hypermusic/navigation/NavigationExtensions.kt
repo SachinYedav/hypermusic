@@ -14,7 +14,7 @@ import com.hypermusic.core.model.StatsTimeframe
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.isDeviceOrigin
 
-private val BottomTabRoutes = setOf("home", "search", "library", "settings")
+private val BottomTabRoutes = setOf("home", "explore", "search", "library")
 
 internal fun findActiveTabRoute(backStack: List<NavBackStackEntry>): String =
     backStack.mapNotNull { it.destination.route }
@@ -111,6 +111,13 @@ fun NavController.navigateSafely(
         return true
     }
 
+    if (isSettingsRoute(target)) {
+        navigate(target) {
+            launchSingleTop = true
+        }
+        return true
+    }
+
     navigate(target) {
         popUpTo(graph.findStartDestination().id) {
             saveState = true
@@ -121,15 +128,24 @@ fun NavController.navigateSafely(
     return true
 }
 
+internal fun isSettingsRoute(route: String?): Boolean =
+    route == "settings" ||
+        route?.startsWith("settings/") == true ||
+        route == "about" ||
+        route == "app_updates" ||
+        route == "widgets_preview" ||
+        route == "equalizer" ||
+        route == "legal" ||
+        route == "open_source_licenses"
+
 internal fun getParentTabForRoute(route: String): String? {
     return when {
-        route.startsWith("recap") -> "home"
+        route.startsWith("recap") || route.startsWith("auto_mix") -> "home"
         route == "downloads" || route == "history" || route == "liked_songs" || route == "saved_episodes" ||
+            route == "create_mix" || route.startsWith("custom_mix/") ||
             route == "statistics" || route.startsWith("statistics/") -> "library"
-        route == "about" || route == "app_updates" || route == "storage_management" ||
-            route == "equalizer" || route == "widgets_preview" ||
-            route == "legal" || route == "open_source_licenses" -> "settings"
-        route == "explore" || route.startsWith("explore/") || route == "sound_search_history" -> "search"
+        route == "explore" || route.startsWith("explore/") -> "explore"
+        route == "sound_search_history" -> "search"
         else -> null
     }
 }

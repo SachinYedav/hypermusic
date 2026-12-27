@@ -8,9 +8,11 @@ import com.hypermusic.core.data.local.entity.ArtistEntity
 import com.hypermusic.core.data.local.entity.PlaylistEntity
 import com.hypermusic.core.data.local.entity.PodcastEntity
 import com.hypermusic.core.data.local.entity.SavedEpisodeEntity
+import com.hypermusic.core.data.repository.CustomMixRepository
 import com.hypermusic.core.data.repository.DeviceMediaRepository
 import com.hypermusic.core.data.repository.LocalMediaRepository
 import com.hypermusic.core.datastore.PreferencesManager
+import com.hypermusic.core.model.CustomMix
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.utils.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,13 +34,15 @@ data class LibraryUiState(
     val artists: List<ArtistEntity> = emptyList(),
     val podcasts: List<PodcastEntity> = emptyList(),
     val savedEpisodes: List<SavedEpisodeEntity> = emptyList(),
-    val deviceTracks: List<Track> = emptyList()
+    val deviceTracks: List<Track> = emptyList(),
+    val customMixes: List<CustomMix> = emptyList()
 )
 
 class LibraryViewModel(
     private val repository: LocalMediaRepository,
     private val deviceMediaRepository: DeviceMediaRepository,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val customMixRepository: CustomMixRepository
 ) : ViewModel() {
 
     private val _activeChip = MutableStateFlow<String?>(null)
@@ -70,6 +74,9 @@ class LibraryViewModel(
     val savedEpisodes: StateFlow<List<SavedEpisodeEntity>> = repository.getAllSavedEpisodes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val customMixes: StateFlow<List<CustomMix>> = customMixRepository.observeAllMixes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _deviceTracks = MutableStateFlow<List<Track>>(emptyList())
     val deviceTracks: StateFlow<List<Track>> = _deviceTracks.asStateFlow()
 
@@ -77,8 +84,8 @@ class LibraryViewModel(
         combine(_activeChip, sortMode, isGridView, ::Triple),
         combine(likedTracks, playlists, albums, ::Triple),
         combine(artists, podcasts, savedEpisodes, ::Triple),
-        _deviceTracks
-    ) { (chip, sort, grid), (liked, pl, alb), (art, pod, ep), dev ->
+        combine(_deviceTracks, customMixes, ::Pair)
+    ) { (chip, sort, grid), (liked, pl, alb), (art, pod, ep), (dev, mixes) ->
         LibraryUiState(
             activeChip = chip,
             sortMode = sort,
@@ -89,7 +96,8 @@ class LibraryViewModel(
             artists = art,
             podcasts = pod,
             savedEpisodes = ep,
-            deviceTracks = dev
+            deviceTracks = dev,
+            customMixes = mixes
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 

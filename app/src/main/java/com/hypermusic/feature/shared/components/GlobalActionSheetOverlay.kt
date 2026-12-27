@@ -33,11 +33,13 @@ import com.hypermusic.navigation.navigateToCollection
 import com.hypermusic.navigation.navigateToRingtoneEditor
 import com.hypermusic.navigation.navigateToSongCredits
 import com.hypermusic.navigation.navigateToUserProfile
+import com.hypermusic.core.designsystem.components.AppConfirmationModal
 import com.hypermusic.core.designsystem.components.AppFloatingBottomSheet
 import com.hypermusic.core.designsystem.components.MediaArtwork
 import com.hypermusic.core.designsystem.icon.AppIcons
 import com.hypermusic.core.designsystem.icon.*
 import com.hypermusic.core.model.ArtistInfo
+import com.hypermusic.core.model.CUSTOM_MIX_ID_PREFIX
 import com.hypermusic.core.model.Track
 import com.hypermusic.core.model.canOpenAlbum
 import com.hypermusic.core.model.canOpenArtist
@@ -60,6 +62,7 @@ fun GlobalActionSheetOverlay(
 ) {
     val currentContext by actionSheetViewModel.currentContext.collectAsState()
     val context = LocalContext.current
+    var pendingDeleteMix by remember { mutableStateOf<ActionContext.CustomMixContext?>(null) }
 
     if (currentContext != null) {
         val rawArtistContext = currentContext as? ActionContext.ArtistContext
@@ -252,6 +255,24 @@ fun GlobalActionSheetOverlay(
                                 context = context
                             )
                         }
+                        is ActionContext.CustomMixContext -> {
+                            renderCustomMixActions(
+                                ctx = ctx,
+                                viewModel = actionSheetViewModel,
+                                navController = navController,
+                                onRequestDelete = { mixToDelete ->
+                                    actionSheetViewModel.closeSheet()
+                                    pendingDeleteMix = mixToDelete
+                                }
+                            )
+                        }
+                        is ActionContext.AutoMixContext -> {
+                            renderAutoMixActions(
+                                ctx = ctx,
+                                viewModel = actionSheetViewModel,
+                                navController = navController
+                            )
+                        }
                         is ActionContext.PodcastContext -> {
                             renderPodcastShowActions(
                                 id = ctx.id,
@@ -293,6 +314,21 @@ fun GlobalActionSheetOverlay(
             preserveOccurrences = actionSheetViewModel.preservePlaylistOccurrences,
             tracks = playlistSelectorTracks!!,
             onDismiss = { actionSheetViewModel.closePlaylistSelector() }
+        )
+    }
+
+    pendingDeleteMix?.let { mix ->
+        AppConfirmationModal(
+            title = "Delete mix?",
+            message = "Remove \"${mix.title}\" from your mixes? This can't be undone.",
+            confirmText = "Delete",
+            cancelText = "Cancel",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeleteMix = null
+                actionSheetViewModel.deleteCustomMix(mix.mixId)
+            },
+            onDismiss = { pendingDeleteMix = null }
         )
     }
 }
@@ -842,6 +878,24 @@ fun ActionSheetHeader(context: ActionContext) {
             isDeviceLocal = false
             isExplicit = false
         }
+        is ActionContext.CustomMixContext -> {
+            title = context.title
+            subtitle = context.subtitle
+            artworkUrl = context.artworkUrl
+            isCircular = false
+            trackType = "playlist"
+            isDeviceLocal = false
+            isExplicit = false
+        }
+        is ActionContext.AutoMixContext -> {
+            title = context.title
+            subtitle = context.subtitle
+            artworkUrl = context.artworkUrl
+            isCircular = false
+            trackType = "playlist"
+            isDeviceLocal = false
+            isExplicit = false
+        }
         is ActionContext.ArtistContext -> {
             title = context.name
             subtitle = if (context.isUserProfile) "Profile" else "Artist"
@@ -950,5 +1004,119 @@ fun ActionRow(
             ),
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+private fun LazyListScope.renderCustomMixActions(
+    ctx: ActionContext.CustomMixContext,
+    viewModel: ActionSheetViewModel,
+    navController: NavController,
+    onRequestDelete: (ActionContext.CustomMixContext) -> Unit
+) {
+    if (!ctx.isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
+                viewModel.playCustomMix(ctx, shuffle = false)
+            })
+        }
+    }
+    item {
+        ActionRow(icon = AppIcons.Shuffle, label = "Shuffle Play", onClick = {
+            viewModel.playCustomMix(ctx, shuffle = true)
+        })
+    }
+    if (ctx.tracks.isNotEmpty()) {
+        item {
+            ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = {
+                viewModel.queueCustomMix(ctx, QueuePlacement.NEXT)
+            })
+        }
+        item {
+            ActionRow(icon = AppIcons.AddToQueue, label = "Add to Queue", onClick = {
+                viewModel.queueCustomMix(ctx, QueuePlacement.APPEND)
+            })
+        }
+        item {
+            ActionRow(icon = AppIcons.ListPlus, label = "Save as Playlist", onClick = {
+                viewModel.saveCustomMixAsPlaylist(ctx)
+            })
+        }
+    }
+    renderSpeedDialActions(
+        track = Track(
+            id = "$CUSTOM_MIX_ID_PREFIX${ctx.mixId}",
+            title = ctx.title,
+            artist = ctx.subtitle,
+            artwork = ctx.artworkUrl,
+            trackType = "custom_mix"
+        ),
+        isFromSpeedDial = false,
+        viewModel = viewModel
+    )
+    if (!ctx.isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Settings2, label = "Open & Tune Mix", onClick = {
+                viewModel.closeSheet()
+                navController.navigate("custom_mix/${Uri.encode(ctx.mixId)}")
+            })
+        }
+    }
+    item {
+        ActionRow(
+            icon = AppIcons.Trash2,
+            label = "Delete Mix",
+            iconColor = MaterialTheme.colorScheme.error,
+            textColor = MaterialTheme.colorScheme.error,
+            onClick = { onRequestDelete(ctx) }
+        )
+    }
+}
+
+private fun LazyListScope.renderAutoMixActions(
+    ctx: ActionContext.AutoMixContext,
+    viewModel: ActionSheetViewModel,
+    navController: NavController
+) {
+    if (!ctx.isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Play, label = "Play", onClick = {
+                viewModel.playAutoMix(ctx, shuffle = false)
+            })
+        }
+    }
+    item {
+        ActionRow(icon = AppIcons.Shuffle, label = "Shuffle Play", onClick = {
+            viewModel.playAutoMix(ctx, shuffle = true)
+        })
+    }
+    if (ctx.tracks.isNotEmpty()) {
+        item {
+            ActionRow(icon = AppIcons.PlayNext, label = "Play Next", onClick = {
+                viewModel.queueAutoMix(ctx, QueuePlacement.NEXT)
+            })
+        }
+        item {
+            ActionRow(icon = AppIcons.AddToQueue, label = "Add to Queue", onClick = {
+                viewModel.queueAutoMix(ctx, QueuePlacement.APPEND)
+            })
+        }
+        item {
+            ActionRow(icon = AppIcons.ListPlus, label = "Save as Playlist", onClick = {
+                viewModel.saveAutoMixAsPlaylist(ctx)
+            })
+        }
+    }
+    item {
+        ActionRow(icon = AppIcons.BookmarkPlus, label = "Save to Mixes", onClick = {
+            viewModel.saveAutoMixToMixes(ctx)
+        })
+    }
+    if (!ctx.isDetailsScreen) {
+        item {
+            ActionRow(icon = AppIcons.Settings2, label = "Open Mix", onClick = {
+                viewModel.closeSheet()
+                navController.navigate("auto_mix/${Uri.encode(ctx.seedTrackId)}")
+            })
+        }
     }
 }

@@ -37,6 +37,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.hypermusic.core.lyrics.LyricsDiskCache
 import com.hypermusic.core.lyrics.LyricsTranslationService
 
+@androidx.compose.runtime.Immutable
+data class PlaybackPositionSample(
+    val trackId: String? = null,
+    val positionMs: Long = 0L,
+    val capturedAtNanos: Long = 0L,
+    val playbackSpeed: Float = 1f,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val discontinuitySeq: Long = 0L
+)
+
 data class QueuePresentation(
     val tracks: List<Track> = emptyList(),
     val currentEntryId: String? = null,
@@ -85,6 +96,10 @@ class PlayerRepository(
     private val _playbackPosition = MutableStateFlow(0L)
     val playbackPosition: StateFlow<Long> = _playbackPosition.asStateFlow()
 
+    private var discontinuitySeq = 0L
+    private val _playbackPositionSample = MutableStateFlow(PlaybackPositionSample())
+    val playbackPositionSample: StateFlow<PlaybackPositionSample> = _playbackPositionSample.asStateFlow()
+
     private val _totalDuration = MutableStateFlow(0L)
     val totalDuration: StateFlow<Long> = _totalDuration.asStateFlow()
 
@@ -122,7 +137,13 @@ class PlayerRepository(
     private val _activeOverlaySheet = MutableStateFlow(PlayerOverlaySheet.NONE)
     val activeOverlaySheet: StateFlow<PlayerOverlaySheet> = _activeOverlaySheet.asStateFlow()
 
-    private val content = PlayerContentRepository(musicService, lyricsDiskCache, lyricsTranslationService, discoveryRepository)
+    private val content = PlayerContentRepository(
+        music = musicService,
+        disk = lyricsDiskCache,
+        translator = lyricsTranslationService,
+        discovery = discoveryRepository,
+        isOnline = { com.hypermusic.core.utils.NetworkUtils.isConnected(context) }
+    )
     val lyricsState: StateFlow<LyricsUiState> = content.lyrics
     val relatedState: StateFlow<RelatedUiState> = content.related
     val isTranslationEnabled: StateFlow<Boolean> = content.translationEnabled
@@ -230,6 +251,17 @@ class PlayerRepository(
 
     private val listener by lazy { object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { publish(player) }
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            discontinuitySeq++
+            controller?.let { updateProgressImmediate(explicitPositionMs = newPosition.positionMs.coerceAtLeast(0L), player = it) }
+        }
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            controller?.let { updateProgressImmediate(player = it) }
+        }
     } }
 
     private fun publish(player: Player) {
@@ -246,7 +278,9 @@ class PlayerRepository(
     }
 
     private fun onTrackChanged(track: Track?) {
+        discontinuitySeq++
         content.onTrackChanged()
+        updateProgressImmediate(explicitPositionMs = 0L)
         if (track != null) when (_activeOverlaySheet.value) {
             PlayerOverlaySheet.LYRICS -> fetchLyrics(track.id)
             PlayerOverlaySheet.RELATED -> {
@@ -266,11 +300,25 @@ class PlayerRepository(
         progressJob = scope.launch { while (true) { updateProgressImmediate(); delay(250) } }
     }
     private fun stopProgressUpdate() { progressJob?.cancel(); progressJob = null; updateProgressImmediate() }
-    private fun updateProgressImmediate() {
-        controller?.let {
-            _playbackPosition.value = it.currentPosition.coerceAtLeast(0)
-            _totalDuration.value = it.duration.takeIf { d -> d > 0 } ?: ((_currentTrack.value?.duration ?: 0) * 1000)
+    private fun updateProgressImmediate(
+        explicitPositionMs: Long? = null,
+        player: Player? = controller
+    ) {
+        val nowNanos = System.nanoTime()
+        val pos = (explicitPositionMs ?: player?.currentPosition ?: 0L).coerceAtLeast(0L)
+        _playbackPosition.value = pos
+        if (player != null) {
+            _totalDuration.value = player.duration.takeIf { d -> d > 0 } ?: ((_currentTrack.value?.duration ?: 0) * 1000)
         }
+        _playbackPositionSample.value = PlaybackPositionSample(
+            trackId = _currentTrack.value?.id,
+            positionMs = pos,
+            capturedAtNanos = nowNanos,
+            playbackSpeed = player?.playbackParameters?.speed?.takeIf { it > 0f } ?: 1f,
+            isPlaying = player?.isPlaying == true,
+            isBuffering = player?.playbackState == Player.STATE_BUFFERING,
+            discontinuitySeq = discontinuitySeq
+        )
     }
     private fun submit(command: QueueCommand, onSuccess: ((Int) -> Unit)? = null) {
         val request = QueueRequest(command)
@@ -417,7 +465,12 @@ class PlayerRepository(
             ctrl.play()
         }
     }
-    fun seekTo(positionMs: Long) { controller?.seekTo(positionMs.coerceAtLeast(0)); updateProgressImmediate() }
+    fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceAtLeast(0)
+        discontinuitySeq++
+        controller?.seekTo(target)
+        updateProgressImmediate(explicitPositionMs = target)
+    }
     fun seekRelative(offsetMs: Long) {
         val ctrl = controller ?: return
         seekTo((ctrl.currentPosition + offsetMs).coerceIn(0, _totalDuration.value.coerceAtLeast(0)))
