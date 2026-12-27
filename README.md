@@ -31,21 +31,23 @@ Download the latest signed APK and checksum verification steps from the website,
 
 ### Discovery & Search
 - **Personalized Home** — Recommendations driven by listening activity, liked tracks, and favorite artists, plus unfinished podcast episodes and recent collections.
-- **Speed Dial** — Pin songs, music videos, albums, playlists, artists, and podcasts alongside smart suggestions and Quick Mix.
+- **Explore Tab** — Browse new releases, podcasts, charts by country, and moods & genres directly from the bottom navigation.
+- **Custom Mixes** — Use **Create (`+`)** to build mixes from up to 5 artists or songs with variety, discovery, and filter tuning; save them to Library or pin them to Speed Dial.
+- **Speed Dial** — Pin songs, music videos, albums, playlists, custom mixes, artists, and podcasts alongside smart suggestions and Quick Mix.
 - **Search & Filters** — Narrow YouTube Music results with per-query filters, spoken voice search, and dedicated search / sound-search history screens.
 - **Song Recognition** — Identify nearby music from Search using on-device acoustic fingerprinting (`Songprint` → Shazam constellation lookup; no raw audio uploaded).
 - **Start Mix** — Launch radio queues from supported tracks, artists, albums, or playlists with queue filter chips.
 
 ### Playback & Audio
-- **Audio Quality Tiers** — Data Saver, Standard (~128 kbps), and High profiles for streaming and downloads, matched against source Opus and AAC streams.
+- **Audio Quality & Cache** — Data Saver, Standard (~128 kbps), and High profiles for streaming and downloads (with separate cellular streaming quality), matched against source Opus and AAC streams, plus a configurable playback cache limit (100 MB, 200 MB, 500 MB, or 1 GB; applies after restart).
 - **Audio / Video Switching** — Toggle between audio and video when a supported version is offered for a track or podcast episode.
 - **Playback Speed** — Adjustable speed for music and video; podcast speeds are remembered per show/playback flow.
-- **Audio Effects** — Multi-band equalizer, Bass Boost, and Virtualizer backed by native Android audio effects where hardware supports them.
+- **Audio Effects** — Multi-band equalizer, Bass Boost, Virtualizer, and Loudness Boost with selectable boost levels where hardware supports them.
 - **Sleep Timer** — Stop after 15, 30, 45, or 60 minutes, or at the end of the current track.
 - **Ringtone Editor** — Trim and preview up to 40 seconds from supported downloaded tracks or local audio, then save or set as ringtone.
 
 ### Lyrics & Interface
-- **Synced Lyrics** — Line-synced lyrics with auto-scroll and plain-text fallback (`LRCLIB` primary, YouTube Music fallback; translation via Google Translate).
+- **Word-Synced & Line-Synced Lyrics** — Word-level highlighting when `lyricsfile` timing is available (`LRCLIB` primary via `snakeyaml-engine`), with line-synced, plain-text, and YouTube Music fallbacks plus translation via Google Translate.
 - **Sharing & Deep Links** — Share track, video, album, playlist, artist, creator, podcast, and lyric card links; supported Android links open directly inside HyperMusic.
 - **Song Credits** — Track contributors with links to credited artist pages where available.
 - **Themes & Widgets** — Light/dark themes, artwork-driven player glows, Android 13+ themed icons, launcher quick actions, and 4 home-screen widgets (Search & Play, Capsule, Recommended, Large Player).
@@ -55,7 +57,7 @@ Download the latest signed APK and checksum verification steps from the website,
 - **Local Audio** — Scan and play audio files stored in device music folders.
 - **Library & History** — Custom playlists, liked tracks, queue reordering, and date-grouped History with Songs / Podcasts filters.
 - **Stats & Recaps** — On-device plays, listening time, streaks, top items, and yearly recap cards.
-- **Storage Manager** — Inspect usage and clear cache, listening/search history, or downloaded tracks.
+- **Settings & Storage** — Unified **Downloads & Storage** (storage breakdown, cache limit, clear cache/downloads) and **Content & Privacy** (language, region, explicit filter, clear listening/search history), plus direct history clearing from the History screen and optional update checks on launch.
 
 ---
 
@@ -114,7 +116,7 @@ See [web/README.md](web/README.md) for the static website setup, build, and rele
 
 ## Privacy & Transparency
 
-- **Local Storage** — Library, playlists, favorites, history, stats, and settings stay locally in Room and DataStore; no HyperMusic account or app-managed cloud sync.
+- **Local Storage** — Library, playlists, custom mixes (including generated cover images), favorites, history, stats, and settings stay locally in Room and DataStore; no HyperMusic account or app-managed cloud sync.
 - **Android Backup** — `android:allowBackup="true"` is enabled; backup/restore depends on device settings and platform behavior.
 - **No Ad / Analytics SDKs** — HyperMusic ships without advertising or analytics SDKs.
 - **External Requests:**
@@ -143,6 +145,7 @@ HyperMusic is an independent, unofficial open-source project:
 
 - **[Team NewPipe](https://github.com/TeamNewPipe/NewPipeExtractor)** — `NewPipeExtractor` (GNU GPLv3) for stream resolution.
 - **[Songprint](https://github.com/hitenpatel/songprint)** — Pure-Kotlin acoustic fingerprinting (MIT) for Song Recognition.
+- **[SnakeYAML Engine](https://bitbucket.org/snakeyaml/snakeyaml-engine)** — Safe YAML parsing (Apache-2.0) for word-synced `lyricsfile` lyrics.
 - **[LRCLIB](https://lrclib.net)** — Public lyrics database.
 - **[Lucide Icons](https://lucide.dev)** — UI icon set (ISC; Feather-derived icons MIT).
 - **Library Authors** — Jetpack Compose, Media3, Koin, Coil, OkHttp, Room, and other dependencies (see **Settings → About → Open Source Licenses** inside the app).
